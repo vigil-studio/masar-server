@@ -41,12 +41,14 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
   const staleDays = await getSetting(cid, 'odometer.staleDays');
   const stale = !last || last.at < dayStart(addDays(today, -staleDays));
   const canCost = ctx.perms.has('costs.view');
+  const canIssues = ctx.perms.has('issues.view');
+  const canAudit = ctx.perms.has('audit.view');
   const cost = canCost ? (await computeCosts(cid, from, to, [id])).get(id)! : null;
   const openDown = await prisma.downtime.findFirst({ where: { vehicleId: id, endAt: null } });
   const base = `/vehicles/${id}?${new URLSearchParams({ from, to })}`;
   const tabs = [
-    ['custody', t('العهد', 'Custody')], ['odometer', t('العداد', 'Odometer')], ['issues', t('البلاغات', 'Issues')],
-    ...(canCost ? [['money', t('المصاريف والتسويات', 'Expenses & settlements')]] : []), ['downtime', t('التوقف والحالة', 'Downtime & status')], ['files', t('المرفقات', 'Attachments')], ['activity', t('سجل النشاط', 'Activity')],
+    ['custody', t('العهد', 'Custody')], ['odometer', t('العداد', 'Odometer')], ...(canIssues ? [['issues', t('البلاغات', 'Issues')]] : []),
+    ...(canCost ? [['money', t('المصاريف والتسويات', 'Expenses & settlements')]] : []), ['downtime', t('التوقف والحالة', 'Downtime & status')], ['files', t('المرفقات', 'Attachments')], ...(canAudit ? [['activity', t('سجل النشاط', 'Activity')]] : []),
   ];
 
   return (
@@ -182,11 +184,11 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
             )}
           </section>
         )}
-        {tab === 'issues' && <IssuesTab id={id} locale={locale} t={t} />}
+        {tab === 'issues' && canIssues && <IssuesTab id={id} locale={locale} t={t} />}
         {tab === 'money' && canCost && <MoneyTab id={id} locale={locale} t={t} />}
         {tab === 'downtime' && <DowntimeTab id={id} locale={locale} t={t} />}
         {tab === 'files' && <section className="card"><Attachments ctx={ctx} entity="vehicle" entityId={id} canUpload={ctx.perms.has('vehicles.manage')} t={t} /></section>}
-        {tab === 'activity' && <ActivityTab id={id} companyId={cid} locale={locale} t={t} />}
+        {tab === 'activity' && canAudit && <ActivityTab id={id} companyId={cid} locale={locale} t={t} />}
       </div>
     </>
   );

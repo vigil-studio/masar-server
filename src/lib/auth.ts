@@ -63,15 +63,18 @@ export function tempPassword(): string {
 
 const WINDOW_MS = 15 * 60_000;
 const MAX_FAIL = 5;
+const MAX_FAIL_IP = 20;
+/** حد عام لكل المحاولات الفاشلة: يبطئ التخمين الموزّع على أرقام كثيرة */
+const MAX_FAIL_GLOBAL = 200;
 
 /** التحقق من الدخول مع منع المحاولات المتكررة لكل رقم ولكل عنوان */
-export async function checkLogin(phoneRaw: string, password: string, ip: string) {
+export async function checkLogin(phoneRaw: string, password: string, ip: string | null) {
   const phone = normalizePhone(phoneRaw) ?? String(phoneRaw).slice(0, 20);
   const since = new Date(Date.now() - WINDOW_MS);
-  const keys = [`phone:${phone}`, `ip:${ip}`];
+  const keys = [`phone:${phone}`, ...(ip ? [`ip:${ip}`] : []), 'global'];
   for (const key of keys) {
     const fails = await prisma.loginAttempt.count({ where: { key, ok: false, at: { gte: since } } });
-    if (fails >= (key.startsWith('ip:') ? MAX_FAIL * 4 : MAX_FAIL)) {
+    if (fails >= (key === 'global' ? MAX_FAIL_GLOBAL : key.startsWith('ip:') ? MAX_FAIL_IP : MAX_FAIL)) {
       throw new DomainError('محاولات كثيرة. حاول بعد 15 دقيقة.', 'Too many attempts. Try again in 15 minutes.', 'RATE_LIMIT');
     }
   }

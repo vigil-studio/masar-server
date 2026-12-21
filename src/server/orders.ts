@@ -20,6 +20,34 @@ function cellText(v: unknown): string {
   return String(v).trim();
 }
 
+const XLSX_MAX_UNCOMPRESSED = 40 * 1024 * 1024;
+const XLSX_MAX_ENTRIES = 500;
+
+/**
+ * يفحص الدليل المركزي لملف ZIP (xlsx) قبل فكّه: مجموع الأحجام بعد الفك وعدد الملفات،
+ * لمنع «قنبلة الضغط» (ملف صغير ينفك لحجم ضخم). يرفض ZIP64 والملفات المشوهة.
+ */
+export function assertSafeXlsx(buf: Buffer) {
+  const bad = () => new DomainError('ملف Excel غير صالح أو كبير جدًا بعد فك الضغط.', 'Invalid Excel file or too large when uncompressed.');
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw bad();
+  const entries = buf.readUInt16LE(eocd + 10);
+  let off = buf.readUInt32LE(eocd + 16);
+  if (entries === 0xffff || off === 0xffffffff || entries > XLSX_MAX_ENTRIES) throw bad();
+  let total = 0;
+  for (let n = 0; n < entries; n++) {
+    if (off + 46 > buf.length || buf.readUInt32LE(off) !== 0x02014b50) throw bad();
+    const size = buf.readUInt32LE(off + 24);
+    if (size === 0xffffffff) throw bad();
+    total += size;
+    if (total > XLSX_MAX_UNCOMPRESSED) throw bad();
+    off += 46 + buf.readUInt16LE(off + 28) + buf.readUInt16LE(off + 30) + buf.readUInt16LE(off + 32);
+  }
+}
+
 /** يقرأ ملف CSV أو Excel ويرجع صفوفًا نصية */
 export async function readTable(buf: Buffer, fileName: string): Promise<string[][]> {
   const lower = fileName.toLowerCase();
@@ -29,6 +57,7 @@ export async function readTable(buf: Buffer, fileName: string): Promise<string[]
     return parseCsv(text);
   }
   if (lower.endsWith('.xlsx')) {
+    assertSafeXlsx(buf);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buf as unknown as ArrayBuffer);
     const ws = wb.worksheets.find((w) => w.name === 'orders') ?? wb.worksheets[0];

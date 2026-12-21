@@ -81,3 +81,18 @@ describe('حماية Excel', () => {
     expect(safeText('سيارة 12')).toBe('سيارة 12');
   });
 });
+
+describe('xlsx safety', () => {
+  it('rejects a zip whose entries expand beyond the cap, accepts the real template', async () => {
+    const { assertSafeXlsx, buildTemplate } = await import('@/server/orders');
+    const tpl = await buildTemplate('xlsx', true);
+    expect(() => assertSafeXlsx(Buffer.from(tpl))).not.toThrow();
+    const JSZip = (await import('jszip')).default;
+    const z = new JSZip();
+    z.file('a.xml', Buffer.alloc(50 * 1024 * 1024, 0x41));
+    const bomb = await z.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    expect(bomb.length).toBeLessThan(1024 * 1024);
+    expect(() => assertSafeXlsx(bomb)).toThrow();
+    expect(() => assertSafeXlsx(Buffer.from('not a zip at all'))).toThrow();
+  });
+});

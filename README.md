@@ -107,6 +107,7 @@ npm run build; npm run test:e2e
 | `SESSION_SECRET` | مفتاح تشفير الجلسات (إلزامي، 32+ حرفًا) |
 | `STORAGE_DIR` | مجلد المرفقات المرفوعة |
 | `COOKIE_SECURE` | `true` فقط إذا شُغّلت المنصة خلف HTTPS |
+| `TRUST_PROXY` | `true` فقط خلف وكيل عكسي تملكه؛ عندها يُحسب حد المحاولات لكل عنوان IP |
 | `CHROME_PATH` | اختياري: مسار متصفح Chromium لإنشاء PDF إن لم يوجد Edge/Chrome |
 
 ## البنية باختصار

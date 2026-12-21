@@ -12,7 +12,9 @@ import type { ActionState } from './_run';
 export async function loginAction(_: ActionState, f: FormData): Promise<ActionState> {
   const locale = await getLocale();
   const h = await headers();
-  const ip = (h.get('x-forwarded-for')?.split(',')[0] ?? h.get('x-real-ip') ?? 'local').trim();
+  // لا نثق بعناوين X-Forwarded-For إلا خلف وكيل عكسي معروف (TRUST_PROXY=true)،
+  // وحينها نأخذ آخر عنوان أضافه وكيلنا. بدونها لا يوجد عنوان موثوق فنعتمد على حد الرقم والحد العام.
+  const ip = process.env.TRUST_PROXY === 'true' ? (h.get('x-forwarded-for')?.split(',').pop()?.trim() || null) : null;
   let dest = '/';
   try {
     const u = await checkLogin(String(f.get('phone') ?? ''), String(f.get('password') ?? ''), ip);
