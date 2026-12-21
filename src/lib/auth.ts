@@ -64,9 +64,13 @@ export function tempPassword(): string {
 const WINDOW_MS = 15 * 60_000;
 const MAX_FAIL = 5;
 const MAX_FAIL_IP = 20;
-/** حد عام للمحاولات الفاشلة: عند تجاوزه تُبطّأ كل محاولة 3 ثوانٍ، ولا تُرفض كلمة مرور صحيحة */
+/** حد عام للمحاولات الفاشلة: عند تجاوزه تمر المحاولات بالتسلسل (محاولة كل 3 ثوانٍ كحد أقصى) */
 const MAX_FAIL_GLOBAL = 200;
 const GLOBAL_DELAY_MS = 3000;
+const SLOW_QUEUE_MAX = 10;
+// الخادم عملية واحدة (SQLite محلي)، فالطابور في الذاكرة يكفي
+let slowLane: Promise<void> = Promise.resolve();
+let slowQueue = 0;
 
 /** التحقق من الدخول مع منع المحاولات المتكررة لكل رقم ولكل عنوان */
 export async function checkLogin(phoneRaw: string, password: string, ip: string | null) {
@@ -79,9 +83,28 @@ export async function checkLogin(phoneRaw: string, password: string, ip: string 
       throw new DomainError('محاولات كثيرة. حاول بعد 15 دقيقة.', 'Too many attempts. Try again in 15 minutes.', 'RATE_LIMIT');
     }
   }
-  // الحد العام لا يرفض أحدًا (حتى لا يُستخدم لقفل الجميع)، بل يبطئ كل المحاولات حين يكثر الفشل
+  // الحد العام: عند كثرة الفشل تمر المحاولات واحدة واحدة بتأخير ثابت (لا يمكن موازاتها)،
+  // وطابور الانتظار محدود؛ ما زاد عنه يُرفض مؤقتًا. كلمة المرور الصحيحة تمر متى وصل دورها.
   const globalFails = await prisma.loginAttempt.count({ where: { key: 'global', ok: false, at: { gte: since } } });
-  if (globalFails >= MAX_FAIL_GLOBAL) await new Promise((r) => setTimeout(r, GLOBAL_DELAY_MS));
+  if (globalFails >= MAX_FAIL_GLOBAL) {
+    if (slowQueue >= SLOW_QUEUE_MAX) throw new DomainError('المنصة مشغولة بمحاولات دخول كثيرة. حاول بعد دقيقة.', 'Too many login attempts right now. Try again in a minute.', 'RATE_LIMIT');
+    slowQueue++;
+    const prev = slowLane;
+    let release!: () => void;
+    slowLane = new Promise<void>((r) => (release = r));
+    try {
+      await prev;
+      await new Promise((r) => setTimeout(r, GLOBAL_DELAY_MS));
+      return await finishLogin(phone, password, keys);
+    } finally {
+      slowQueue--;
+      release();
+    }
+  }
+  return finishLogin(phone, password, keys);
+}
+
+async function finishLogin(phone: string, password: string, keys: string[]) {
   const u = await prisma.user.findUnique({ where: { phone } });
   // نقارن دائمًا لتقليل فرق التوقيت بين رقم موجود وغير موجود
   const ok = await verifyPassword(password ?? '', u?.passwordHash ?? '$2b$11$invalidinvalidinvalidinvalidinvalidinvalidinvalidinv');

@@ -98,5 +98,12 @@ describe('xlsx safety', () => {
     const lied = Buffer.from(bomb);
     for (let i = 0; i + 4 <= lied.length; i++) if (lied.readUInt32LE(i) === 0x02014b50) lied.writeUInt32LE(0, i + 24);
     expect(() => assertSafeXlsx(lied)).toThrow();
+    // عدد سجلات معلن أقل من الفعلي (لإخفاء سجل عن الفحص) يُرفض
+    const tplBuf = Buffer.from(tpl);
+    const hidden = Buffer.from(tplBuf);
+    const e = hidden.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    hidden.writeUInt16LE(hidden.readUInt16LE(e + 10) - 1, e + 10);
+    hidden.writeUInt16LE(hidden.readUInt16LE(e + 8) - 1, e + 8);
+    expect(() => assertSafeXlsx(hidden)).toThrow();
   });
 });

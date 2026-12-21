@@ -9,8 +9,12 @@ describe('login rate limits', () => {
     const u = await checkLogin('0500000001', 'Test-owner-1234', null);
     expect(u.phone).toBe('0500000001');
     expect(Date.now() - t0).toBeGreaterThanOrEqual(2900);
+    // محاولتان متوازيتان لا تختصران التأخير: تمران بالتسلسل
+    const t1 = Date.now();
+    await Promise.all([checkLogin('0500000001', 'Test-owner-1234', null), checkLogin('0500000002', 'Test-ops-1234', null)]);
+    expect(Date.now() - t1).toBeGreaterThanOrEqual(5800);
     await prisma.loginAttempt.deleteMany({ where: { key: 'global' } });
-  }, 15000);
+  }, 30000);
 
   it('per-phone limit still blocks after 5 failures', async () => {
     for (let i = 0; i < 5; i++) await expect(checkLogin('0500000012', 'wrong-pass', null)).rejects.toMatchObject({ code: 'BAD_LOGIN' });

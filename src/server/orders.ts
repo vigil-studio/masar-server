@@ -36,12 +36,19 @@ export function assertSafeXlsx(buf: Buffer) {
   }
   if (eocd < 0) throw bad();
   const entries = buf.readUInt16LE(eocd + 10);
+  const entriesDisk = buf.readUInt16LE(eocd + 8);
+  const cdSize = buf.readUInt32LE(eocd + 12);
   let off = buf.readUInt32LE(eocd + 16);
-  if (entries === 0xffff || off === 0xffffffff || entries > XLSX_MAX_ENTRIES) throw bad();
+  // ملف واحد، بلا ZIP64، والدليل المركزي ينتهي عند سجل النهاية تمامًا (لا بيانات مخفية بينهما)
+  if (entries === 0xffff || entries !== entriesDisk || off === 0xffffffff || cdSize === 0xffffffff) throw bad();
+  if (off + cdSize !== eocd || entries > XLSX_MAX_ENTRIES) throw bad();
   let total = 0;
+  let walked = 0;
   try {
-    for (let n = 0; n < entries; n++) {
-      if (off + 46 > buf.length || buf.readUInt32LE(off) !== 0x02014b50) throw bad();
+    // نمشي السجلات حسب توقيعها حتى نهاية الدليل (كما تفعل JSZip التي تقرأ بها ExcelJS)، لا حسب العدد المعلن فقط
+    while (off < eocd) {
+      if (off + 46 > eocd || buf.readUInt32LE(off) !== 0x02014b50) throw bad();
+      if (++walked > XLSX_MAX_ENTRIES) throw bad();
       const method = buf.readUInt16LE(off + 10);
       const csize = buf.readUInt32LE(off + 20);
       const local = buf.readUInt32LE(off + 42);
@@ -58,6 +65,7 @@ export function assertSafeXlsx(buf: Buffer) {
       if (total > XLSX_MAX_UNCOMPRESSED) throw bad();
       off += 46 + buf.readUInt16LE(off + 28) + buf.readUInt16LE(off + 30) + buf.readUInt16LE(off + 32);
     }
+    if (off !== eocd || walked !== entries) throw bad();
   } catch (e) {
     if (e instanceof DomainError) throw e;
     throw bad(); // تجاوز السقف أثناء الفك أو بيانات تالفة
