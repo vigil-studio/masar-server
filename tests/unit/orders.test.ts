@@ -94,5 +94,9 @@ describe('xlsx safety', () => {
     expect(bomb.length).toBeLessThan(1024 * 1024);
     expect(() => assertSafeXlsx(bomb)).toThrow();
     expect(() => assertSafeXlsx(Buffer.from('not a zip at all'))).toThrow();
+    // أحجام معلنة مزوّرة (صفر) لا تكفي لتجاوز الفحص: نعدّ ما يُفك فعليًا
+    const lied = Buffer.from(bomb);
+    for (let i = 0; i + 4 <= lied.length; i++) if (lied.readUInt32LE(i) === 0x02014b50) lied.writeUInt32LE(0, i + 24);
+    expect(() => assertSafeXlsx(lied)).toThrow();
   });
 });

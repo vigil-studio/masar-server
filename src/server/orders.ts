@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { inflateRawSync } from 'node:zlib';
 import ExcelJS from 'exceljs';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
@@ -24,8 +25,8 @@ const XLSX_MAX_UNCOMPRESSED = 40 * 1024 * 1024;
 const XLSX_MAX_ENTRIES = 500;
 
 /**
- * يفحص الدليل المركزي لملف ZIP (xlsx) قبل فكّه: مجموع الأحجام بعد الفك وعدد الملفات،
- * لمنع «قنبلة الضغط» (ملف صغير ينفك لحجم ضخم). يرفض ZIP64 والملفات المشوهة.
+ * يمنع «قنبلة الضغط» بفك كل ملف داخلي فعليًا مع سقف للناتج، بدل الثقة بالأحجام المعلنة في الملف.
+ * يمر على كل مدخلات الدليل المركزي (وهي ما تقرؤه مكتبة Excel)، ويرفض ZIP64 والطرق غير المعروفة والملفات المشوهة.
  */
 export function assertSafeXlsx(buf: Buffer) {
   const bad = () => new DomainError('ملف Excel غير صالح أو كبير جدًا بعد فك الضغط.', 'Invalid Excel file or too large when uncompressed.');
@@ -38,13 +39,28 @@ export function assertSafeXlsx(buf: Buffer) {
   let off = buf.readUInt32LE(eocd + 16);
   if (entries === 0xffff || off === 0xffffffff || entries > XLSX_MAX_ENTRIES) throw bad();
   let total = 0;
-  for (let n = 0; n < entries; n++) {
-    if (off + 46 > buf.length || buf.readUInt32LE(off) !== 0x02014b50) throw bad();
-    const size = buf.readUInt32LE(off + 24);
-    if (size === 0xffffffff) throw bad();
-    total += size;
-    if (total > XLSX_MAX_UNCOMPRESSED) throw bad();
-    off += 46 + buf.readUInt16LE(off + 28) + buf.readUInt16LE(off + 30) + buf.readUInt16LE(off + 32);
+  try {
+    for (let n = 0; n < entries; n++) {
+      if (off + 46 > buf.length || buf.readUInt32LE(off) !== 0x02014b50) throw bad();
+      const method = buf.readUInt16LE(off + 10);
+      const csize = buf.readUInt32LE(off + 20);
+      const local = buf.readUInt32LE(off + 42);
+      if (csize === 0xffffffff || local === 0xffffffff || local + 30 > buf.length || buf.readUInt32LE(local) !== 0x04034b50) throw bad();
+      const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+      if (start + csize > buf.length) throw bad();
+      const data = buf.subarray(start, start + csize);
+      const remaining = XLSX_MAX_UNCOMPRESSED - total;
+      let out: number;
+      if (method === 0) out = csize;
+      else if (method === 8) out = inflateRawSync(data, { maxOutputLength: Math.max(1, remaining) }).length;
+      else throw bad();
+      total += out;
+      if (total > XLSX_MAX_UNCOMPRESSED) throw bad();
+      off += 46 + buf.readUInt16LE(off + 28) + buf.readUInt16LE(off + 30) + buf.readUInt16LE(off + 32);
+    }
+  } catch (e) {
+    if (e instanceof DomainError) throw e;
+    throw bad(); // تجاوز السقف أثناء الفك أو بيانات تالفة
   }
 }
 

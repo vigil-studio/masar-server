@@ -64,25 +64,29 @@ export function tempPassword(): string {
 const WINDOW_MS = 15 * 60_000;
 const MAX_FAIL = 5;
 const MAX_FAIL_IP = 20;
-/** حد عام لكل المحاولات الفاشلة: يبطئ التخمين الموزّع على أرقام كثيرة */
+/** حد عام للمحاولات الفاشلة: عند تجاوزه تُبطّأ كل محاولة 3 ثوانٍ، ولا تُرفض كلمة مرور صحيحة */
 const MAX_FAIL_GLOBAL = 200;
+const GLOBAL_DELAY_MS = 3000;
 
 /** التحقق من الدخول مع منع المحاولات المتكررة لكل رقم ولكل عنوان */
 export async function checkLogin(phoneRaw: string, password: string, ip: string | null) {
   const phone = normalizePhone(phoneRaw) ?? String(phoneRaw).slice(0, 20);
   const since = new Date(Date.now() - WINDOW_MS);
-  const keys = [`phone:${phone}`, ...(ip ? [`ip:${ip}`] : []), 'global'];
+  const keys = [`phone:${phone}`, ...(ip ? [`ip:${ip}`] : [])];
   for (const key of keys) {
     const fails = await prisma.loginAttempt.count({ where: { key, ok: false, at: { gte: since } } });
-    if (fails >= (key === 'global' ? MAX_FAIL_GLOBAL : key.startsWith('ip:') ? MAX_FAIL_IP : MAX_FAIL)) {
+    if (fails >= (key.startsWith('ip:') ? MAX_FAIL_IP : MAX_FAIL)) {
       throw new DomainError('محاولات كثيرة. حاول بعد 15 دقيقة.', 'Too many attempts. Try again in 15 minutes.', 'RATE_LIMIT');
     }
   }
+  // الحد العام لا يرفض أحدًا (حتى لا يُستخدم لقفل الجميع)، بل يبطئ كل المحاولات حين يكثر الفشل
+  const globalFails = await prisma.loginAttempt.count({ where: { key: 'global', ok: false, at: { gte: since } } });
+  if (globalFails >= MAX_FAIL_GLOBAL) await new Promise((r) => setTimeout(r, GLOBAL_DELAY_MS));
   const u = await prisma.user.findUnique({ where: { phone } });
   // نقارن دائمًا لتقليل فرق التوقيت بين رقم موجود وغير موجود
   const ok = await verifyPassword(password ?? '', u?.passwordHash ?? '$2b$11$invalidinvalidinvalidinvalidinvalidinvalidinvalidinv');
   const success = !!u && u.active && ok;
-  await prisma.loginAttempt.createMany({ data: keys.map((key) => ({ key, ok: success })) });
+  await prisma.loginAttempt.createMany({ data: [...keys, 'global'].map((key) => ({ key, ok: success })) });
   if (!success) throw new DomainError('رقم الجوال أو كلمة المرور غير صحيحة.', 'Incorrect phone number or password.', 'BAD_LOGIN');
   await prisma.user.update({ where: { id: u.id }, data: { lastLoginAt: new Date() } });
   return u;
