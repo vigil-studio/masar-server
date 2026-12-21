@@ -1,14 +1,18 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { CarFront, History, Wrench } from 'lucide-react';
 
-export function DriverNav({ items }: { items: { href: string; label: string }[] }) {
+const ICONS = { car: CarFront, issues: Wrench, history: History };
+
+export function DriverNav({ items }: { items: { href: string; label: string; icon: keyof typeof ICONS }[] }) {
   const p = usePathname();
   return (
     <nav className="drv-nav" aria-label="driver">
       {items.map((i) => {
         const cur = i.href === '/driver' ? p === '/driver' : p.startsWith(i.href);
-        return <Link key={i.href} href={i.href} aria-current={cur ? 'page' : undefined}>{i.label}</Link>;
+        const I = ICONS[i.icon];
+        return <Link key={i.href} href={i.href} aria-current={cur ? 'page' : undefined}><I size={20} aria-hidden="true" />{i.label}</Link>;
       })}
     </nav>
   );

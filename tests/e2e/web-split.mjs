@@ -49,7 +49,7 @@ try {
     await p.goto(WEB);
     await p.getByRole('button', { name: /المالك/ }).waitFor();
     const txt = await p.locator('body').innerText();
-    assert(txt.includes('عرض تجريبي ببيانات مصطنعة'), 'demo label missing');
+    assert(txt.includes('نسخة تجريبية') && txt.includes('بيانات مصطنعة'), 'demo label missing');
     assert((await p.locator('input[type=password]').count()) === 0, 'password field in demo');
     assert((await p.getAttribute('html', 'dir')) === 'rtl', 'not rtl');
     await p.screenshot({ path: 'test-results/web/demo-login-ar.png' });
@@ -57,9 +57,9 @@ try {
   await step('demo owner: dashboard, car 12 in November = 3.00 SAR per order', async () => {
     await p.getByRole('button', { name: /المالك/ }).click();
     await p.waitForURL(/#\/dashboard/);
-    assert((await p.locator('.demo-strip').innerText()).includes('غير مفعّلة'), 'demo strip');
+    assert((await p.locator('.demo-tag').first().innerText()).includes('بيانات مصطنعة'), 'demo tag');
     await p.getByRole('button', { name: /نوفمبر/ }).click();
-    await p.locator('a.vlink:has(.vcode:text-is("12"))').click();
+    await p.locator('.vrow:has(.v-num:text-is("12")) a.v-id').click();
     await p.waitForURL(/#\/vehicles\/\d+/);
     const t = await p.getByTestId('per-order').innerText();
     assert(t.includes('3.00') && t.includes('1,200.00') && t.includes('400'), t);
@@ -69,9 +69,12 @@ try {
   });
   await step('demo owner: approvals visible but buttons disabled (server not connected)', async () => {
     await p.goto(WEB + '/#/approvals');
-    await p.locator('.appr li').first().waitFor();
-    const n = await p.locator('.appr li').count();
-    assert((await p.locator('.appr button:enabled').count()) === 0, 'enabled approve buttons in demo');
+    await p.locator('.ap-item').first().waitFor();
+    const n = await p.locator('.ap-item').count();
+    assert((await p.locator('.decide .btn.primary[aria-disabled=true]').count()) === 1, 'approve not marked unavailable in demo');
+    await p.locator('.decide .btn.primary').click({ force: true });
+    await p.locator('.toast').waitFor();
+    assert((await p.locator('.ap-item').count()) === n, 'item vanished as if saved');
     return `${n} pending items, all actions disabled`;
   });
   await step('demo ops: approvals forbidden, dashboard works (English, LTR)', async () => {
@@ -81,9 +84,8 @@ try {
     await o.waitForURL(/#\/dashboard/);
     assert((await o.getAttribute('html', 'dir')) === 'ltr', 'not ltr');
     assert((await o.locator('nav a[href="#/approvals"]').count()) === 0, 'approvals link for ops');
-    await o.goto(WEB + '/#/approvals');
-    await o.locator('[role=alert]').waitFor();
-    assert((await o.locator('[role=alert]').innerText()).includes('Not allowed'), 'no forbidden');
+    await o.goto(WEB + '/#/approvals'); await o.waitForURL(/#\/dashboard/);
+    await o.locator('.vrow:not(.vhead)').first().waitFor();
     await o.screenshot({ path: 'test-results/web/demo-ops-en.png' });
   });
   await step('demo driver (mobile emulated): own car only, staff pages redirect, no overflow', async () => {
@@ -101,7 +103,7 @@ try {
     const m = await page(b, { mobile: true, lang: 'en' });
     await m.goto(WEB); await m.getByRole('button', { name: /Owner/ }).click(); await m.waitForURL(/#\/dashboard/);
     assert(await overflow(m) <= 1, 'dashboard overflow');
-    await m.goto(WEB + '/#/approvals'); await m.locator('.appr li').first().waitFor();
+    await m.goto(WEB + '/#/approvals'); await m.locator('.ap-item').first().waitFor();
     assert(await overflow(m) <= 1, 'approvals overflow');
     await m.screenshot({ path: 'test-results/web/demo-owner-mobile-en.png', fullPage: true });
   });
@@ -144,29 +146,31 @@ try {
     const cookies = await o.context().cookies(`http://localhost:${API_PORT}`);
     assert(cookies.length === 0, 'API set cookies');
     await o.fill('input[type=date] >> nth=0', '2026-11-01'); await o.fill('input[type=date] >> nth=1', '2026-11-30');
-    await o.getByRole('button', { name: 'عرض' }).click();
-    await o.locator('a.vlink:has(.vcode:text-is("12"))').click();
+    await o.getByRole('button', { name: 'تطبيق' }).first().click(); await sleep(600);
+    await o.locator('.vrow:has(.v-num:text-is("12")) a.v-id').click();
     const t = await o.getByTestId('per-order').innerText();
     assert(t.includes('3.00') && t.includes('400'), t);
     await o.goto(WEB + '/#/approvals');
-    const item = o.locator('.appr li:not(:has(input[type=checkbox]))').first();
-    await item.getByRole('button', { name: 'اعتماد' }).click();
-    await item.locator('[role=status]').waitFor();
+    await o.locator('.ap-item').first().waitFor();
+    const before = await o.locator('.ap-item').count();
+    const plain = o.locator('.ap-item:not(:has(.warn-t))').first();
+    await plain.click();
+    await o.locator('.ap-card .decide .btn.primary').click();
+    await o.waitForFunction((n) => document.querySelectorAll('.ap-item').length === n - 1, before, { timeout: 15000 });
     await o.screenshot({ path: 'test-results/web/api-owner-approved.png' });
   });
   await step('api ops: approvals refused by server (403), even calling the API directly', async () => {
     const o = await page(b, { lang: 'en' });
     await login(o, '0500000002', 'Test-ops-1234');
     await o.waitForURL(/#\/dashboard/);
-    await o.goto(WEB + '/#/approvals');
-    await o.locator('[role=alert]').waitFor();
+    await o.goto(WEB + '/#/approvals'); await o.waitForURL(/#\/dashboard/);
     const status = await o.evaluate(async (base) => {
       const tok = sessionStorage.getItem('masar-token');
       const r = await fetch(base + '/api/v1/approvals/expenses/1', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: '{"decision":"approve"}' });
       return r.status;
     }, `http://localhost:${API_PORT}`);
     assert(status === 403, 'direct POST status ' + status);
-    return 'UI shows Not allowed; direct POST → 403';
+    return 'UI redirects ops away; direct POST → 403';
   });
   await step('api driver: own car only; staff endpoints refused', async () => {
     const d = await page(b, { mobile: true });

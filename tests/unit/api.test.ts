@@ -57,6 +57,9 @@ describe('API v1 (separate frontend)', () => {
     expect(v12.cost.perOrder).toBe(300);
     const vd = await (await veh.GET(req(`/vehicles/${v12.id}?from=2026-11-01&to=2026-11-30`, { token: t }), p({ id: String(v12.id) }))).json();
     expect(vd.cost.perOrder).toBe(300);
+    expect(vd.contract?.number).toBeTruthy();
+    expect(Array.isArray(vd.issues)).toBe(true);
+    expect(vd.custodyHistory.length).toBeGreaterThan(0);
     const a = await (await appr.GET(req('/approvals', { token: t }), noParams)).json();
     const e = a.expenses.find((x: { overrun: boolean }) => !x.overrun);
     const r = await decide.POST(req(`/approvals/expenses/${e.id}`, { method: 'POST', token: t, body: JSON.stringify({ decision: 'approve' }) }), p({ id: String(e.id) }));

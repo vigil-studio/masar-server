@@ -4,6 +4,7 @@ import { getT } from '@/lib/i18n';
 import { ActionForm } from '@/components/ActionForm';
 import { LangSwitch } from '@/components/LangSwitch';
 import { loginAction } from '@/app/actions/auth';
+import { Brand, CarSide } from '@/components/brand';
 
 export default async function LoginPage() {
   if (await getCtx()) redirect('/');
@@ -12,26 +13,15 @@ export default async function LoginPage() {
     <main className="auth">
       <section className="auth-art">
         <div className="row between">
-          <div className="brand" style={{ padding: 0 }}>
-            <i /> <b>{t('مسار', 'MASAR')}</b> <span>MASAR by VIGIL</span>
-          </div>
-          <LangSwitch locale={locale} back="/login" className="btn small dark" />
+          <Brand t={t} />
+          <LangSwitch locale={locale} back="/login" className="tb-btn" />
         </div>
-        <div>
-          <h1>{t('اعرف حالة كل سيارة', 'Know the status of every vehicle')}<br /><em>{t('وكم تكلّفك', 'and what it costs you')}</em>{t('، من لوحة واحدة.', ', from one board.')}</h1>
-          <p>{t('منصة مراقبة سيارات التوصيل وتكاليفها: العهدة، والحالة، والبلاغات، والمصاريف المعتمدة لكل سيارة.', 'Delivery fleet monitoring and costs: custody, status, issues and approved expenses for every vehicle.')}</p>
+        <div className="auth-copy">
+          <h1>{t('كم تكلّفك كل سيارة، لكل طلب.', 'What each car costs you, per order.')}</h1>
+          <p>{t('العهدة والحالة والمصاريف المعتمدة لأسطول التوصيل، في مكان واحد.', 'Custody, status and approved costs for your delivery fleet, in one place.')}</p>
         </div>
-        <p className="tiny">{t('بيئة تجريبية محلية. لا يوجد تسجيل عام؛ الحسابات يُنشئها المالك أو مسؤول مخوّل.', 'Local demo environment. No public sign-up; accounts are created by the owner or an authorised manager.')}</p>
-        <svg className="lines" viewBox="0 0 400 400" aria-hidden="true">
-          <path d="M0 340 C 120 340, 120 220, 220 220 S 330 90, 400 90" fill="none" stroke="#FF4A1C" strokeWidth="3" />
-          <path d="M0 380 C 140 380, 160 280, 260 280 S 360 170, 400 170" fill="none" stroke="#3a3a42" strokeWidth="2" />
-          <circle cx="220" cy="220" r="7" fill="#FF4A1C" />
-        </svg>
-      </section>
-      <section className="auth-form">
         <div className="box">
-          <h2 style={{ fontSize: 22 }}>{t('تسجيل الدخول', 'Sign in')}</h2>
-          <p className="muted small">{t('برقم الجوال وكلمة المرور.', 'With your mobile number and password.')}</p>
+          <h2 style={{ fontSize: 14, color: '#8f8c84', fontWeight: 600 }}>{t('تسجيل الدخول', 'Sign in')}</h2>
           <ActionForm action={loginAction} submit={t('دخول', 'Sign in')} pending={t('جارٍ التحقق…', 'Checking…')} submitClass="btn primary block">
             <div className="stack">
               <label className="field">
@@ -44,7 +34,22 @@ export default async function LoginPage() {
               </label>
             </div>
           </ActionForm>
-          <p className="tiny muted mt">{t('نسيت كلمة المرور؟ اطلب من المسؤول إعادة تعيينها.', 'Forgot your password? Ask your manager to reset it.')}</p>
+          <p className="tiny mt" style={{ color: '#8f8c84' }}>{t('لا يوجد تسجيل عام. نسيت كلمة المرور؟ اطلب من المسؤول إعادة تعيينها.', 'No public sign-up. Forgot your password? Ask your manager to reset it.')}</p>
+        </div>
+      </section>
+      <section className="auth-form" aria-hidden="true">
+        <div className="preview">
+          <div className="preview-card">
+            <CarSide label="" />
+            <div className="eq">
+              <div className="eq-term"><b>{t('التكلفة', 'Cost')}</b><span>{t('المعتمدة فقط', 'approved only')}</span></div>
+              <span className="eq-op">÷</span>
+              <div className="eq-term"><b>{t('الطلبات', 'Orders')}</b><span>{t('المطابقة', 'matched')}</span></div>
+              <span className="eq-op">=</span>
+              <div className="eq-term result"><b>{t('لكل طلب', 'Per order')}</b><span>{t('قبل أجور المناديب', 'before driver pay')}</span></div>
+            </div>
+          </div>
+          <p className="preview-cap">{t('المالك يرى التكلفة ويعتمد. التشغيل يدير العهد والبلاغات. المندوب يرى سيارته فقط.', 'The owner sees costs and approves. Operations manage custody and issues. Drivers see only their own car.')}</p>
         </div>
       </section>
     </main>

@@ -209,7 +209,7 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
     await step('المالك يعتمد مصروف المسؤول من صفحة الاعتمادات', async () => {
       await login(w.page, ACC.owner);
       assert((await w.page.getAttribute('html', 'dir')) === 'rtl', 'dir is not rtl');
-      await w.page.goto(`${BASE}/approvals`);
+      await w.page.goto(`${BASE}/approvals?e=${expId}`);
       const f = w.page.locator(`form:has(input[name=id][value="${expId}"]):has(input[name=decision][value=approve])`);
       await f.locator('button[type=submit]').click();
       await okStatus(w.page);
@@ -220,7 +220,7 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
     });
     await step('المالك: فاتورة تتجاوز التقدير لا تُعتمد دون موافقة صريحة', async () => {
       const over = await db.expense.findFirstOrThrow({ where: { overrun: true, status: 'PENDING' } });
-      await w.page.goto(`${BASE}/approvals`);
+      await w.page.goto(`${BASE}/approvals?e=${over.id}`);
       const f = w.page.locator(`form:has(input[name=id][value="${over.id}"]):has(input[name=decision][value=approve])`);
       await f.locator('button[type=submit]').click();
       await f.locator('[role=alert]').waitFor({ timeout: 15000 });
@@ -236,6 +236,8 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
       const t = await w.page.getByTestId('per-order').first().innerText();
       assert(t.includes('3.00') && t.includes('1,200.00') && t.includes('400'), `metric text: ${t.replace(/\s+/g, ' ').slice(0, 160)}`);
       assert(t.includes('تكلفة السيارة لكل طلب، قبل أجور المناديب، شامل الضريبة'), 'label');
+      const main = await w.page.locator('main').innerText();
+      assert(main.includes('قبل أجور المناديب') && main.includes('الخدمات المشمولة') && main.includes('رسم توضيحي'), 'profile sections');
       await noOverflow(w.page, 'vehicle 12');
       await shot(w.page, 'owner-vehicle12-nov-ar');
       return t.replace(/\s+/g, ' ').slice(0, 120);

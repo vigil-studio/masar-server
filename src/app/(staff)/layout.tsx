@@ -8,6 +8,8 @@ import { prisma } from '@/lib/db';
 import { Shell, type NavItem } from '@/components/Nav';
 import { LangSwitch } from '@/components/LangSwitch';
 import { logoutAction } from '@/app/actions/auth';
+import { Brand } from '@/components/brand';
+import { Bell, KeyRound, LogOut, Search } from 'lucide-react';
 
 export default async function StaffLayout({ children }: { children: React.ReactNode }) {
   const ctx = await staffCtx();
@@ -45,33 +47,54 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   ];
   const back = (await headers()).get('x-pathname') ?? '/dashboard';
   const flash = (await cookies()).get('masar_flash')?.value ?? null;
+  const initials = ctx.user.name.replace(/\(.*?\)/g, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('');
+  const demoTag = company.isDemo ? (
+    <span className="demo-tag" title={t('بيانات اختبار محلية، ليست بيانات عميل.', 'Local test data, not customer data.')}><i aria-hidden="true" />{t('نسخة تجريبية — بيانات مصطنعة', 'Demo — synthetic data')}</span>
+  ) : null;
+  const bell = (
+    <Link href="/notifications" className="tb-btn icon-only" aria-label={t(`التنبيهات (${unread})`, `Notifications (${unread})`)}>
+      <Bell size={18} strokeWidth={1.75} aria-hidden="true" />{unread ? <em className="dot-count">{unread}</em> : null}
+    </Link>
+  );
   return (
     <>
     <Flash raw={flash} close={t('إغلاق', 'Close')} />
     <Shell
       items={items.filter(Boolean) as NavItem[]}
       menuLabel={t('القائمة', 'Menu')}
-      brand={
-        <Link href="/dashboard" className="brand">
-          <i /> <b>{t('مسار', 'MASAR')}</b> <span>by VIGIL</span>
-        </Link>
+      moreLabel={t('المزيد', 'More')}
+      closeLabel={t('إغلاق القائمة', 'Close menu')}
+      skipLabel={t('تخطَّ إلى المحتوى', 'Skip to content')}
+      workspace={locale === 'ar' ? company.name : company.nameEn}
+      brand={<Brand t={t} />}
+      tools={
+        <>
+          {p.has('vehicles.view') && (
+            <form className="search" role="search" method="get" action="/vehicles">
+              <Search size={16} aria-hidden="true" />
+              <input type="search" name="q" placeholder={t('ابحث برقم السيارة أو اللوحة أو المندوب', 'Search car, plate or driver')} aria-label={t('بحث في السيارات', 'Search vehicles')} />
+            </form>
+          )}
+          {demoTag}
+          {bell}
+          <LangSwitch locale={locale} back={back} className="tb-btn" />
+        </>
       }
-      side={
+      mobileTools={<>{demoTag}{bell}</>}
+      foot={
         <div className="side-foot">
-          <div className="who">{ctx.user.name}</div>
-          <div className="role">{locale === 'ar' ? ctx.roleName.ar : ctx.roleName.en}</div>
-          <div className="row mt-s" style={{ gap: 14 }}>
-            <Link href="/change-password" className="small" style={{ color: '#cfc9ba' }}>{t('كلمة المرور', 'Password')}</Link>
-            <form action={logoutAction}><button className="linkbtn small">{t('خروج', 'Sign out')}</button></form>
+          <div className="account">
+            <span className="avatar" aria-hidden="true">{initials}</span>
+            <div><b>{ctx.user.name}</b><small>{locale === 'ar' ? ctx.roleName.ar : ctx.roleName.en}</small></div>
           </div>
-          <div className="mt-s"><LangSwitch locale={locale} back={back} className="btn small dark" /></div>
+          <div className="foot-actions">
+            <LangSwitch locale={locale} back={back} className="side-btn" />
+            <Link href="/change-password" className="side-btn"><KeyRound size={16} aria-hidden="true" />{t('كلمة المرور', 'Password')}</Link>
+            <form action={logoutAction}><button className="side-btn" type="submit"><LogOut size={16} className="flip" aria-hidden="true" />{t('خروج', 'Sign out')}</button></form>
+          </div>
         </div>
       }
     >
-      <div className="topbar">
-        {company.isDemo && <span className="demo-tag">{t('بيانات تجريبية', 'Demo data')}</span>}
-        <span className="company">{locale === 'ar' ? company.name : company.nameEn}</span>
-      </div>
       {children}
     </Shell>
     </>

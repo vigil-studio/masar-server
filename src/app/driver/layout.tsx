@@ -7,6 +7,8 @@ import { prisma } from '@/lib/db';
 import { LangSwitch } from '@/components/LangSwitch';
 import { DriverNav } from '@/components/DriverNav';
 import { logoutAction } from '@/app/actions/auth';
+import { Mark } from '@/components/brand';
+import { LogOut } from 'lucide-react';
 
 export default async function DriverLayout({ children }: { children: React.ReactNode }) {
   const ctx = await driverCtx();
@@ -20,18 +22,15 @@ export default async function DriverLayout({ children }: { children: React.React
     <div className="drv">
       <a href="#main" className="skip">{t('تخطَّ إلى المحتوى', 'Skip to content')}</a>
       <header className="drv-top">
-        <span className="brand-dot" aria-hidden="true" />
-        <div style={{ minWidth: 0 }}>
-          <b>{t('مسار', 'MASAR')}</b>
-          <div className="tiny" style={{ color: '#a8a294', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ctx.user.name} · <span className="ltr">{ctx.user.driverCode}</span></div>
-        </div>
+        <Mark size={28} />
+        <div className="who"><b>{ctx.user.name}</b><small>{t('المندوب', 'Driver')} · <span className="ltr">{ctx.user.driverCode}</span></small></div>
         <span className="spacer" />
-        <LangSwitch locale={locale} back={path} className="btn small dark" />
-        <form action={logoutAction}><button className="btn small dark" type="submit">{t('خروج', 'Sign out')}</button></form>
+        <LangSwitch locale={locale} back={path} className="tb-btn" />
+        <form action={logoutAction}><button className="tb-btn icon-only" type="submit" aria-label={t('خروج', 'Sign out')}><LogOut size={17} className="flip" aria-hidden="true" /></button></form>
+        {company?.isDemo && <div className="demo-row"><span className="demo-tag"><i aria-hidden="true" />{t('نسخة تجريبية — بيانات مصطنعة', 'Demo — synthetic data')}</span></div>}
       </header>
-      <div className="demo-strip">{t('مساحة تجريبية', 'Demo workspace')} · {company?.name}</div>
       <main id="main" className="drv-body">{children}</main>
-      <DriverNav items={[{ href: '/driver', label: t('سيارتي', 'My car') }, { href: '/driver/issues', label: t('بلاغاتي', 'My issues') }, { href: '/driver/history', label: t('سجلّي', 'History') }]} />
+      <DriverNav items={[{ href: '/driver', label: t('سيارتي', 'My car'), icon: 'car' }, { href: '/driver/issues', label: t('بلاغاتي', 'My issues'), icon: 'issues' }, { href: '/driver/history', label: t('سجلّي', 'History'), icon: 'history' }]} />
     </div>
     </>
   );

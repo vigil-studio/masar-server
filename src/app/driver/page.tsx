@@ -5,6 +5,8 @@ import { prisma } from '@/lib/db';
 import { getSetting } from '@/lib/settings';
 import { latestReading } from '@/server/odometer';
 import { Badge } from '@/components/ui';
+import { CarSide } from '@/components/brand';
+import { Gauge, History, Undo2, Wrench } from 'lucide-react';
 import { ActionForm } from '@/components/ActionForm';
 import { pickupAction, returnRequestAction, driverOdometerAction } from '@/app/actions/custody';
 
@@ -39,16 +41,27 @@ export default async function MyCar() {
   );
   return (
     <>
-      <div className="drv-car">
-        <div className="row between">
-          <h1 className="small muted" style={{ margin: 0, fontWeight: 400 }}>{t('سيارتي', 'My car')}</h1>
+      <section className="drv-car" aria-labelledby="my-car-t">
+        <div className="drv-car-top">
+          <h1 id="my-car-t" className="small" style={{ margin: 0, fontWeight: 600 }}>{t('سيارتي', 'My car')}</h1>
           {c.status === 'PENDING_PICKUP' ? <Badge tone="info">{t('بانتظار تأكيد الاستلام', 'Awaiting your pickup')}</Badge> : c.status === 'RETURN_REQUESTED' ? <Badge tone="warn">{t('طلب التسليم بانتظار الاعتماد', 'Return awaiting approval')}</Badge> : <Badge tone="hot">{t('بعهدتك', 'In your custody')}</Badge>}
         </div>
-        <div className="big mt-s" data-testid="my-car">{c.vehicle.code}</div>
-        <div className="plate">{c.vehicle.plate} · {c.vehicle.make} {c.vehicle.model}</div>
-        {c.shiftLabel && <div className="small mt-s">{t('الوردية', 'Shift')}: {c.shiftLabel}</div>}
-        <div className="small muted mt-s">{t('آخر قراءة عداد', 'Last odometer')}: <b className="ltr">{last ? N.format(last.value) : '—'}</b>{last && <> · {fmtTime(last.at, locale)}</>}</div>
-      </div>
+        <div className="drv-car-id">
+          <b className="big" data-testid="my-car">{c.vehicle.code}</b>
+          <div><span className="plate-tag">{c.vehicle.plate}</span><small>{c.vehicle.make} {c.vehicle.model}{c.shiftLabel ? ` · ${t('الوردية', 'Shift')}: ${c.shiftLabel}` : ''}</small></div>
+        </div>
+        <CarSide label={t('رسم توضيحي لسيارة صغيرة', 'Illustration of a small car')} />
+        <p className="drv-odo" style={{ margin: 0 }}><Gauge size={16} aria-hidden="true" />{t('آخر قراءة', 'Last reading')} <b className="ltr">{last ? `${N.format(last.value)} ${t('كم', 'km')}` : '—'}</b>{last && <span>· {fmtTime(last.at, locale)}</span>}</p>
+      </section>
+
+      {c.status === 'ACTIVE' && (
+        <div className="drv-actions">
+          <a className="drv-act" href="#odo"><Gauge size={22} aria-hidden="true" />{t('تحديث العداد', 'Update odometer')}</a>
+          <Link className="drv-act primary" href="/driver/issues/new"><Wrench size={22} aria-hidden="true" />{t('رفع بلاغ', 'Report an issue')}</Link>
+          <a className="drv-act" href="#return"><Undo2 size={22} aria-hidden="true" />{t('طلب تسليم السيارة', 'Request return')}</a>
+          <Link className="drv-act" href="/driver/issues"><History size={22} aria-hidden="true" />{t('بلاغاتي', 'My reports')}</Link>
+        </div>
+      )}
 
       {c.status === 'PENDING_PICKUP' && (
         <section className="drv-card">
@@ -64,16 +77,13 @@ export default async function MyCar() {
       {c.status === 'ACTIVE' && (
         <>
           {stale && <div className="notice warn mt">{t(`لم يُحدّث العداد منذ أكثر من ${staleDays} أيام. حدّثه الآن.`, `Odometer not updated for over ${staleDays} days. Update it now.`)}</div>}
-          <section className="drv-card">
+          <section className="drv-card" id="odo">
             <h2>{t('تحديث العداد', 'Update odometer')}</h2>
             <ActionForm action={driverOdometerAction} submit={t('حفظ القراءة', 'Save reading')} submitClass="btn block" resetOnSuccess>
               <input name="odometer" inputMode="numeric" required placeholder={last ? `≥ ${last.value}` : ''} aria-label={t('قراءة العداد', 'Odometer reading')} dir="ltr" />
             </ActionForm>
           </section>
-          <div className="drv-actions">
-            <Link className="btn primary" href="/driver/issues/new">{t('رفع بلاغ عن السيارة', 'Report a vehicle issue')}</Link>
-          </div>
-          <section className="drv-card">
+          <section className="drv-card" id="return">
             <h2>{t('طلب تسليم السيارة', 'Request to return the vehicle')}</h2>
             <p className="small muted">{t('تبقى السيارة بعهدتك حتى يعتمد المسؤول التسليم.', 'The vehicle stays in your custody until a manager approves the return.')}</p>
             <ActionForm action={returnRequestAction} submit={t('إرسال طلب التسليم', 'Send return request')} submitClass="btn block" confirm={t('إرسال طلب التسليم؟', 'Send the return request?')}>
