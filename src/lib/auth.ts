@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { randomInt } from 'node:crypto';
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { prisma } from './db';
 import { effectivePerms, type Perm, type RoleKind } from './perms';
 import { DomainError, ForbiddenError } from './errors';
@@ -73,7 +73,27 @@ let slowLane: Promise<void> = Promise.resolve();
 let slowQueue = 0;
 
 /** التحقق من الدخول مع منع المحاولات المتكررة لكل رقم ولكل عنوان */
-export async function checkLogin(phoneRaw: string, password: string, ip: string | null) {
+/**
+ * «جهاز معروف»: بعد دخول ناجح نضع كوكي موقّعًا يربط الجهاز برقم الجوال.
+ * محاولات هذا الرقم من هذا الجهاز لا تدخل طابور الحد العام، فلا يستطيع مهاجم ملء الطابور
+ * ومنع المستخدمين المعروفين من الدخول. حد المحاولات لكل رقم يبقى ساريًا على الجميع.
+ */
+const DEVICE_COOKIE = 'masar_device';
+function deviceSig(phone: string) {
+  return createHmac('sha256', process.env.SESSION_SECRET ?? '').update(`device:${phone}`).digest('base64url');
+}
+export function deviceToken(phone: string) {
+  return deviceSig(phone);
+}
+export function isKnownDevice(phone: string, token: string | undefined | null) {
+  if (!token || !process.env.SESSION_SECRET) return false;
+  const a = Buffer.from(token);
+  const b = Buffer.from(deviceSig(phone));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+export { DEVICE_COOKIE };
+
+export async function checkLogin(phoneRaw: string, password: string, ip: string | null, deviceTokenValue?: string | null) {
   const phone = normalizePhone(phoneRaw) ?? String(phoneRaw).slice(0, 20);
   const since = new Date(Date.now() - WINDOW_MS);
   const keys = [`phone:${phone}`, ...(ip ? [`ip:${ip}`] : [])];
@@ -83,10 +103,11 @@ export async function checkLogin(phoneRaw: string, password: string, ip: string 
       throw new DomainError('محاولات كثيرة. حاول بعد 15 دقيقة.', 'Too many attempts. Try again in 15 minutes.', 'RATE_LIMIT');
     }
   }
-  // الحد العام: عند كثرة الفشل تمر المحاولات واحدة واحدة بتأخير ثابت (لا يمكن موازاتها)،
-  // وطابور الانتظار محدود؛ ما زاد عنه يُرفض مؤقتًا. كلمة المرور الصحيحة تمر متى وصل دورها.
+  // الحد العام: عند كثرة الفشل تمر محاولات الأجهزة غير المعروفة واحدة واحدة بتأخير ثابت (لا يمكن موازاتها)،
+  // وطابور الانتظار محدود؛ ما زاد عنه يُرفض مؤقتًا. الأجهزة المعروفة لرقمها لا تدخل الطابور.
   const globalFails = await prisma.loginAttempt.count({ where: { key: 'global', ok: false, at: { gte: since } } });
-  if (globalFails >= MAX_FAIL_GLOBAL) {
+  const known = isKnownDevice(phone, deviceTokenValue);
+  if (globalFails >= MAX_FAIL_GLOBAL && !known) {
     if (slowQueue >= SLOW_QUEUE_MAX) throw new DomainError('المنصة مشغولة بمحاولات دخول كثيرة. حاول بعد دقيقة.', 'Too many login attempts right now. Try again in a minute.', 'RATE_LIMIT');
     slowQueue++;
     const prev = slowLane;

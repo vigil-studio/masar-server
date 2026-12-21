@@ -1,7 +1,7 @@
 'use server';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { checkLogin } from '@/lib/auth';
+import { checkLogin, DEVICE_COOKIE, deviceToken, normalizePhone } from '@/lib/auth';
 import { getSession } from '@/lib/session';
 import { getCtx } from '@/lib/current';
 import { DomainError } from '@/lib/errors';
@@ -17,7 +17,9 @@ export async function loginAction(_: ActionState, f: FormData): Promise<ActionSt
   const ip = process.env.TRUST_PROXY === 'true' ? (h.get('x-forwarded-for')?.split(',').pop()?.trim() || null) : null;
   let dest = '/';
   try {
-    const u = await checkLogin(String(f.get('phone') ?? ''), String(f.get('password') ?? ''), ip);
+    const jar = await cookies();
+    const u = await checkLogin(String(f.get('phone') ?? ''), String(f.get('password') ?? ''), ip, jar.get(DEVICE_COOKIE)?.value);
+    jar.set(DEVICE_COOKIE, deviceToken(normalizePhone(u.phone) ?? u.phone), { httpOnly: true, sameSite: 'strict', secure: process.env.COOKIE_SECURE === 'true', path: '/', maxAge: 60 * 60 * 24 * 180 });
     const s = await getSession();
     s.uid = u.id;
     s.sv = u.sessionVersion;
