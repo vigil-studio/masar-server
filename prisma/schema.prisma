@@ -1,0 +1,512 @@
+// مسار | MASAR by VIGIL — مخطط قاعدة البيانات
+// المبالغ بالهللة (Int). الأوقات UTC، وحدود الأيام والفترات تُحسب بتوقيت الرياض (UTC+3).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Company {
+  id        Int      @id @default(autoincrement())
+  name      String
+  nameEn    String
+  isDemo    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  branches   Branch[]
+  users      User[]
+  roles      Role[]
+  vehicles   Vehicle[]
+  offices    RentalOffice[]
+  contracts  Contract[]
+  settings   Setting[]
+  categories ExpenseCategory[]
+  stages     IssueStage[]
+  audit      AuditLog[]
+}
+
+// ارتباط اختياري بفرع. غير مستخدم في الواجهة بعد: لم يُحسم مع الجهة.
+model Branch {
+  id        Int       @id @default(autoincrement())
+  companyId Int
+  company   Company   @relation(fields: [companyId], references: [id])
+  name      String
+  vehicles  Vehicle[]
+}
+
+model Role {
+  id          Int      @id @default(autoincrement())
+  companyId   Int
+  company     Company  @relation(fields: [companyId], references: [id])
+  key         String? // owner | ops | driver للأدوار الافتراضية
+  nameAr      String
+  nameEn      String
+  kind        String // OWNER | STAFF | DRIVER
+  permissions String // JSON array
+  system      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  users       User[]
+
+  @@unique([companyId, nameAr])
+}
+
+model User {
+  id                 Int       @id @default(autoincrement())
+  companyId          Int
+  company            Company   @relation(fields: [companyId], references: [id])
+  roleId             Int
+  role               Role      @relation(fields: [roleId], references: [id])
+  name               String
+  phone              String    @unique
+  driverCode         String? // رقم المندوب الثابت للمطابقة
+  passwordHash       String
+  mustChangePassword Boolean   @default(true)
+  active             Boolean   @default(true)
+  sessionVersion     Int       @default(1)
+  locale             String    @default("ar")
+  createdAt          DateTime  @default(now())
+  createdById        Int?
+  lastLoginAt        DateTime?
+
+  custodies      Custody[]      @relation("custodyDriver")
+  reportedIssues Issue[]        @relation("issueReporter")
+  assignedIssues Issue[]        @relation("issueAssignee")
+  notifications  Notification[]
+
+  @@unique([companyId, driverCode])
+}
+
+model LoginAttempt {
+  id      Int      @id @default(autoincrement())
+  key     String
+  ok      Boolean
+  at      DateTime @default(now())
+
+  @@index([key, at])
+}
+
+model Setting {
+  companyId Int
+  company   Company @relation(fields: [companyId], references: [id])
+  key       String
+  value     String // JSON
+
+  @@id([companyId, key])
+}
+
+model Vehicle {
+  id           Int       @id @default(autoincrement())
+  companyId    Int
+  company      Company   @relation(fields: [companyId], references: [id])
+  branchId     Int?
+  branch       Branch?   @relation(fields: [branchId], references: [id])
+  code         String // الرقم الداخلي
+  plate        String
+  make         String
+  model        String
+  year         Int
+  ownership    String // RENTED | OWNED
+  opStatus     String    @default("ACTIVE") // ACTIVE | STOPPED | IN_REPAIR | OUT_OF_SERVICE
+  notes        String?
+  archived     Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+
+  contractLinks ContractVehicle[]
+  custodies     Custody[]
+  odometer      OdometerReading[]
+  issues        Issue[]
+  expenses      Expense[]
+  allocations   ExpenseAllocation[]
+  settlements   Settlement[]
+  downtimes     Downtime[]
+  statusLog     VehicleStatusLog[]
+  orders        OrderRow[]
+
+  @@unique([companyId, code])
+  @@unique([companyId, plate])
+}
+
+model VehicleStatusLog {
+  id        Int      @id @default(autoincrement())
+  vehicleId Int
+  vehicle   Vehicle  @relation(fields: [vehicleId], references: [id])
+  from      String
+  to        String
+  reason    String?
+  byId      Int
+  at        DateTime @default(now())
+}
+
+model Downtime {
+  id        Int       @id @default(autoincrement())
+  vehicleId Int
+  vehicle   Vehicle   @relation(fields: [vehicleId], references: [id])
+  startAt   DateTime
+  endAt     DateTime?
+  reason    String
+  issueId   Int?
+  startedBy Int
+  endedBy   Int?
+}
+
+model RentalOffice {
+  id        Int        @id @default(autoincrement())
+  companyId Int
+  company   Company    @relation(fields: [companyId], references: [id])
+  name      String
+  contact   String?
+  phone     String?
+  email     String?
+  notes     String?
+  archived  Boolean    @default(false)
+  contracts Contract[]
+}
+
+model Contract {
+  id            Int       @id @default(autoincrement())
+  companyId     Int
+  company       Company   @relation(fields: [companyId], references: [id])
+  officeId      Int
+  office        RentalOffice @relation(fields: [officeId], references: [id])
+  number        String
+  startDate     String // YYYY-MM-DD (الرياض)
+  endDate       String
+  pricingBasis  String // MONTHLY | DAILY | FIXED_PERIOD
+  pricingNote   String? // افتراض التسعير التجريبي يُوسم هنا
+  pricingConfirmed Boolean @default(false)
+  kmLimit       Int?
+  kmLimitScope  String? // CONTRACT_TOTAL | PER_MONTH
+  alertDays     Int       @default(30)
+  notes         String?
+  archived      Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+
+  vehicles ContractVehicle[]
+  services ContractService[]
+  expenses Expense[]
+
+  @@unique([companyId, number])
+}
+
+model ContractVehicle {
+  id           Int      @id @default(autoincrement())
+  contractId   Int
+  contract     Contract @relation(fields: [contractId], references: [id])
+  vehicleId    Int
+  vehicle      Vehicle  @relation(fields: [vehicleId], references: [id])
+  rentAmount   Int // هللة، شامل الضريبة، لكل وحدة تسعير
+  startOdometer Int?
+
+  @@unique([contractId, vehicleId])
+}
+
+model ContractService {
+  id         Int      @id @default(autoincrement())
+  contractId Int
+  contract   Contract @relation(fields: [contractId], references: [id])
+  type       String // PERIODIC_MAINTENANCE | BREAKDOWN_REPAIR | TIRES | INSURANCE | ROADSIDE | REPLACEMENT | OTHER
+  label      String?
+  terms      String?
+
+  @@unique([contractId, type, label])
+}
+
+model Custody {
+  id               Int       @id @default(autoincrement())
+  vehicleId        Int
+  vehicle          Vehicle   @relation(fields: [vehicleId], references: [id])
+  driverId         Int
+  driver           User      @relation("custodyDriver", fields: [driverId], references: [id])
+  status           String // PENDING_PICKUP | ACTIVE | RETURN_REQUESTED | CLOSED | CANCELLED
+  shiftLabel       String?
+  assignedById     Int
+  assignedAt       DateTime  @default(now())
+  startAt          DateTime?
+  pickupById       Int?
+  pickupOnBehalf   Boolean   @default(false)
+  pickupOdometer   Int?
+  pickupFuel       Int? // نسبة مئوية
+  pickupNotes      String?
+  returnRequestedAt DateTime?
+  returnOdometer   Int?
+  returnFuel       Int?
+  returnNotes      String?
+  endAt            DateTime?
+  endApprovedById  Int?
+  cancelReason     String?
+  issues           Issue[]
+}
+
+model OdometerReading {
+  id          Int      @id @default(autoincrement())
+  vehicleId   Int
+  vehicle     Vehicle  @relation(fields: [vehicleId], references: [id])
+  value       Int
+  source      String // PICKUP | RETURN | DRIVER | MANUAL | CORRECTION | DEMO_TRACKER
+  at          DateTime @default(now())
+  byId        Int?
+  supersededById Int?
+  note        String?
+}
+
+model IssueStage {
+  id        Int     @id @default(autoincrement())
+  companyId Int
+  company   Company @relation(fields: [companyId], references: [id])
+  nameAr    String
+  nameEn    String
+  order     Int
+  kind      String // OPEN | WORKING | CLOSED | CANCELLED  (المعنى ثابت ولا يُعدّل)
+  archived  Boolean @default(false)
+  issues    Issue[]
+}
+
+model Issue {
+  id          Int       @id @default(autoincrement())
+  companyId   Int
+  number      Int
+  vehicleId   Int
+  vehicle     Vehicle   @relation(fields: [vehicleId], references: [id])
+  reporterId  Int
+  reporter    User      @relation("issueReporter", fields: [reporterId], references: [id])
+  custodyId   Int?
+  custody     Custody?  @relation(fields: [custodyId], references: [id])
+  type        String // BREAKDOWN | PERIODIC | ACCIDENT | TIRES | DAMAGE | OTHER
+  description String
+  unusable    Boolean   @default(false)
+  stageId     Int
+  stage       IssueStage @relation(fields: [stageId], references: [id])
+  assigneeId  Int?
+  assignee    User?     @relation("issueAssignee", fields: [assigneeId], references: [id])
+  coverage    String    @default("UNDECIDED") // UNDECIDED | COVERED | NOT_COVERED
+  repairParty String?
+  expectedAt  String?
+  cancelReason String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  events    IssueEvent[]
+  estimates RepairEstimate[]
+  expenses  Expense[]
+
+  @@unique([companyId, number])
+}
+
+model IssueEvent {
+  id      Int      @id @default(autoincrement())
+  issueId Int
+  issue   Issue    @relation(fields: [issueId], references: [id])
+  kind    String // CREATED | STAGE | ASSIGN | NOTE | COVERAGE | ESTIMATE | INVOICE | ATTACHMENT
+  fromVal String?
+  toVal   String?
+  note    String?
+  byId    Int
+  at      DateTime @default(now())
+}
+
+model RepairEstimate {
+  id         Int       @id @default(autoincrement())
+  issueId    Int
+  issue      Issue     @relation(fields: [issueId], references: [id])
+  amount     Int // هللة شامل الضريبة
+  note       String?
+  status     String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  decisionReason String?
+  createdById Int
+  createdAt  DateTime  @default(now())
+  decidedById Int?
+  decidedAt  DateTime?
+}
+
+model ExpenseCategory {
+  id        Int     @id @default(autoincrement())
+  companyId Int
+  company   Company @relation(fields: [companyId], references: [id])
+  key       String? // rent | fuel | repair | wash | parking | towing | fees | other
+  nameAr    String
+  nameEn    String
+  archived  Boolean @default(false)
+  expenses  Expense[]
+}
+
+model Expense {
+  id           Int       @id @default(autoincrement())
+  companyId    Int
+  vehicleId    Int? // null = مصروف مشترك موزّع
+  vehicle      Vehicle?  @relation(fields: [vehicleId], references: [id])
+  categoryId   Int
+  category     ExpenseCategory @relation(fields: [categoryId], references: [id])
+  description  String
+  source       String // MANUAL | CONTRACT | FUEL_PROVIDER | ISSUE
+  sourceRef    String?
+  docDate      String // YYYY-MM-DD
+  serviceStart String
+  serviceEnd   String
+  vatMode      String // INCLUSIVE | EXCLUSIVE | EXEMPT
+  vatRateBp    Int // نقاط أساس: 1500 = 15٪
+  net          Int
+  vat          Int
+  total        Int
+  docAttachmentId Int?
+  docException String?
+  status       String    @default("PENDING") // PENDING | APPROVED | REJECTED | RETURNED
+  overrun      Boolean   @default(false)
+  overrunApproved Boolean @default(false)
+  issueId      Int?
+  issue        Issue?    @relation(fields: [issueId], references: [id])
+  estimateId   Int?
+  contractId   Int?
+  contract     Contract? @relation(fields: [contractId], references: [id])
+  reviewNote   String?
+  createdById  Int
+  createdAt    DateTime  @default(now())
+  decidedById  Int?
+  decidedAt    DateTime?
+
+  allocations ExpenseAllocation[]
+  revisions   ExpenseRevision[]
+
+  @@unique([companyId, source, sourceRef])
+}
+
+model ExpenseAllocation {
+  id        Int     @id @default(autoincrement())
+  expenseId Int
+  expense   Expense @relation(fields: [expenseId], references: [id])
+  vehicleId Int
+  vehicle   Vehicle @relation(fields: [vehicleId], references: [id])
+  net       Int
+  vat       Int
+  total     Int
+
+  @@unique([expenseId, vehicleId])
+}
+
+model ExpenseRevision {
+  id        Int      @id @default(autoincrement())
+  expenseId Int
+  expense   Expense  @relation(fields: [expenseId], references: [id])
+  before    String // JSON
+  reason    String
+  byId      Int
+  at        DateTime @default(now())
+}
+
+model Settlement {
+  id           Int       @id @default(autoincrement())
+  companyId    Int
+  vehicleId    Int
+  vehicle      Vehicle   @relation(fields: [vehicleId], references: [id])
+  kind         String // DISCOUNT | REFUND
+  source       String
+  reason       String
+  serviceStart String
+  serviceEnd   String
+  amount       Int // هللة شامل الضريبة (موجب ويُخصم)
+  status       String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  docAttachmentId Int?
+  createdById  Int
+  createdAt    DateTime  @default(now())
+  decidedById  Int?
+  decidedAt    DateTime?
+  decisionNote String?
+}
+
+model Attachment {
+  id         Int      @id @default(autoincrement())
+  companyId  Int
+  entity     String // vehicle | contract | issue | expense | custody | settlement
+  entityId   Int
+  fileName   String
+  mime       String
+  size       Int
+  storageKey String   @unique
+  uploadedById Int
+  createdAt  DateTime @default(now())
+
+  @@index([entity, entityId])
+}
+
+model DataSource {
+  id         Int       @id @default(autoincrement())
+  companyId  Int
+  key        String // fuel | tracking | orders
+  nameAr     String
+  nameEn     String
+  mode       String // DEMO | NOT_CONNECTED | CONNECTED | IMPORT
+  lastSyncAt DateTime?
+  note       String?
+
+  @@unique([companyId, key])
+}
+
+model OrderImport {
+  id          Int       @id @default(autoincrement())
+  companyId   Int
+  sourceName  String
+  fileName    String
+  fileHash    String
+  periodStart String
+  periodEnd   String
+  status      String // PREVIEW | COMMITTED | DISCARDED
+  totalRows   Int
+  validRows   Int
+  errorRows   Int
+  conflictRows Int
+  errors      String // JSON
+  createdById Int
+  createdAt   DateTime  @default(now())
+  committedAt DateTime?
+  rows        OrderRow[]
+}
+
+model OrderRow {
+  id         Int      @id @default(autoincrement())
+  companyId  Int
+  importId   Int
+  import     OrderImport @relation(fields: [importId], references: [id])
+  kind       String // SINGLE | DAILY
+  sourceName String
+  orderRef   String?
+  orderAt    DateTime?
+  day        String // YYYY-MM-DD (الرياض)
+  driverCode String
+  count      Int
+  vehicleId  Int? // تُحسب المطابقة وقت الاستعلام؛ هذا للعرض فقط عند المعاينة
+  vehicle    Vehicle? @relation(fields: [vehicleId], references: [id])
+  committed  Boolean  @default(false)
+}
+
+model Notification {
+  id        Int       @id @default(autoincrement())
+  companyId Int
+  userId    Int
+  user      User      @relation(fields: [userId], references: [id])
+  kind      String
+  title     String
+  body      String?
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  companyId Int
+  company   Company  @relation(fields: [companyId], references: [id])
+  actorId   Int?
+  action    String
+  entity    String
+  entityId  Int?
+  before    String?
+  after     String?
+  reason    String?
+  at        DateTime @default(now())
+
+  @@index([companyId, at])
+}
+

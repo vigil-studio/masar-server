@@ -1,0 +1,240 @@
+import { createHash } from 'node:crypto';
+import ExcelJS from 'exceljs';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/db';
+import { audit } from '@/lib/audit';
+import { type Ctx, requirePerm } from '@/lib/auth';
+import { DomainError, NotFoundError } from '@/lib/errors';
+import { isDay, riyadhLocalToDate, dayOf } from '@/lib/time';
+import { loadSpans, matchDaily, matchSingle } from './matching';
+
+export const TEMPLATE_COLUMNS = ['row_type', 'order_id', 'order_datetime', 'date', 'driver_code', 'orders_count'] as const;
+export type RowError = { row: number; ar: string; en: string };
+type Parsed = { row: number; kind: 'SINGLE' | 'DAILY'; orderRef: string | null; orderAt: Date | null; day: string; driverCode: string; count: number };
+
+function cellText(v: unknown): string {
+  if (v == null) return '';
+  if (v instanceof Date) return v.toISOString();
+  if (typeof v === 'object' && v && 'text' in v) return String((v as { text: unknown }).text ?? '');
+  if (typeof v === 'object' && v && 'result' in v) return String((v as { result: unknown }).result ?? '');
+  return String(v).trim();
+}
+
+/** يقرأ ملف CSV أو Excel ويرجع صفوفًا نصية */
+export async function readTable(buf: Buffer, fileName: string): Promise<string[][]> {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.csv')) {
+    let text = buf.toString('utf8');
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    return parseCsv(text);
+  }
+  if (lower.endsWith('.xlsx')) {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf as unknown as ArrayBuffer);
+    const ws = wb.worksheets.find((w) => w.name === 'orders') ?? wb.worksheets[0];
+    if (!ws) return [];
+    const out: string[][] = [];
+    ws.eachRow({ includeEmpty: false }, (row) => {
+      const vals: string[] = [];
+      for (let c = 1; c <= TEMPLATE_COLUMNS.length; c++) {
+        const v = row.getCell(c).value;
+        vals.push(v instanceof Date ? excelDate(v, c) : cellText(v));
+      }
+      out.push(vals);
+    });
+    return out;
+  }
+  throw new DomainError('ارفع ملف CSV أو XLSX من القالب.', 'Upload a CSV or XLSX file based on the template.');
+}
+// Excel يخزن التاريخ بلا منطقة زمنية؛ نقرأ القيمة كما كُتبت
+function excelDate(d: Date, col: number) {
+  const iso = d.toISOString();
+  return col === 3 ? iso.slice(0, 16).replace('T', ' ') : iso.slice(0, 10);
+}
+
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cur.trim()); cur = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cur.trim()); cur = '';
+      if (row.some((c) => c !== '')) rows.push(row);
+      row = [];
+    } else cur += ch;
+  }
+  row.push(cur.trim());
+  if (row.some((c) => c !== '')) rows.push(row);
+  return rows;
+}
+
+/** التحقق من الصفوف: الأنواع والأرقام والتواريخ والتكرار داخل الملف */
+export function validateRows(table: string[][], periodStart: string, periodEnd: string, knownCodes: Set<string>) {
+  const errors: RowError[] = [];
+  const rows: Parsed[] = [];
+  if (!table.length) throw new DomainError('الملف فارغ.', 'The file is empty.');
+  const header = table[0].map((h) => h.toLowerCase().replace(/^﻿/, ''));
+  if (TEMPLATE_COLUMNS.some((c, k) => header[k] !== c)) throw new DomainError(`عناوين الأعمدة لا تطابق القالب: ${TEMPLATE_COLUMNS.join(', ')}`, `Column headers do not match the template: ${TEMPLATE_COLUMNS.join(', ')}`);
+  const seen = new Set<string>();
+  for (let k = 1; k < table.length; k++) {
+    const r = table[k];
+    const n = k + 1;
+    const [typeRaw, orderId, dt, dateRaw, code, countRaw] = r.map((x) => (x ?? '').trim());
+    const type = typeRaw.toLowerCase();
+    const err = (ar: string, en: string) => errors.push({ row: n, ar, en });
+    if (!code) { err('رقم المندوب فارغ.', 'driver_code is empty.'); continue; }
+    if (!knownCodes.has(code)) { err(`رقم المندوب ${code} غير مسجل في المنصة.`, `driver_code ${code} is not registered.`); continue; }
+    if (type === 'single') {
+      if (!orderId) { err('معرّف الطلب مطلوب للطلب المفرد.', 'order_id is required for single orders.'); continue; }
+      const at = riyadhLocalToDate(dt);
+      if (!at) { err('وقت الطلب غير صحيح. الصيغة: YYYY-MM-DD HH:mm', 'Invalid order_datetime. Format: YYYY-MM-DD HH:mm'); continue; }
+      const day = dayOf(at);
+      if (day < periodStart || day > periodEnd) { err('وقت الطلب خارج فترة التقرير.', 'Order time is outside the report period.'); continue; }
+      const key = `S:${orderId}`;
+      if (seen.has(key)) { err(`الطلب ${orderId} مكرر داخل الملف.`, `Order ${orderId} is duplicated in the file.`); continue; }
+      seen.add(key);
+      rows.push({ row: n, kind: 'SINGLE', orderRef: orderId, orderAt: at, day, driverCode: code, count: 1 });
+    } else if (type === 'daily') {
+      if (!isDay(dateRaw)) { err('التاريخ غير صحيح. الصيغة: YYYY-MM-DD', 'Invalid date. Format: YYYY-MM-DD'); continue; }
+      if (dateRaw < periodStart || dateRaw > periodEnd) { err('التاريخ خارج فترة التقرير.', 'Date is outside the report period.'); continue; }
+      if (!/^\d+$/.test(countRaw) || Number(countRaw) > 2000) { err('عدد الطلبات يجب أن يكون رقمًا صحيحًا (0 أو أكثر).', 'orders_count must be a whole number (0 or more).'); continue; }
+      const key = `D:${dateRaw}:${code}`;
+      if (seen.has(key)) { err(`إجمالي يومي مكرر للمندوب ${code} في ${dateRaw}.`, `Duplicate daily total for ${code} on ${dateRaw}.`); continue; }
+      seen.add(key);
+      rows.push({ row: n, kind: 'DAILY', orderRef: null, orderAt: null, day: dateRaw, driverCode: code, count: Number(countRaw) });
+    } else {
+      err('نوع الصف يجب أن يكون single أو daily.', 'row_type must be single or daily.');
+    }
+  }
+  // لا نخلط النوعين لنفس المندوب في نفس اليوم (يسبب ازدواجًا)
+  const singleDays = new Set(rows.filter((r) => r.kind === 'SINGLE').map((r) => `${r.driverCode}:${r.day}`));
+  for (const r of rows.filter((x) => x.kind === 'DAILY')) {
+    if (singleDays.has(`${r.driverCode}:${r.day}`)) errors.push({ row: r.row, ar: 'يوجد إجمالي يومي وطلبات مفردة لنفس المندوب واليوم.', en: 'Daily total and single orders for the same driver and day.' });
+  }
+  const bad = new Set(errors.map((e) => e.row));
+  return { rows: rows.filter((r) => !bad.has(r.row)), errors };
+}
+
+/** المعاينة: تحفظ دفعة غير معتمدة، مع التعارضات وحالة المطابقة */
+export async function previewImport(ctx: Ctx, input: { sourceName: string; periodStart: string; periodEnd: string; fileName: string; buf: Buffer }) {
+  requirePerm(ctx, 'orders.import');
+  const cid = ctx.user.companyId;
+  const sourceName = input.sourceName?.trim();
+  if (!sourceName || sourceName.length > 60) throw new DomainError('اكتب اسم مصدر التقرير (مثل: تطبيق التوصيل).', 'Enter the report source name.');
+  if (!isDay(input.periodStart) || !isDay(input.periodEnd) || input.periodStart > input.periodEnd) throw new DomainError('فترة التقرير غير صحيحة.', 'Invalid report period.');
+  if (input.buf.length > 5 * 1024 * 1024) throw new DomainError('الملف أكبر من 5 ميجابايت.', 'File is larger than 5 MB.');
+  const fileHash = createHash('sha256').update(input.buf).digest('hex');
+  const dupFile = await prisma.orderImport.findFirst({ where: { companyId: cid, fileHash, status: 'COMMITTED' } });
+  if (dupFile) throw new DomainError(`هذا الملف مستورد مسبقًا (دفعة رقم ${dupFile.id}).`, `This file was already imported (batch ${dupFile.id}).`, 'DUPLICATE');
+  const table = await readTable(input.buf, input.fileName);
+  if (table.length > 20001) throw new DomainError('الحد 20,000 صف في الملف.', 'Max 20,000 rows per file.');
+  const drivers = await prisma.user.findMany({ where: { companyId: cid, driverCode: { not: null } }, select: { id: true, driverCode: true } });
+  const { rows, errors } = validateRows(table, input.periodStart, input.periodEnd, new Set(drivers.map((d) => d.driverCode!)));
+  // تعارض مع ما سبق استيراده
+  const conflicts: RowError[] = [];
+  const singles = rows.filter((r) => r.kind === 'SINGLE').map((r) => r.orderRef!);
+  const existingSingles = new Set((await prisma.orderRow.findMany({ where: { companyId: cid, committed: true, sourceName, kind: 'SINGLE', orderRef: { in: singles } }, select: { orderRef: true } })).map((x) => x.orderRef));
+  const existingDaily = new Set((await prisma.orderRow.findMany({ where: { companyId: cid, committed: true, sourceName, kind: 'DAILY', day: { gte: input.periodStart, lte: input.periodEnd } }, select: { day: true, driverCode: true } })).map((x) => `${x.day}:${x.driverCode}`));
+  const ok: Parsed[] = [];
+  for (const r of rows) {
+    if (r.kind === 'SINGLE' && existingSingles.has(r.orderRef)) conflicts.push({ row: r.row, ar: `الطلب ${r.orderRef} مستورد مسبقًا من نفس المصدر.`, en: `Order ${r.orderRef} already imported from this source.` });
+    else if (r.kind === 'DAILY' && existingDaily.has(`${r.day}:${r.driverCode}`)) conflicts.push({ row: r.row, ar: `إجمالي ${r.driverCode} ليوم ${r.day} مستورد مسبقًا من نفس المصدر.`, en: `Daily total for ${r.driverCode} on ${r.day} already imported.` });
+    else ok.push(r);
+  }
+  const spans = await loadSpans(cid);
+  const byCode = new Map(drivers.map((d) => [d.driverCode!, d.id]));
+  const batch = await prisma.$transaction(async (tx) => {
+    await tx.orderImport.updateMany({ where: { companyId: cid, createdById: ctx.user.id, status: 'PREVIEW' }, data: { status: 'DISCARDED' } });
+    const b = await tx.orderImport.create({
+      data: {
+        companyId: cid, sourceName, fileName: input.fileName.slice(0, 120), fileHash, periodStart: input.periodStart, periodEnd: input.periodEnd, status: 'PREVIEW',
+        totalRows: table.length - 1, validRows: ok.length, errorRows: errors.length, conflictRows: conflicts.length, errors: JSON.stringify({ errors, conflicts }), createdById: ctx.user.id,
+      },
+    });
+    if (ok.length) {
+      await tx.orderRow.createMany({
+        data: ok.map((r) => {
+          const s = spans.get(byCode.get(r.driverCode)!);
+          const m = r.kind === 'SINGLE' ? matchSingle(s, r.orderAt!) : matchDaily(s, r.day);
+          return { companyId: cid, importId: b.id, kind: r.kind, sourceName, orderRef: r.orderRef, orderAt: r.orderAt, day: r.day, driverCode: r.driverCode, count: r.count, vehicleId: m.vehicleId, committed: false };
+        }),
+      });
+    }
+    return b;
+  });
+  return batch.id;
+}
+
+export async function commitImport(ctx: Ctx, batchId: number, acceptRejected: boolean) {
+  requirePerm(ctx, 'orders.import');
+  const b = await prisma.orderImport.findFirst({ where: { id: batchId, companyId: ctx.user.companyId } });
+  if (!b) throw new NotFoundError();
+  if (b.status !== 'PREVIEW') throw new DomainError('هذه الدفعة ليست في المعاينة.', 'This batch is not in preview.');
+  if (b.validRows === 0) throw new DomainError('لا توجد صفوف صالحة للاستيراد.', 'No valid rows to import.');
+  if ((b.errorRows > 0 || b.conflictRows > 0) && !acceptRejected) throw new DomainError('في الملف صفوف مرفوضة أو متعارضة. صحّحها وأعد الرفع، أو أكّد استيراد الصفوف الصالحة فقط.', 'The file has rejected or conflicting rows. Fix and re-upload, or confirm importing valid rows only.');
+  try {
+    await prisma.$transaction(async (tx) => {
+      const r = await tx.orderImport.updateMany({ where: { id: b.id, status: 'PREVIEW' }, data: { status: 'COMMITTED', committedAt: new Date() } });
+      if (r.count !== 1) throw new DomainError('تم التعامل مع الدفعة.', 'Batch already handled.', 'CONFLICT');
+      await tx.orderRow.updateMany({ where: { importId: b.id }, data: { committed: true } });
+      await tx.dataSource.updateMany({ where: { companyId: ctx.user.companyId, key: 'orders' }, data: { lastSyncAt: new Date(), note: b.sourceName } });
+      await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'orders.import', entity: 'order_import', entityId: b.id, after: { source: b.sourceName, period: `${b.periodStart}..${b.periodEnd}`, rows: b.validRows, rejected: b.errorRows, conflicts: b.conflictRows } });
+    });
+  } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new DomainError('تعارض: بعض الصفوف استوردت في دفعة أخرى للتو. أعد المعاينة.', 'Conflict: some rows were just imported in another batch. Preview again.', 'CONFLICT');
+    throw e;
+  }
+}
+
+export async function discardImport(ctx: Ctx, batchId: number) {
+  requirePerm(ctx, 'orders.import');
+  await prisma.orderImport.updateMany({ where: { id: batchId, companyId: ctx.user.companyId, status: 'PREVIEW' }, data: { status: 'DISCARDED' } });
+}
+
+/** قالب الاستيراد: CSV أو Excel مع ورقة تعليمات وأمثلة */
+export async function buildTemplate(format: 'csv' | 'xlsx', withExample: boolean): Promise<Buffer> {
+  const ex = [
+    ['single', 'ORD-50001', '2026-12-01 13:05', '', 'D-1012', '1'],
+    ['single', 'ORD-50002', '2026-12-01 13:40', '', 'D-1012', '1'],
+    ['daily', '', '', '2026-12-01', 'D-1015', '14'],
+  ];
+  const rows = withExample ? ex : [];
+  if (format === 'csv') {
+    const lines = [TEMPLATE_COLUMNS.join(','), ...rows.map((r) => r.join(','))];
+    return Buffer.from('﻿' + lines.join('\r\n') + '\r\n', 'utf8');
+  }
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('orders');
+  ws.addRow([...TEMPLATE_COLUMNS]);
+  ws.getRow(1).font = { bold: true };
+  for (const r of rows) ws.addRow(r);
+  ws.columns.forEach((c) => (c.width = 20));
+  ws.getColumn(3).numFmt = '@';
+  ws.getColumn(4).numFmt = '@';
+  const help = wb.addWorksheet('تعليمات', { views: [{ rightToLeft: true }] });
+  const lines = [
+    ['قالب استيراد الطلبات — مسار | MASAR by VIGIL'],
+    [''],
+    ['العمود', 'المعنى'],
+    ['row_type', 'single لطلب مفرد، أو daily لإجمالي يومي للمندوب'],
+    ['order_id', 'معرّف الطلب من تطبيق التوصيل (مطلوب لـ single فقط)'],
+    ['order_datetime', 'وقت الطلب بتوقيت الرياض: YYYY-MM-DD HH:mm (لـ single فقط)'],
+    ['date', 'التاريخ: YYYY-MM-DD (لـ daily فقط)'],
+    ['driver_code', 'رقم المندوب الثابت كما هو مسجّل في مسار'],
+    ['orders_count', 'عدد الطلبات (لـ daily). اتركه 1 أو فارغًا لـ single'],
+    [''],
+    ['ملاحظات', ''],
+    ['', 'لا تكتب صيغًا في الخلايا. اكتب التواريخ كنص.'],
+    ['', 'الإجمالي اليومي لا يُنسب لسيارة إذا استخدم المندوب أكثر من سيارة في اليوم.'],
+    ['', 'لا تخلط إجماليًا يوميًا وطلبات مفردة لنفس المندوب واليوم.'],
+  ];
+  for (const l of lines) help.addRow(l);
+  help.getColumn(1).width = 18;
+  help.getColumn(2).width = 80;
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}

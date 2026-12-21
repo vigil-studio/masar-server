@@ -1,0 +1,66 @@
+import { notFound } from 'next/navigation';
+import { staffCtx } from '@/lib/current';
+import { getT } from '@/lib/i18n';
+import { prisma } from '@/lib/db';
+import { fmtSar } from '@/lib/money';
+import { parsePeriod } from '@/lib/time';
+import { REPORT_TYPES, buildReport, canRunReport, reportTitle, type ReportType, type Cell, type Col } from '@/server/reports';
+import { Empty, Head, Tabs } from '@/components/ui';
+import { Period } from '@/components/Period';
+
+export default async function Reports({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const ctx = await staffCtx();
+  if (!ctx.perms.has('reports.view')) notFound();
+  const { t, locale } = await getT();
+  const raw = await searchParams;
+  const one = (k: string) => { const v = raw[k]; return Array.isArray(v) ? v[0] : v; };
+  const sp = { type: one('type'), from: one('from'), to: one('to'), vehicles: raw.v !== undefined ? ([] as string[]).concat(raw.v).join(',') : one('vehicles') };
+  const { from, to } = parsePeriod(sp);
+  const allowed = REPORT_TYPES.filter((r) => canRunReport(ctx, r));
+  const type: ReportType = allowed.includes(sp.type as ReportType) ? (sp.type as ReportType) : allowed[0];
+  const vehicles = await prisma.vehicle.findMany({ where: { companyId: ctx.user.companyId }, orderBy: { code: 'asc' } });
+  const sel = (sp.vehicles ?? '').split(',').map(Number).filter((n) => vehicles.some((v) => v.id === n));
+  const r = await buildReport(ctx, type, from, to, locale, sel.length ? sel : undefined);
+  const qs = (o: Record<string, string>) => new URLSearchParams({ type, from, to, ...(sel.length ? { vehicles: sel.join(',') } : {}), ...o }).toString();
+  const fmt = (c: Cell, col: Col) => (c == null ? '—' : col.kind === 'sar' && typeof c === 'number' ? fmtSar(c, locale, false) : typeof c === 'number' ? c.toLocaleString('en-US') : c);
+  return (
+    <>
+      <Head title={t('التقارير', 'Reports')} sub={t('التصدير يطبّق نفس المرشحات والصلاحيات ولغة الواجهة الحالية.', 'Exports apply the same filters, permissions and current language.')} actions={ctx.perms.has('reports.export') && (
+        <div className="row">
+          <a className="btn" href={`/api/export?${qs({ format: 'xlsx', lang: locale })}`} download data-testid="export-xlsx">{t('تصدير Excel', 'Export Excel')}</a>
+          <a className="btn" href={`/api/export?${qs({ format: 'pdf', lang: locale })}`} download data-testid="export-pdf">{t('تصدير PDF', 'Export PDF')}</a>
+        </div>
+      )} />
+      <Tabs items={allowed.map((k) => ({ href: `/reports?${new URLSearchParams({ type: k, from, to, ...(sel.length ? { vehicles: sel.join(',') } : {}) })}`, label: reportTitle(k, locale), current: k === type }))} />
+      <div className="row between" style={{ marginBottom: 12 }}>
+        <Period path="/reports" from={from} to={to} t={t} extra={{ type, ...(sel.length ? { vehicles: sel.join(',') } : {}) }} />
+        <details>
+          <summary className="btn small">{t('السيارات', 'Vehicles')}: {sel.length ? sel.length : t('الكل', 'All')}</summary>
+          <form method="get" className="card mt-s" style={{ position: 'absolute', zIndex: 20, minWidth: 240 }}>
+            <input type="hidden" name="type" value={type} /><input type="hidden" name="from" value={from} /><input type="hidden" name="to" value={to} />
+            <VehiclePicker vehicles={vehicles.map((v) => ({ id: v.id, label: `${v.code} — ${v.plate}` }))} selected={sel} />
+            <p className="tiny muted">{t('بلا تحديد = كل السيارات.', 'None selected = all vehicles.')}</p>
+            <button className="btn small primary">{t('تطبيق', 'Apply')}</button>
+          </form>
+        </details>
+      </div>
+      <section className="card flush">
+        {r.rows.length === 0 ? <Empty title={t('لا توجد بيانات في هذه الفترة', 'No data in this period')} /> : <div className="table-wrap"><table>
+          <thead><tr>{r.columns.map((c) => <th key={c.key} className={c.kind === 'text' ? '' : 'num'}>{c.label}</th>)}</tr></thead>
+          <tbody>{r.rows.map((row, i) => <tr key={i}>{row.map((c, j) => <td key={j} className={r.columns[j].kind === 'text' ? 'small' : 'num'}>{fmt(c, r.columns[j])}</td>)}</tr>)}</tbody>
+          {r.totals && <tfoot><tr>{r.totals.map((c, j) => <td key={j} className={r.columns[j].kind === 'text' ? 'strong' : 'num strong'}>{c === '' ? '' : fmt(c, r.columns[j])}</td>)}</tr></tfoot>}
+        </table></div>}
+      </section>
+      <div className="small muted mt-s">{r.notes.map((n, i) => <div key={i}>• {n}</div>)}</div>
+    </>
+  );
+}
+
+function VehiclePicker({ vehicles, selected }: { vehicles: { id: number; label: string }[]; selected: number[] }) {
+  // بدون JavaScript: قيمة واحدة «vehicles» تُبنى من مربعات متعددة بنفس الاسم v ثم تُدمج في الخادم
+  return (
+    <div className="stack" style={{ gap: 4, maxHeight: 260, overflow: 'auto' }}>
+      {vehicles.map((v) => <label key={v.id} className="check small"><input type="checkbox" name="v" value={v.id} defaultChecked={selected.includes(v.id)} /> {v.label}</label>)}
+    </div>
+  );
+}

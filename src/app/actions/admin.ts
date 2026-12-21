@@ -1,0 +1,85 @@
+'use server';
+import { redirect } from 'next/navigation';
+import { run, fd, type ActionState } from './_run';
+import { createUser, updateUser, setUserActive, resetPassword, saveRole } from '@/server/users';
+import { saveSetting, saveStage, saveCategory, markNotifications } from '@/server/admin';
+import { syncFuel } from '@/server/fuel';
+import { previewImport, commitImport, discardImport } from '@/server/orders';
+import { getCtx } from '@/lib/current';
+import { DomainError } from '@/lib/errors';
+import type { RoleKind } from '@/lib/perms';
+import type { SettingKey } from '@/lib/settings';
+
+export async function createUserAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => {
+    const r = await createUser(ctx, { name: fd.str(f, 'name'), phone: fd.str(f, 'phone'), roleId: fd.id(f, 'roleId'), driverCode: fd.str(f, 'driverCode') || null });
+    return { message: t('أُنشئ الحساب. كلمة المرور المؤقتة تظهر مرة واحدة فقط؛ سلّمها للمستخدم مباشرة، وسيُطلب منه تغييرها عند أول دخول.', 'Account created. The temporary password is shown once only; hand it over directly. The user must change it at first sign-in.'), data: { temp: r.tempPassword, phone: r.user.phone } };
+  }, '/users');
+}
+export async function updateUserAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => { await updateUser(ctx, fd.id(f, 'id'), { name: fd.str(f, 'name'), roleId: fd.id(f, 'roleId'), driverCode: fd.str(f, 'driverCode') || null }); return { message: t('تم الحفظ.', 'Saved.') }; }, '/users');
+}
+export async function setActiveAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => { const a = fd.str(f, 'active') === '1'; await setUserActive(ctx, fd.id(f, 'id'), a, fd.str(f, 'reason')); return { message: a ? t('تم التفعيل.', 'Activated.') : t('تم التعطيل وأُنهيت جلساته.', 'Deactivated; sessions ended.') }; }, '/users');
+}
+export async function resetPasswordAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => {
+    const temp = await resetPassword(ctx, fd.id(f, 'id'));
+    return { message: t('أُعيد التعيين وأُنهيت جلسات المستخدم. كلمة المرور المؤقتة تظهر مرة واحدة فقط.', 'Reset done; user sessions ended. The temporary password is shown once only.'), data: { temp } };
+  }, '/users');
+}
+export async function saveRoleAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => {
+    await saveRole(ctx, { id: fd.id(f, 'id') > 0 ? fd.id(f, 'id') : undefined, nameAr: fd.str(f, 'nameAr'), nameEn: fd.str(f, 'nameEn'), kind: fd.str(f, 'kind') as RoleKind, permissions: f.getAll('perm').map(String) });
+    return { message: t('حُفظ الدور.', 'Role saved.') };
+  }, '/users');
+}
+export async function saveSettingAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => {
+    const key = fd.str(f, 'key') as SettingKey;
+    const kind = fd.str(f, 'kind');
+    let value: unknown;
+    if (kind === 'num') value = fd.int(f, 'value');
+    else if (kind === 'pct') { const n = Number(fd.str(f, 'value')); if (!isFinite(n)) throw new DomainError('قيمة غير صحيحة.', 'Invalid value.'); value = Math.round(n * 100); }
+    else value = Object.fromEntries(['odometer', 'fuel', 'photos', 'notes', 'history'].map((k) => [k, fd.bool(f, k)]));
+    await saveSetting(ctx, key, value);
+    return { message: t('تم الحفظ.', 'Saved.') };
+  }, '/settings');
+}
+export async function saveStageAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => { await saveStage(ctx, { id: fd.id(f, 'id') > 0 ? fd.id(f, 'id') : undefined, nameAr: fd.str(f, 'nameAr'), nameEn: fd.str(f, 'nameEn'), order: fd.int(f, 'order') ?? 0, archived: fd.bool(f, 'archived') }); return { message: t('تم الحفظ.', 'Saved.') }; }, '/settings');
+}
+export async function saveCategoryAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => { await saveCategory(ctx, { id: fd.id(f, 'id') > 0 ? fd.id(f, 'id') : undefined, nameAr: fd.str(f, 'nameAr'), nameEn: fd.str(f, 'nameEn'), archived: fd.bool(f, 'archived') }); return { message: t('تم الحفظ.', 'Saved.') }; }, '/settings');
+}
+export async function markReadAction(f: FormData) {
+  const ctx = await getCtx();
+  if (!ctx) redirect('/login');
+  const id = Number(f.get('id'));
+  await markNotifications(ctx, f.get('all') ? 'all' : Number.isInteger(id) && id > 0 ? [id] : []);
+  const link = String(f.get('link') ?? '');
+  redirect(link.startsWith('/') && !link.startsWith('//') ? link : '/notifications');
+}
+export async function syncFuelAction(_: ActionState) {
+  return run(async (ctx, t) => {
+    const r = await syncFuel(ctx);
+    return { message: t(`اكتمل الجلب: ${r.added} سجل جديد، ${r.skipped} مكرر تم تجاهله${r.unknown ? `، ${r.unknown} لوحة غير معروفة` : ''}.`, `Fetch done: ${r.added} new, ${r.skipped} duplicates skipped${r.unknown ? `, ${r.unknown} unknown plates` : ''}.`) };
+  }, '/fuel');
+}
+export async function previewImportAction(_: ActionState, f: FormData): Promise<ActionState> {
+  let id = 0;
+  const r = await run(async (ctx) => {
+    const file = fd.files(f, 'file')[0];
+    if (!file) throw new DomainError('اختر ملف التقرير.', 'Choose the report file.');
+    if (file.size > 5 * 1024 * 1024) throw new DomainError('حجم الملف أكبر من 5 ميجابايت.', 'File is larger than 5 MB.');
+    id = await previewImport(ctx, { sourceName: fd.str(f, 'sourceName'), periodStart: fd.str(f, 'periodStart'), periodEnd: fd.str(f, 'periodEnd'), fileName: file.name, buf: Buffer.from(await file.arrayBuffer()) });
+  }, '/orders');
+  if (r?.ok) redirect(`/orders/${id}`);
+  return r;
+}
+export async function commitImportAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => { await commitImport(ctx, fd.id(f, 'id'), fd.bool(f, 'acceptRejected')); return { message: t('اعتُمد التقرير. الصفوف المرفوضة لم تُستورد.', 'Report committed. Rejected rows were not imported.') }; }, '/orders');
+}
+export async function discardImportAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => { await discardImport(ctx, fd.id(f, 'id')); return { message: t('أُلغيت المعاينة.', 'Preview discarded.') }; }, '/orders');
+}

@@ -1,0 +1,132 @@
+import { prisma } from '@/lib/db';
+import { audit } from '@/lib/audit';
+import { type Ctx, requirePerm } from '@/lib/auth';
+import { DomainError, NotFoundError } from '@/lib/errors';
+import { isDay, daysInclusive, overlapDays, maxDay, minDay } from '@/lib/time';
+import { computeVat } from '@/lib/money';
+import { getSetting } from '@/lib/settings';
+import { notifyByPerm } from './notify';
+
+export const SERVICE_TYPES = ['PERIODIC_MAINTENANCE', 'BREAKDOWN_REPAIR', 'TIRES', 'INSURANCE', 'ROADSIDE', 'REPLACEMENT', 'OTHER'] as const;
+
+export async function saveOffice(ctx: Ctx, input: { id?: number; name: string; contact?: string; phone?: string; email?: string; notes?: string }) {
+  requirePerm(ctx, 'contracts.manage');
+  const name = input.name?.trim();
+  if (!name) throw new DomainError('اكتب اسم المكتب.', 'Enter the office name.');
+  const data = { name, contact: input.contact?.trim() || null, phone: input.phone?.trim() || null, email: input.email?.trim() || null, notes: input.notes?.trim() || null };
+  if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) throw new DomainError('البريد غير صحيح.', 'Invalid email.');
+  return prisma.$transaction(async (tx) => {
+    if (input.id) {
+      const o = await tx.rentalOffice.findFirst({ where: { id: input.id, companyId: ctx.user.companyId } });
+      if (!o) throw new NotFoundError();
+      await tx.rentalOffice.update({ where: { id: o.id }, data });
+      await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'office.update', entity: 'office', entityId: o.id, before: o, after: data });
+      return o;
+    }
+    const o = await tx.rentalOffice.create({ data: { ...data, companyId: ctx.user.companyId } });
+    await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'office.create', entity: 'office', entityId: o.id, after: data });
+    return o;
+  });
+}
+
+export type ContractInput = {
+  id?: number; officeId: number; number: string; startDate: string; endDate: string;
+  pricingBasis: string; pricingNote?: string | null; kmLimit?: number | null; kmLimitScope?: string | null; alertDays?: number | null; notes?: string | null;
+  vehicles: { vehicleId: number; rentAmount: number; startOdometer?: number | null }[];
+  services: { type: string; label?: string | null; terms?: string | null }[];
+};
+
+export async function saveContract(ctx: Ctx, i: ContractInput) {
+  requirePerm(ctx, 'contracts.manage');
+  const cid = ctx.user.companyId;
+  const number = i.number?.trim();
+  if (!number) throw new DomainError('رقم العقد مطلوب.', 'Contract number is required.');
+  if (!isDay(i.startDate) || !isDay(i.endDate) || i.startDate > i.endDate) throw new DomainError('تواريخ العقد غير صحيحة.', 'Invalid contract dates.');
+  if (!['MONTHLY', 'DAILY', 'FIXED_PERIOD'].includes(i.pricingBasis)) throw new DomainError('اختر أساس التسعير.', 'Choose a pricing basis.');
+  if (i.kmLimit != null) {
+    if (!Number.isInteger(i.kmLimit) || i.kmLimit <= 0) throw new DomainError('حد الكيلومترات غير صحيح.', 'Invalid km limit.');
+    if (i.kmLimitScope !== 'CONTRACT_TOTAL' && i.kmLimitScope !== 'PER_MONTH') throw new DomainError('حدّد هل حد الكيلومترات للعقد كله أو لكل شهر.', 'Specify whether the km limit is for the whole contract or per month.');
+  }
+  if (!i.vehicles.length) throw new DomainError('أضف سيارة واحدة على الأقل.', 'Add at least one vehicle.');
+  const office = await prisma.rentalOffice.findFirst({ where: { id: i.officeId, companyId: cid } });
+  if (!office) throw new DomainError('اختر مكتب التأجير.', 'Choose the rental office.');
+  const ids = i.vehicles.map((v) => v.vehicleId);
+  if (new Set(ids).size !== ids.length) throw new DomainError('سيارة مكررة في العقد.', 'Duplicate vehicle in contract.');
+  const vs = await prisma.vehicle.findMany({ where: { id: { in: ids }, companyId: cid } });
+  if (vs.length !== ids.length) throw new NotFoundError();
+  if (vs.some((v) => v.ownership !== 'RENTED')) throw new DomainError('السيارة المملوكة لا تحتاج عقد إيجار.', 'Owned vehicles do not need a rental contract.');
+  for (const v of i.vehicles) if (!Number.isInteger(v.rentAmount) || v.rentAmount <= 0) throw new DomainError('مبلغ الإيجار لكل سيارة مطلوب.', 'Rent amount per vehicle is required.');
+  // لا عقدين متداخلين للسيارة نفسها
+  const overlapping = await prisma.contractVehicle.findMany({ where: { vehicleId: { in: ids }, contract: { companyId: cid, archived: false, id: i.id ? { not: i.id } : undefined, startDate: { lte: i.endDate }, endDate: { gte: i.startDate } } }, include: { vehicle: true, contract: true } });
+  if (overlapping.length) throw new DomainError(`السيارة ${overlapping[0].vehicle.code} مرتبطة بعقد آخر في نفس الفترة (${overlapping[0].contract.number}).`, `Vehicle ${overlapping[0].vehicle.code} is on another contract in the same period.`);
+  const services = i.services.filter((s) => SERVICE_TYPES.includes(s.type as never));
+  const data = {
+    officeId: office.id, number, startDate: i.startDate, endDate: i.endDate, pricingBasis: i.pricingBasis,
+    pricingNote: i.pricingNote?.trim() || null, kmLimit: i.kmLimit ?? null, kmLimitScope: i.kmLimit != null ? i.kmLimitScope! : null,
+    alertDays: i.alertDays ?? (await getSetting(cid, 'contracts.alertDaysDefault')), notes: i.notes?.trim() || null,
+  };
+  return prisma.$transaction(async (tx) => {
+    let id = i.id;
+    if (id) {
+      const old = await tx.contract.findFirst({ where: { id, companyId: cid }, include: { vehicles: true, services: true } });
+      if (!old) throw new NotFoundError();
+      await tx.contract.update({ where: { id }, data });
+      await tx.contractVehicle.deleteMany({ where: { contractId: id } });
+      await tx.contractService.deleteMany({ where: { contractId: id } });
+      await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'contract.update', entity: 'contract', entityId: id, before: old, after: { ...data, vehicles: i.vehicles, services } });
+    } else {
+      if (await tx.contract.findFirst({ where: { companyId: cid, number } })) throw new DomainError('رقم العقد مستخدم.', 'Contract number already exists.');
+      const c = await tx.contract.create({ data: { ...data, companyId: cid } });
+      id = c.id;
+      await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'contract.create', entity: 'contract', entityId: id, after: { ...data, vehicles: i.vehicles, services } });
+    }
+    for (const v of i.vehicles) await tx.contractVehicle.create({ data: { contractId: id!, vehicleId: v.vehicleId, rentAmount: v.rentAmount, startOdometer: v.startOdometer ?? null } });
+    for (const s of services) await tx.contractService.create({ data: { contractId: id!, type: s.type, label: s.label?.trim() || null, terms: s.terms?.trim() || null } });
+    return id!;
+  });
+}
+
+/**
+ * يُعدّ سجل إيجار من العقد لفترة خدمة محددة، كمصروف بانتظار اعتماد المالك.
+ * المبلغ يُدخله المسؤول (أو يُقترح من مبلغ العقد) — لا قاعدة تلقائية لاحتساب جزء الشهر.
+ */
+export async function prepareRent(ctx: Ctx, input: { contractId: number; vehicleId: number; serviceStart: string; serviceEnd: string; amount: number; docDate: string; note?: string }) {
+  requirePerm(ctx, 'expenses.create');
+  const cid = ctx.user.companyId;
+  const c = await prisma.contract.findFirst({ where: { id: input.contractId, companyId: cid }, include: { vehicles: true } });
+  if (!c) throw new NotFoundError();
+  if (!c.vehicles.some((v) => v.vehicleId === input.vehicleId)) throw new DomainError('السيارة ليست ضمن العقد.', 'Vehicle is not on this contract.');
+  if (!isDay(input.serviceStart) || !isDay(input.serviceEnd) || input.serviceStart > input.serviceEnd) throw new DomainError('فترة الخدمة غير صحيحة.', 'Invalid service period.');
+  if (overlapDays(input.serviceStart, input.serviceEnd, c.startDate, c.endDate) !== daysInclusive(input.serviceStart, input.serviceEnd)) throw new DomainError('فترة الخدمة خارج مدة العقد.', 'Service period is outside the contract term.');
+  if (!Number.isInteger(input.amount) || input.amount <= 0) throw new DomainError('المبلغ مطلوب.', 'Amount is required.');
+  const ref = `${c.number}:${input.vehicleId}:${input.serviceStart}:${input.serviceEnd}`;
+  const rent = await prisma.expenseCategory.findFirst({ where: { companyId: cid, key: 'rent' } });
+  const rate = await getSetting(cid, 'vat.defaultRateBp');
+  const v = computeVat(input.amount, 'INCLUSIVE', rate);
+  // لا سجلين إيجار متداخلين لنفس السيارة والعقد
+  const overlap = await prisma.expense.findFirst({ where: { companyId: cid, contractId: c.id, vehicleId: input.vehicleId, status: { not: 'REJECTED' }, serviceStart: { lte: input.serviceEnd }, serviceEnd: { gte: input.serviceStart } } });
+  if (overlap) throw new DomainError('يوجد سجل إيجار لنفس السيارة يتداخل مع هذه الفترة.', 'A rent record already overlaps this period for this vehicle.', 'CONFLICT');
+  return prisma.$transaction(async (tx) => {
+    const e = await tx.expense.create({
+      data: {
+        companyId: cid, vehicleId: input.vehicleId, categoryId: rent!.id, description: `إيجار ${c.number} (${maxDay(input.serviceStart, c.startDate)} → ${minDay(input.serviceEnd, c.endDate)})${input.note ? ' — ' + input.note : ''}`,
+        source: 'CONTRACT', sourceRef: ref, docDate: input.docDate, serviceStart: input.serviceStart, serviceEnd: input.serviceEnd,
+        vatMode: 'INCLUSIVE', vatRateBp: rate, ...v, contractId: c.id, status: 'PENDING', createdById: ctx.user.id,
+      },
+    });
+    await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'expense.rent_prepare', entity: 'expense', entityId: e.id, after: { ref, amount: input.amount } });
+    await notifyByPerm(tx, cid, 'OWNER', { kind: 'approval', title: 'سجل إيجار بانتظار الاعتماد', link: '/approvals' }, ctx.user.id);
+    return e;
+  });
+}
+
+export async function archiveContract(ctx: Ctx, id: number, reason: string) {
+  requirePerm(ctx, 'contracts.manage');
+  const c = await prisma.contract.findFirst({ where: { id, companyId: ctx.user.companyId } });
+  if (!c) throw new NotFoundError();
+  if (!reason?.trim()) throw new DomainError('اكتب السبب.', 'Enter a reason.');
+  await prisma.$transaction(async (tx) => {
+    await tx.contract.update({ where: { id }, data: { archived: !c.archived } });
+    await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: c.archived ? 'contract.unarchive' : 'contract.archive', entity: 'contract', entityId: id, reason });
+  });
+}

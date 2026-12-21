@@ -1,0 +1,4 @@
+﻿row_type,order_id,order_datetime,date,driver_code,orders_count
+single,ORD-50001,2026-12-01 13:05,,D-1012,1
+single,ORD-50002,2026-12-01 13:40,,D-1012,1
+daily,,,2026-12-01,D-1015,14

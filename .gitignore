@@ -1,0 +1,13 @@
+node_modules
+.next
+.env
+storage/
+backups/
+prisma/*.db
+prisma/*.db-journal
+test-results/
+.tmp/
+*.tsbuildinfo
+next-env.d.ts
+demo-accounts.local.txt
+.tmp-dev.log
