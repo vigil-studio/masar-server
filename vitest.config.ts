@@ -10,7 +10,7 @@ export default defineConfig({
   test: {
     include: ['tests/unit/**/*.test.ts'],
     globalSetup: ['tests/unit/global-setup.ts'],
-    env: { DATABASE_URL: TEST_DB, STORAGE_DIR: './.tmp/test-storage', SESSION_SECRET: 'test-secret-test-secret-test-secret-123' },
+    env: { DATABASE_URL: TEST_DB, STORAGE_DIR: './.tmp/test-storage', SESSION_SECRET: 'test-secret-test-secret-test-secret-123', CORS_ORIGINS: 'https://web.example.test' },
     fileParallelism: false,
     testTimeout: 30000,
     hookTimeout: 120000,
