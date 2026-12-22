@@ -3,7 +3,7 @@ type L = { ar: string; en: string; tone?: 'ok' | 'warn' | 'bad' | 'info' | 'hot'
 const m = (ar: string, en: string, tone?: L['tone']): L => ({ ar, en, tone });
 
 export const OP_STATUS: Record<string, L> = {
-  ACTIVE: m('جاهزة', 'Ready', 'ok'),
+  ACTIVE: m('صالحة للتشغيل', 'Roadworthy', 'ok'),
   STOPPED: m('متوقفة بسبب عطل', 'Stopped (fault)', 'bad'),
   IN_REPAIR: m('قيد الإصلاح', 'In repair', 'warn'),
   OUT_OF_SERVICE: m('خارج الخدمة', 'Out of service', 'info'),
@@ -16,9 +16,9 @@ export function displayStatus(opStatus: string, custody: string | null | undefin
   return m('متاحة', 'Available', 'ok');
 }
 export const CUSTODY_STATUS: Record<string, L> = {
-  PENDING_PICKUP: m('بانتظار تأكيد الاستلام', 'Awaiting pickup', 'info'),
-  ACTIVE: m('عهدة فعلية', 'Active', 'hot'),
-  RETURN_REQUESTED: m('طلب تسليم بانتظار الاعتماد', 'Return requested', 'warn'),
+  PENDING_PICKUP: m('بانتظار الاستلام', 'Awaiting pickup', 'warn'),
+  ACTIVE: m('بعهدة المندوب', 'With driver', 'ok'),
+  RETURN_REQUESTED: m('طلب تسليم', 'Return requested', 'warn'),
   CLOSED: m('مغلقة', 'Closed', 'ok'),
   CANCELLED: m('ملغاة', 'Cancelled', 'info'),
 };
@@ -48,7 +48,7 @@ export const EXP_STATUS: Record<string, L> = {
   PENDING: m('بانتظار الاعتماد', 'Pending approval', 'warn'),
   APPROVED: m('معتمد', 'Approved', 'ok'),
   REJECTED: m('مرفوض', 'Rejected', 'bad'),
-  RETURNED: m('معاد للمراجعة', 'Returned for review', 'hot'),
+  RETURNED: m('معاد للمراجعة', 'Returned for review', 'warn'),
 };
 export const EST_STATUS: Record<string, L> = { PENDING: m('بانتظار الموافقة', 'Pending', 'warn'), APPROVED: m('موافق عليه', 'Approved', 'ok'), REJECTED: m('مرفوض', 'Rejected', 'bad') };
 export const SOURCE: Record<string, L> = {
@@ -62,8 +62,8 @@ export const READING_SOURCE: Record<string, L> = {
 };
 export const ROLE_KIND: Record<string, L> = { OWNER: m('مالك', 'Owner'), STAFF: m('إدارة', 'Staff'), DRIVER: m('مندوب', 'Driver') };
 export const ORDERS_STATUS: Record<string, L> = {
-  OK: m('مكتملة', 'Complete', 'ok'), NO_ORDERS: m('لا توجد طلبات', 'No orders', 'info'),
-  NO_REPORT: m('لا يوجد تقرير', 'No report', 'info'), INCOMPLETE: m('بيانات غير كافية', 'Insufficient data', 'warn'),
+  OK: m('مكتملة', 'Complete', 'ok'), NO_ORDERS: m('لا طلبات في الفترة', 'No orders in period', 'info'),
+  NO_REPORT: m('لا يوجد تقرير طلبات', 'No orders report', 'info'), INCOMPLETE: m('بيانات الطلبات ناقصة', 'Orders data incomplete', 'warn'),
 };
 export const MATCH_REASON: Record<string, L> = {
   NO_CUSTODY: m('لا توجد عهدة موثقة في ذلك الوقت', 'No documented custody at that time'),

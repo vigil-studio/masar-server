@@ -67,7 +67,7 @@ export default async function Orders() {
               <li>{t('الطلب المفرد يُنسب للسيارة التي كانت بعهدة المندوب وقت الطلب.', 'A single order goes to the vehicle in the driver’s custody at that time.')}</li>
               <li>{t('الإجمالي اليومي يُنسب فقط إذا استخدم المندوب سيارة واحدة في ذلك اليوم.', 'A daily total is attributed only if the driver used one vehicle that day.')}</li>
               <li>{t('لا مطابقة بالاسم أو التخمين.', 'No matching by name or guesswork.')}</li>
-              <li>{t('ما لا يُطابق يظهر مع السبب، ويجعل تكلفة الطلب «بيانات غير كافية» للسيارات المتأثرة.', 'Unmatched rows appear with the reason and make per-order cost “insufficient data” for affected vehicles.')}</li>
+              <li>{t('ما لا يُطابق يظهر مع السبب، ويجعل تكلفة الطلب «بيانات الطلبات ناقصة» للسيارات المتأثرة.', 'Unmatched rows appear with the reason and make per-order cost “orders data incomplete” for affected vehicles.')}</li>
             </ul>
           </section>
         </aside>

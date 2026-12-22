@@ -8,6 +8,7 @@ import { parsePeriod, todayRiyadh } from '@/lib/time';
 import { EXP_STATUS, SETTLE_KIND, SOURCE, lbl } from '@/lib/labels';
 import { Badge, Empty, Head, Tabs, VCode } from '@/components/ui';
 import { Period } from '@/components/Period';
+import { AutoSelect } from '@/components/AutoSelect';
 import { ActionForm } from '@/components/ActionForm';
 import { createSettlementAction } from '@/app/actions/expenses';
 
@@ -28,17 +29,17 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
   const q = (o: Record<string, string>) => `/expenses?${new URLSearchParams({ ...base, ...(status ? { status } : {}), ...(vehicle ? { vehicle: String(vehicle) } : {}), ...(category ? { category: String(category) } : {}), ...o })}`;
   return (
     <>
-      <Head title={t('المصاريف والتسويات', 'Expenses & settlements')} sub={t('حسب فترة الخدمة. المعتمد فقط يدخل التكلفة.', 'By service period. Only approved items count.')} actions={ctx.perms.has('expenses.create') && <Link className="btn primary" href="/expenses/new">{t('تسجيل مصروف', 'Record expense')}</Link>} />
+      <Head title={t('المصاريف والتسويات', 'Expenses & settlements')} sub={t('حسب فترة الخدمة. المعتمد فقط يدخل التكلفة.', 'By service period. Only approved items count.')} actions={ctx.perms.has('expenses.create') && <Link className="btn primary small" href="/expenses/new">{t('تسجيل مصروف', 'Record expense')}</Link>} />
       <Tabs items={[{ href: q({ tab: 'expenses' }), label: t('المصاريف', 'Expenses'), current: tab === 'expenses' }, { href: q({ tab: 'settlements' }), label: t('التسويات (خصومات واستردادات)', 'Settlements (discounts & refunds)'), current: tab === 'settlements' }]} />
-      <div className="row between" style={{ marginBottom: 12 }}>
+      <div className="toolbar">
         <Period path="/expenses" from={from} to={to} t={t} extra={{ tab }} />
         {tab === 'expenses' && (
-          <form method="get" className="row">
+          <form method="get">
             <input type="hidden" name="from" value={from} /><input type="hidden" name="to" value={to} /><input type="hidden" name="tab" value={tab} />
-            <select name="status" defaultValue={status} aria-label={t('الحالة', 'Status')} style={{ width: 150 }}><option value="">{t('كل الحالات', 'All statuses')}</option>{Object.keys(EXP_STATUS).map((k) => <option key={k} value={k}>{lbl(EXP_STATUS, k, locale)}</option>)}</select>
-            <select name="vehicle" defaultValue={vehicle || ''} aria-label={t('السيارة', 'Vehicle')} style={{ width: 120 }}><option value="">{t('كل السيارات', 'All vehicles')}</option>{vehicles.map((v) => <option key={v.id} value={v.id}>{v.code}</option>)}</select>
-            <select name="category" defaultValue={category || ''} aria-label={t('النوع', 'Type')} style={{ width: 150 }}><option value="">{t('كل الأنواع', 'All types')}</option>{cats.map((c) => <option key={c.id} value={c.id}>{locale === 'ar' ? c.nameAr : c.nameEn}</option>)}</select>
-            <button className="btn small">{t('تصفية', 'Filter')}</button>
+            <AutoSelect name="status" defaultValue={status} aria-label={t('الحالة', 'Status')}><option value="">{t('كل الحالات', 'All statuses')}</option>{Object.keys(EXP_STATUS).map((k) => <option key={k} value={k}>{lbl(EXP_STATUS, k, locale)}</option>)}</AutoSelect>
+            <AutoSelect name="vehicle" defaultValue={vehicle || ''} aria-label={t('السيارة', 'Vehicle')}><option value="">{t('كل السيارات', 'All vehicles')}</option>{vehicles.map((v) => <option key={v.id} value={v.id}>{v.code}</option>)}</AutoSelect>
+            <AutoSelect name="category" defaultValue={category || ''} aria-label={t('النوع', 'Type')}><option value="">{t('كل الأنواع', 'All types')}</option>{cats.map((c) => <option key={c.id} value={c.id}>{locale === 'ar' ? c.nameAr : c.nameEn}</option>)}</AutoSelect>
+            <noscript><button className="btn small">{t('تصفية', 'Filter')}</button></noscript>
           </form>
         )}
       </div>
@@ -53,17 +54,17 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
     });
     if (!list.length) return <section className="card"><Empty title={t('لا توجد مصاريف في هذه الفترة', 'No expenses in this period')} /></section>;
     return (
-      <section className="card flush"><div className="table-wrap"><table>
-        <thead><tr><th>{t('السيارة', 'Vehicle')}</th><th>{t('النوع', 'Type')}</th><th>{t('الوصف', 'Description')}</th><th>{t('فترة الخدمة', 'Service period')}</th><th className="hide-m">{t('المصدر', 'Source')}</th><th>{t('الحالة', 'Status')}</th><th className="num">{t('الإجمالي', 'Total')}</th></tr></thead>
+      <section className="card flush"><div className="table-wrap"><table className="m-rows">
+        <thead><tr><th>{t('السيارة', 'Vehicle')}</th><th>{t('النوع', 'Type')}</th><th>{t('الوصف', 'Description')}</th><th>{t('فترة الخدمة', 'Service period')}</th><th className="hide-m">{t('المستند', 'Document')}</th><th>{t('الحالة', 'Status')}</th><th className="num">{t('الإجمالي', 'Total')}</th></tr></thead>
         <tbody>{list.map((e) => (
           <tr key={e.id}>
-            <td>{e.vehicle ? <VCode code={e.vehicle.code} /> : <span className="small">{t('مشترك', 'Shared')}: {e.allocations.map((a) => a.vehicle.code).join('، ')}</span>}</td>
-            <td className="small">{locale === 'ar' ? e.category.nameAr : e.category.nameEn}</td>
-            <td className="small"><Link className="rowlink" href={`/expenses/${e.id}`}>{e.description}</Link>{e.overrun && e.status === 'PENDING' && <div><Badge tone="hot">{t('أعلى من التقدير', 'Above estimate')}</Badge></div>}</td>
-            <td className="small nowrap">{fmtDay(e.serviceStart, locale)}{e.serviceEnd !== e.serviceStart && <> – {fmtDay(e.serviceEnd, locale)}</>}</td>
-            <td className="small hide-m">{lbl(SOURCE, e.source, locale)}</td>
-            <td><Badge tone={EXP_STATUS[e.status].tone}>{lbl(EXP_STATUS, e.status, locale)}</Badge></td>
-            <td className="num">{fmtSar(e.total, locale)}</td>
+            <td className="m-a">{e.vehicle ? <VCode code={e.vehicle.code} /> : <span className="small">{t('مشترك', 'Shared')}: {e.allocations.map((a) => a.vehicle.code).join('، ')}</span>}</td>
+            <td className="m-b">{locale === 'ar' ? e.category.nameAr : e.category.nameEn}</td>
+            <td className="m-c"><Link className="rowlink" href={`/expenses/${e.id}`}>{e.description}</Link>{e.overrun && e.status === 'PENDING' && <div><Badge tone="hot">{t('أعلى من التقدير', 'Above estimate')}</Badge></div>}</td>
+            <td className="small nowrap m-d">{fmtDay(e.serviceStart, locale)}{e.serviceEnd !== e.serviceStart && <> – {fmtDay(e.serviceEnd, locale)}</>}</td>
+            <td className="small hide-m">{e.docAttachmentId != null ? t('مرفق', 'Attached') : <span className="muted">{t('بلا مستند', 'No document')}</span>}<div className="muted nowrap">{lbl(SOURCE, e.source, locale)}</div></td>
+            <td className="m-e"><Badge tone={EXP_STATUS[e.status].tone}>{lbl(EXP_STATUS, e.status, locale)}</Badge></td>
+            <td className="num m-amt">{fmtSar(e.total, locale)}</td>
           </tr>))}</tbody></table></div></section>
     );
   }

@@ -7,9 +7,9 @@ export default async function ChangePassword() {
   const ctx = await pageCtx({ allowMustChange: true });
   const { t } = await getT();
   return (
-    <main className="auth-form" style={{ minHeight: '100dvh' }}>
+    <main className="auth-form">
       <div className="box card">
-        <h1 style={{ fontSize: 22, margin: '0 0 6px' }}>{t('تغيير كلمة المرور', 'Change password')}</h1>
+        <h1>{t('تغيير كلمة المرور', 'Change password')}</h1>
         <p className="muted small">
           {ctx.user.mustChangePassword
             ? t('كلمة المرور الحالية مؤقتة. اختر كلمة مرور جديدة للمتابعة.', 'Your current password is temporary. Choose a new one to continue.')
@@ -22,7 +22,7 @@ export default async function ChangePassword() {
             <label className="field"><span>{t('تأكيد كلمة المرور', 'Confirm password')}</span><input name="confirm" type="password" autoComplete="new-password" required minLength={8} dir="ltr" /></label>
           </div>
         </ActionForm>
-        <form action={logoutAction} className="mt"><button className="linkbtn small" style={{ color: 'var(--muted)' }}>{t('تسجيل الخروج', 'Sign out')}</button></form>
+        <form action={logoutAction} className="mt"><button className="linkbtn small">{t('تسجيل الخروج', 'Sign out')}</button></form>
       </div>
     </main>
   );

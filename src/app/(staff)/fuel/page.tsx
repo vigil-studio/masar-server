@@ -26,7 +26,7 @@ export default async function Fuel({ searchParams }: { searchParams: Promise<Rec
   return (
     <>
       <Head title={t('الوقود', 'Fuel')} sub={t('مصدر بيانات الوقود: ربط مباشر مع مزوّد عبر API فقط، بلا إدخال يدوي.', 'Fuel data comes from a direct provider API only, with no manual entry.')} />
-      <div className="notice warn" style={{ marginBottom: 14 }}>
+      <div className="notice warn">
         <b>{t('مزوّد تجريبي — بيانات وهمية.', 'Demo provider — synthetic data.')}</b> {t('الربط الفعلي مع مزوّد الوقود غير مفعّل، ويحتاج توثيق API رسميًا وصلاحية وصول من حساب الجهة. لا يوجد ربط فعلي مع أي مزوّد حالي.', 'The real fuel-provider integration is not connected; it needs official API documentation and access granted from the client account. No real provider is connected.')}
       </div>
       <div className="grid g2">
@@ -53,10 +53,7 @@ export default async function Fuel({ searchParams }: { searchParams: Promise<Rec
           </ol>
         </section>
       </div>
-      <div className="row between mt" style={{ marginBottom: 12 }}>
-        <h2 style={{ margin: 0 }}>{t('سجلات الوقود', 'Fuel records')}</h2>
-        <Period path="/fuel" from={from} to={to} t={t} />
-      </div>
+      <div className="toolbar mt"><h2 className="h-sm" style={{ margin: 0 }}>{t('سجلات الوقود', 'Fuel records')}</h2><Period path="/fuel" from={from} to={to} t={t} /></div>
       <section className="card flush">
         {rows.length === 0 ? <Empty title={t('لا توجد سجلات وقود في هذه الفترة', 'No fuel records in this period')} /> : <div className="table-wrap"><table>
           <thead><tr><th>{t('السيارة', 'Vehicle')}</th><th>{t('اليوم', 'Day')}</th><th>{t('الوصف', 'Description')}</th><th className="hide-m">{t('المرجع', 'Reference')}</th><th>{t('الحالة', 'Status')}</th>{canCost && <th className="num">{t('المبلغ', 'Amount')}</th>}</tr></thead>

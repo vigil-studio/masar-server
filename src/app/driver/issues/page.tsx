@@ -11,19 +11,21 @@ export default async function MyIssues() {
   const list = ctx.perms.has('driver.issues') ? await prisma.issue.findMany({ where: { reporterId: ctx.user.id }, include: { vehicle: true, stage: true }, orderBy: { createdAt: 'desc' } }) : [];
   return (
     <>
-      <div className="row between" style={{ marginBottom: 12 }}>
-        <h1 style={{ fontSize: 20, margin: 0 }}>{t('بلاغاتي', 'My issues')}</h1>
+      <div className="row between">
+        <h1>{t('بلاغاتي', 'My issues')}</h1>
         {ctx.perms.has('driver.issues') && <Link className="btn primary small" href="/driver/issues/new">{t('بلاغ جديد', 'New issue')}</Link>}
       </div>
-      {list.length === 0 ? <Empty title={t('لا توجد بلاغات', 'No issues')} /> : (
-        <ul className="drv-list">{list.map((i) => (
-          <li key={i.id}><Link href={`/driver/issues/${i.id}`}>
-            <div className="row between"><b>#{i.number} · {i.vehicle.code}</b><Badge tone={STAGE_KIND_TONE[i.stage.kind]}>{locale === 'ar' ? i.stage.nameAr : i.stage.nameEn}</Badge></div>
-            <div className="small">{lbl(ISSUE_TYPE, i.type, locale)} — {i.description.slice(0, 70)}</div>
-            <div className="tiny muted">{fmtTime(i.createdAt, locale)}</div>
-          </Link></li>))}
-        </ul>
-      )}
+      <section className="panel-x">
+        {list.length === 0 ? <Empty title={t('لم ترفع أي بلاغ', 'You have not reported anything')} /> : (
+          <ul className="drv-list">{list.map((i) => (
+            <li key={i.id}><Link href={`/driver/issues/${i.id}`}>
+              <div className="row between"><b className="strong">{lbl(ISSUE_TYPE, i.type, locale)} <bdi className="muted">#{i.number}</bdi></b><Badge tone={STAGE_KIND_TONE[i.stage.kind]}>{locale === 'ar' ? i.stage.nameAr : i.stage.nameEn}</Badge></div>
+              <div>{i.description.slice(0, 90)}</div>
+              <div className="small muted">{t('السيارة', 'Vehicle')} {i.vehicle.code} · {fmtTime(i.createdAt, locale)}</div>
+            </Link></li>))}
+          </ul>
+        )}
+      </section>
     </>
   );
 }

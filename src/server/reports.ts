@@ -46,7 +46,7 @@ export async function buildReport(ctx: Ctx, type: ReportType, from: string, to: 
       { key: 'orders', label: t('طلبات مطابقة', 'Matched orders'), kind: 'int' }, { key: 'per', label: t('تكلفة السيارة لكل طلب، قبل أجور المناديب، شامل الضريبة', 'Vehicle cost per order, before driver wages, incl. VAT'), kind: 'sar' }, { key: 'state', label: t('حالة المؤشر', 'Indicator status'), kind: 'text' },
     ];
     const list = vehicles.map((v) => costs.get(v.id)!).filter(Boolean);
-    const st = (s: string) => ({ OK: t('مكتمل', 'Complete'), NO_ORDERS: t('لا توجد طلبات', 'No orders'), NO_REPORT: t('لا يوجد تقرير طلبات', 'No order report'), INCOMPLETE: t('بيانات غير كافية', 'Insufficient data') } as Record<string, string>)[s] ?? s;
+    const st = (s: string) => ({ OK: t('مكتمل', 'Complete'), NO_ORDERS: t('لا توجد طلبات', 'No orders'), NO_REPORT: t('لا يوجد تقرير طلبات', 'No order report'), INCOMPLETE: t('بيانات الطلبات ناقصة', 'Orders data incomplete') } as Record<string, string>)[s] ?? s;
     const rows = list.map((c) => { const v = vMap.get(c.vehicleId)!; return [v.code, v.plate, lbl(OWNERSHIP, v.ownership, locale), c.rent, c.fuel, c.repair, c.other, c.settlements ? -c.settlements : 0, c.net, c.pending.amount, Math.round(c.downtimeMs / 3600_000), c.orders.matched, c.perOrder, st(c.orders.status)]; });
     const s = sumCosts(list);
     return { ...base, columns: cols, rows, totals: [t('الإجمالي', 'Total'), '', '', s.rent, s.fuel, s.repair, s.other, s.settlements ? -s.settlements : 0, s.net, s.pending, Math.round(s.downtimeMs / 3600_000), list.reduce((a, c) => a + c.orders.matched, 0), null, ''], notes: [

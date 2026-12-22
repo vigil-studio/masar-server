@@ -37,12 +37,12 @@ export default async function CustodyPage({ searchParams }: { searchParams: Prom
           {groups.map(([st, title]) => {
             const list = open.filter((c) => c.status === st);
             return (
-              <section className="card" key={st}>
-                <h2>{title} <span className="muted small">({list.length})</span></h2>
-                {list.length === 0 ? <p className="muted small">{t('لا يوجد.', 'None.')}</p> : (
-                  <div className="stack">
+              <section className="panel-x lst" key={st}>
+                <div className="px-h"><h2>{title} <span className="px-sub">{list.length}</span></h2></div>
+                {list.length === 0 ? <p className="px-empty">{t('لا يوجد.', 'None.')}</p> : (
+                  <div>
                     {list.map((c) => (
-                      <div key={c.id} className="row between" style={{ borderTop: '1px solid var(--line)', paddingTop: 12, alignItems: 'flex-start' }} id={`c${c.id}`}>
+                      <div key={c.id} className="item" id={`c${c.id}`}>
                         <div>
                           <div className="row"><Link href={`/vehicles/${c.vehicleId}?tab=custody`}><VCode code={c.vehicle.code} plate={c.vehicle.plate} /></Link> <b>{c.driver.name}</b> <span className="muted tiny">{c.driver.driverCode}</span></div>
                           <div className="small muted mt-s">
@@ -92,7 +92,7 @@ export default async function CustodyPage({ searchParams }: { searchParams: Prom
             <h2>{t('آخر العهد المغلقة', 'Recently closed')}</h2>
             {closed.length === 0 ? <Empty title={t('لا يوجد', 'None')} /> : <div className="table-wrap"><table>
               <thead><tr><th>{t('السيارة', 'Vehicle')}</th><th>{t('المندوب', 'Driver')}</th><th>{t('من', 'From')}</th><th>{t('إلى', 'To')}</th><th>{t('الحالة', 'Status')}</th></tr></thead>
-              <tbody>{closed.map((c) => <tr key={c.id}><td><VCode code={c.vehicle.code} /></td><td>{c.driver.name}{c.shiftLabel && <span className="muted tiny"> · {c.shiftLabel}</span>}</td><td className="small">{c.startAt ? fmtTime(c.startAt, locale) : '—'}</td><td className="small">{c.endAt ? fmtTime(c.endAt, locale) : '—'}</td><td><Badge tone={CUSTODY_STATUS[c.status].tone}>{lbl(CUSTODY_STATUS, c.status, locale)}</Badge></td></tr>)}</tbody>
+              <tbody>{closed.map((c) => <tr key={c.id}><td><VCode code={c.vehicle.code} /></td><td className="nowrap">{c.driver.name}{c.shiftLabel && <span className="muted tiny"> · {c.shiftLabel}</span>}</td><td className="small nowrap">{c.startAt ? fmtTime(c.startAt, locale) : '—'}</td><td className="small nowrap">{c.endAt ? fmtTime(c.endAt, locale) : '—'}</td><td><Badge tone={CUSTODY_STATUS[c.status].tone}>{lbl(CUSTODY_STATUS, c.status, locale)}</Badge></td></tr>)}</tbody>
             </table></div>}
           </section>
         </div>

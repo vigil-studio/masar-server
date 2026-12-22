@@ -79,24 +79,25 @@ export default async function StaffLayout({ children }: { children: React.ReactN
     <Shell
       sections={sections}
       extra={extra}
+      workspace={locale === 'ar' ? company.name : company.nameEn}
       menuLabel={t('الأقسام', 'Sections')}
+      adminLabel={t('الإدارة', 'Administration')}
       moreLabel={t('المزيد', 'More')}
       closeLabel={t('إغلاق', 'Close')}
       skipLabel={t('تخطَّ إلى المحتوى', 'Skip to content')}
       brand={<Brand t={t} />}
-      demo={demoTag}
       tools={
         <>
-          <span className="bar-demo">{demoTag}</span>
-          <Link href="/notifications" className="bar-btn" aria-label={t(`التنبيهات (${unread})`, `Notifications (${unread})`)}>
+          {company.isDemo && <>{demoTag}<span className="demo-dot">{t('تجريبي', 'Demo')}</span></>}
+          <Link href="/notifications" className="tb-btn bell" aria-label={t(`التنبيهات (${unread})`, `Notifications (${unread})`)}>
             <Bell size={18} strokeWidth={1.75} aria-hidden="true" />{unread ? <em className="count">{unread}</em> : null}
           </Link>
-          <LangSwitch locale={locale} back={back} className="bar-btn bar-lang" />
+          <span className="lang"><LangSwitch locale={locale} back={back} className="tb-btn" /></span>
           <details className="acct">
-            <summary aria-label={t('الحساب', 'Account')}><span className="avatar" aria-hidden="true">{initials}</span><ChevronDown size={14} aria-hidden="true" /></summary>
-            <div className="menu end">
+            <summary aria-label={t('الحساب', 'Account')}><span className="avatar" aria-hidden="true">{initials}</span><span className="acct-who">{role}</span><ChevronDown size={14} aria-hidden="true" /></summary>
+            <div className="menu">
               {who}
-              <Link href="/change-password" className="menu-row"><KeyRound size={17} aria-hidden="true" />{t('تغيير كلمة المرور', 'Change password')}</Link>
+              <Link href="/change-password" className="menu-row"><KeyRound size={17} strokeWidth={1.75} aria-hidden="true" />{t('تغيير كلمة المرور', 'Change password')}</Link>
               {signOut}
             </div>
           </details>
@@ -104,9 +105,9 @@ export default async function StaffLayout({ children }: { children: React.ReactN
       }
       account={
         <div className="sheet-acct">
-          <span className="avatar" aria-hidden="true">{initials}</span>{who}
-          <LangSwitch locale={locale} back={back} className="bar-btn" />
-          <Link href="/change-password" className="sheet-row"><KeyRound size={18} aria-hidden="true" />{t('تغيير كلمة المرور', 'Change password')}</Link>
+          {who}
+          <LangSwitch locale={locale} back={back} className="menu-row" />
+          <Link href="/change-password" className="sheet-row"><KeyRound size={18} strokeWidth={1.75} aria-hidden="true" />{t('تغيير كلمة المرور', 'Change password')}</Link>
           {signOut}
         </div>
       }

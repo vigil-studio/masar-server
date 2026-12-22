@@ -1,18 +1,21 @@
 import Link from 'next/link';
-import { ArrowRight } from 'lucide-react';
 import { staffCtx } from '@/lib/current';
-import { getT, nf, fmtDay } from '@/lib/i18n';
+import { getT, nf } from '@/lib/i18n';
 import { fmtSar } from '@/lib/money';
 import { parsePeriod } from '@/lib/time';
 import { computeCosts, sumCosts } from '@/server/costs';
 import { vehiclesWithCustody } from '@/server/views';
 import { loadTasks } from '@/server/tasks';
-import { Period } from '@/components/Period';
-import { CostChart } from '@/components/CostChart';
+import { Empty, Head, PanelHead } from '@/components/ui';
+import { Period, periodLabel } from '@/components/Period';
+import { CostBar, CostChart, Num, costParts, grossOf } from '@/components/CostChart';
 import { TaskList } from '@/components/TaskList';
-import { STATES, carsWord, fleetState, type FleetState } from '@/components/fleet';
+import { STATES, carsWord, fleetState, stateLabel, type FleetState } from '@/components/fleet';
 
-/** الرئيسية: أربعة مؤشرات، رسم واحد للتكلفة، وأهم ثلاث مهام. التفاصيل في صفحاتها. */
+/**
+ * الرئيسية: ملخص للإدارة في عمودين بمعنى واحد لكل عمود.
+ * «الأسطول الآن» حالات لحظية وما ينتظر إجراء، و«التكلفة» كل ما يتبع الفترة المختارة.
+ */
 export default async function Dashboard({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await staffCtx();
   const { t, locale } = await getT();
@@ -23,60 +26,83 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const canCost = ctx.perms.has('costs.view');
   const N = nf(locale);
   const period = new URLSearchParams({ from, to }).toString();
+  const by = sp.by === 'vehicle' ? 'vehicle' : 'category';
 
   const vs = canV ? await vehiclesWithCustody(ctx) : [];
-  const totals = canCost ? sumCosts([...(await computeCosts(cid, from, to, vs.map((v) => v.id))).values()]) : null;
+  const costs = canCost ? await computeCosts(cid, from, to, vs.map((v) => v.id)) : null;
+  const totals = costs ? sumCosts([...costs.values()]) : null;
   const tasks = await loadTasks(ctx, t, locale);
-  const by = Object.fromEntries(STATES.map((s) => [s, vs.filter((v) => fleetState(v.opStatus, v.custody?.status) === s).length])) as Record<FleetState, number>;
-  const go = <span className="kpi-go">{t('عرض', 'View')}<ArrowRight size={15} className="flip" aria-hidden="true" /></span>;
+  const n = Object.fromEntries(STATES.map((s) => [s, vs.filter((v) => fleetState(v.opStatus, v.custody?.status) === s).length])) as Record<FleetState, number>;
+  const returning = vs.filter((v) => v.opStatus === 'ACTIVE' && v.custody?.status === 'RETURN_REQUESTED').length;
+  const inRepair = vs.filter((v) => v.opStatus === 'IN_REPAIR').length;
+  const state = (s: FleetState, sub: string) => (
+    <Link className={`kpi st-${s}`} href={`/vehicles?status=${s}`}>
+      <span className="kpi-l"><i className="dot" aria-hidden="true" />{stateLabel(s, t)}</span><b className="kpi-v">{N.format(n[s])}</b><span className="kpi-s">{sub}</span>
+    </Link>
+  );
+  const m = (v: number) => fmtSar(v, locale, false);
 
   return (
     <>
-      <div className="head home-head">
-        <div><h1>{t('الأسطول اليوم', 'Fleet today')}</h1><p className="phead-sub">{fmtDay(from, locale)} – {fmtDay(to, locale)}</p></div>
-        <div className="actions"><Period path="/dashboard" from={from} to={to} t={t} /></div>
-      </div>
-
-      {canV && (
-        <nav className="hkpis" aria-label={t('المؤشرات', 'Indicators')}>
-          <Link className="hkpi st-working" href="/vehicles?status=working">
-            <span className="kpi-l"><i className="dot" aria-hidden="true" />{t('عاملة', 'Working')}</span>
-            <b className="kpi-v">{N.format(by.working)}</b>
-            <small>{t(`من ${carsWord(vs.length, 'ar')}`, `of ${carsWord(vs.length, 'en')}`)}</small>{go}
-          </Link>
-          <Link className="hkpi st-available" href="/vehicles?status=available">
-            <span className="kpi-l"><i className="dot" aria-hidden="true" />{t('متاحة', 'Available')}</span>
-            <b className="kpi-v">{N.format(by.available)}</b>
-            <small>{by.reserved ? t(`و${N.format(by.reserved)} بانتظار الاستلام`, `+${by.reserved} awaiting pickup`) : t('بلا مندوب', 'No driver')}</small>{go}
-          </Link>
-          <Link className="hkpi st-stopped" href="/vehicles?status=stopped">
-            <span className="kpi-l"><i className="dot" aria-hidden="true" />{t('متوقفة', 'Stopped')}</span>
-            <b className="kpi-v">{N.format(by.stopped)}</b>
-            <small>{t('صيانة أو خارج الخدمة', 'Maintenance or out of service')}</small>{go}
-          </Link>
-          {totals && (
-            <Link className="hkpi money" href={`/expenses?${period}`}>
-              <span className="kpi-l">{t('صافي تكلفة الفترة', 'Net cost, period')}</span>
-              <b className="kpi-v">{fmtSar(totals.net, locale, false)}<small>{t('ر.س', 'SAR')}</small></b>
-              <small>{t('معتمد، بعد التسويات', 'Approved, after settlements')}</small>{go}
-            </Link>
+      <Head title={t('ملخص الأسطول', 'Fleet summary')} actions={canCost && <Period path="/dashboard" from={from} to={to} t={t} extra={by === 'vehicle' ? { by } : {}} />} />
+      <div className={`home-grid ${totals ? '' : 'solo'}`}>
+        <div className="col">
+          {canV && (
+            <section className="panel-x now" aria-labelledby="nw-t">
+              <PanelHead id="nw-t" title={t('الأسطول الآن', 'Fleet now')}><Link className="link" href="/vehicles">{t(`كل السيارات (${N.format(vs.length)})`, `All vehicles (${vs.length})`)}</Link></PanelHead>
+              <div className="kpis">
+                {state('working', returning ? t(`منها ${N.format(returning)} طلب تسليم`, `${returning} return requested`) : t('مع مندوب', 'With drivers'))}
+                {state('available', t('بلا مندوب', 'No driver'))}
+                {state('stopped', inRepair ? t(`منها ${N.format(inRepair)} قيد الإصلاح`, `${inRepair} in repair`) : t('خارج التشغيل', 'Out of operation'))}
+              </div>
+              <p className="kfoot">{t('المجموع', 'Total')} {carsWord(vs.length, locale)}
+                {n.reserved > 0 ? <>{t('، منها ', ', including ')}<Link className="link" href="/vehicles?status=reserved">{t(`${N.format(n.reserved)} بانتظار الاستلام`, `${n.reserved} awaiting pickup`)}</Link><span className="kfoot-why">{t('، مسندة لمندوب لم يستلمها بعد', ', assigned but not picked up yet')}</span></> : t('، كلها ضمن الحالات الثلاث', ', all in the three states')}.
+              </p>
+            </section>
           )}
-        </nav>
-      )}
+          <section className="panel-x todo" aria-labelledby="td-t">
+            <PanelHead id="td-t" title={t('يحتاج إجراء', 'Needs action')}>{tasks.length > 3 && <Link className="link" href="/tasks">{t(`عرض الكل (${N.format(tasks.length)})`, `View all (${tasks.length})`)}</Link>}</PanelHead>
+            {tasks.length ? <TaskList tasks={tasks.slice(0, 3)} /> : <Empty title={t('لا شيء ينتظر الآن', 'Nothing waiting right now')} />}
+          </section>
+        </div>
 
-      <div className={`home-grid${totals ? '' : ' one'}`}>
-        {totals && (
-          <section aria-labelledby="c-title" className="block">
-            <div className="block-head"><h2 id="c-title">{t('توزيع التكلفة', 'Cost breakdown')}</h2>{ctx.perms.has('reports.view') && <Link className="link-more" href={`/reports?${period}`}>{t('لكل سيارة', 'Per vehicle')}</Link>}</div>
-            <CostChart s={totals} locale={locale} t={t} pending={{ count: totals.pendingCount, amount: totals.pending }} pendingHref={ctx.kind === 'OWNER' ? '/approvals' : '/expenses?status=PENDING'} />
+        {totals && costs && (
+          <section className="panel-x cost" aria-labelledby="co-t">
+            <PanelHead id="co-t" title={t('التكلفة', 'Cost')} sub={periodLabel(from, to, locale)}>
+              <div className="seg sm" role="group" aria-label={t('طريقة العرض', 'View')}>
+                <Link href={`/dashboard?${period}`} scroll={false} aria-current={by === 'category' ? 'true' : undefined}>{t('حسب البند', 'By category')}</Link>
+                <Link href={`/dashboard?${period}&by=vehicle`} scroll={false} aria-current={by === 'vehicle' ? 'true' : undefined}>{t('حسب السيارة', 'By vehicle')}</Link>
+              </div>
+            </PanelHead>
+            <Link className="kpi k-money" href={`/expenses?${period}`}>
+              <span className="kpi-l">{t('صافي التكلفة المعتمدة', 'Approved net cost')}</span>
+              <b className="kpi-v"><Num>{m(totals.net)}</Num><small>{t('ر.س', 'SAR')}</small></b>
+              <span className="kpi-s">{totals.pendingCount ? t(`لا يشمل ${N.format(totals.pendingCount)} مصروفًا معلّقًا بقيمة ${m(totals.pending)}`, `Excludes ${totals.pendingCount} pending expenses worth ${m(totals.pending)}`) : t('لا مصاريف معلّقة في الفترة', 'No pending expenses in the period')}</span>
+            </Link>
+            {by === 'category' ? <CostChart s={totals} net={totals.net} locale={locale} t={t} href={`/expenses?${period}`} /> : <ByVehicle />}
           </section>
         )}
-        <section aria-labelledby="a-title" className="block">
-          <div className="block-head"><h2 id="a-title">{t('يحتاج إجراء', 'Needs action')}</h2>{tasks.length > 0 && <span className="count-pill">{N.format(tasks.length)}</span>}</div>
-          {tasks.length ? <TaskList tasks={tasks.slice(0, 3)} /> : <p className="muted">{t('لا شيء ينتظر الآن.', 'Nothing waiting right now.')}</p>}
-          {tasks.length > 3 && <Link className="btn block mt-s" href="/tasks">{t(`عرض الكل (${N.format(tasks.length)})`, `View all (${tasks.length})`)}</Link>}
-        </section>
       </div>
     </>
   );
+
+  function ByVehicle() {
+    const rows = vs.map((v) => ({ v, c: costs!.get(v.id)! })).sort((a, b) => b.c.net - a.c.net);
+    const top = rows.slice(0, 5), rest = rows.slice(5);
+    const max = Math.max(1, ...top.map((x) => grossOf(x.c)));
+    return (
+      <div className="brk by-car">
+        <ul className="cat-key">{costParts(totals!, t).map((p) => <li key={p.k}><i className={`sw c-${p.k}`} aria-hidden="true" />{p.l}</li>)}</ul>
+        <ul className="brk-rows">
+          {top.map(({ v, c }) => (
+            <li key={v.id}><Link className="brk-row" href={`/vehicles/${v.id}?${period}&tab=expenses`}>
+              <span className="brk-n">{t(`السيارة ${v.code}`, `Vehicle ${v.code}`)}{c.settlements !== 0 && <small>{t(`بعد خصم ${m(c.settlements)}`, `after ${m(c.settlements)} off`)}</small>}</span>
+              <CostBar s={c} t={t} scale={grossOf(c) / max} /><b className="brk-v" dir="ltr">{m(c.net)}</b>
+            </Link></li>
+          ))}
+          {rest.length > 0 && <li><Link className="brk-row rest" href={ctx.perms.has('reports.view') ? `/reports?${period}` : `/vehicles?${period}`}><span className="brk-n">{locale === 'ar' ? `${carsWord(rest.length, 'ar')} أخرى` : `${rest.length} others`}</span><span /><b className="brk-v" dir="ltr">{m(rest.reduce((a, x) => a + x.c.net, 0))}</b></Link></li>}
+        </ul>
+      </div>
+    );
+  }
 }

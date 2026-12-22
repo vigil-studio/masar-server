@@ -5,7 +5,7 @@ import type { getT } from '@/lib/i18n';
 
 type Ctx = { kind: string; perms: Set<string>; user: { companyId: number } };
 type TT = Awaited<ReturnType<typeof getT>>['t'];
-export type Task = { sev: 'high' | 'mid'; kind: 'approve' | 'return' | 'issues' | 'contract' | 'km' | 'odometer' | 'unusable'; text: string; href: string };
+export type Task = { sev: 'high' | 'mid'; kind: 'approve' | 'return' | 'issues' | 'contract' | 'km' | 'odometer' | 'unusable'; text: string; meta?: string; act: string; href: string };
 
 /** نص الخادم قد يحوي تواريخ ISO: نعرضها مقروءة حتى لا تنكسر في اتجاه النص */
 const prose = (s: string, locale: 'ar' | 'en') => s.replace(/\(?(\d{4}-\d{2}-\d{2})\)?/g, (_m, d: string) => fmtDay(d, locale));
@@ -15,24 +15,38 @@ export async function loadTasks(ctx: Ctx, t: TT, locale: 'ar' | 'en'): Promise<T
   const cid = ctx.user.companyId;
   const N = new Intl.NumberFormat(locale === 'ar' ? 'ar-SA-u-nu-latn' : 'en-US');
   const out: Task[] = [];
-  const pending =
-    (await prisma.expense.count({ where: { companyId: cid, status: 'PENDING' } })) +
-    (await prisma.repairEstimate.count({ where: { status: 'PENDING', issue: { companyId: cid } } })) +
-    (await prisma.settlement.count({ where: { companyId: cid, status: 'PENDING' } }));
+  const [nExp, nEst, nSet] = await Promise.all([
+    prisma.expense.count({ where: { companyId: cid, status: 'PENDING' } }),
+    prisma.repairEstimate.count({ where: { status: 'PENDING', issue: { companyId: cid } } }),
+    prisma.settlement.count({ where: { companyId: cid, status: 'PENDING' } }),
+  ]);
+  const pending = nExp + nEst + nSet;
+  const parts = [[nExp, 'مصروف', 'expense(s)'], [nEst, 'تقدير إصلاح', 'repair estimate(s)'], [nSet, 'تسوية', 'settlement(s)']].filter(([n]) => n) as [number, string, string][];
   if (pending && (ctx.kind === 'OWNER' || ctx.perms.has('costs.view')))
-    out.push({ sev: 'high', kind: 'approve', href: ctx.kind === 'OWNER' ? '/approvals' : '/expenses?status=PENDING', text: ctx.kind === 'OWNER' ? t(`${N.format(pending)} بانتظار اعتمادك`, `${pending} awaiting your approval`) : t(`${N.format(pending)} بانتظار اعتماد المالك`, `${pending} awaiting owner approval`) });
+    out.push({ sev: 'high', kind: 'approve', href: ctx.kind === 'OWNER' ? '/approvals' : '/expenses?status=PENDING', act: ctx.kind === 'OWNER' ? t('مراجعة', 'Review') : t('عرض', 'View'),
+      text: ctx.kind === 'OWNER' ? t(`${N.format(pending)} بانتظار اعتمادك`, `${pending} awaiting your approval`) : t(`${N.format(pending)} بانتظار اعتماد المالك`, `${pending} awaiting owner approval`),
+      meta: parts.map(([n, ar, en]) => `${N.format(n)} ${locale === 'ar' ? ar : en}`).join(t('، ', ', ')) });
   if (ctx.perms.has('custody.manage')) {
-    const returns = await prisma.custody.count({ where: { status: 'RETURN_REQUESTED', vehicle: { companyId: cid } } });
-    if (returns) out.push({ sev: 'high', kind: 'return', href: '/custody', text: t(`${N.format(returns)} طلب تسليم سيارة بانتظار الاعتماد`, `${returns} vehicle return request(s) waiting`) });
+    const rs = await prisma.custody.findMany({ where: { status: 'RETURN_REQUESTED', vehicle: { companyId: cid } }, include: { vehicle: true, driver: true }, orderBy: { returnRequestedAt: 'asc' } });
+    if (rs.length) out.push({ sev: 'high', kind: 'return', href: '/custody', act: t('اعتماد التسليم', 'Approve return'),
+      text: rs.length === 1 ? t(`طلب تسليم من ${rs[0].driver.name}`, `Return requested by ${rs[0].driver.name}`) : t(`${N.format(rs.length)} طلبات تسليم بانتظار الاعتماد`, `${rs.length} vehicle returns waiting`),
+      meta: rs.slice(0, 3).map((r) => t(`السيارة ${r.vehicle.code}`, `Vehicle ${r.vehicle.code}`)).join(t('، ', ', ')) });
   }
   if (ctx.perms.has('issues.view') || ctx.perms.has('issues.manage')) {
     const open = await prisma.issue.count({ where: { companyId: cid, stage: { kind: { in: ['OPEN', 'WORKING'] } } } });
-    if (open) out.push({ sev: 'mid', kind: 'issues', href: '/issues', text: t(`${N.format(open)} بلاغ مفتوح قيد المتابعة`, `${open} open issue(s) in progress`) });
+    if (open) out.push({ sev: 'mid', kind: 'issues', href: '/issues', act: t('عرض البلاغات', 'View issues'), text: t(`${N.format(open)} بلاغ مفتوح قيد المتابعة`, `${open} open issue(s) in progress`) });
   }
   const kinds = { CONTRACT_END: 'contract', KM_LIMIT: 'km', ODOMETER_STALE: 'odometer', UNUSABLE: 'unusable' } as const;
+  const codes = new Map((await prisma.vehicle.findMany({ where: { companyId: cid }, select: { id: true, code: true } })).map((v) => [v.id, v.code]));
+  const acts = { CONTRACT_END: t('عرض العقد', 'View contract'), KM_LIMIT: t('عرض العقد', 'View contract'), ODOMETER_STALE: t('فتح السيارة', 'Open vehicle'), UNUSABLE: t('عرض البلاغ', 'View issue') } as const;
   for (const a of await computeAlerts(cid)) {
     const href = a.vehicleId && a.kind !== 'UNUSABLE' ? `/vehicles/${a.vehicleId}?tab=${a.kind === 'KM_LIMIT' ? 'contract' : 'overview'}` : a.link;
-    out.push({ sev: a.severity, kind: kinds[a.kind], href, text: prose(locale === 'ar' ? a.ar : a.en, locale) });
+    const text = prose(locale === 'ar' ? a.ar : a.en, locale);
+    // تاريخ انتهاء العقد سياق، فينزل للسطر الثاني
+    const m = a.kind === 'CONTRACT_END' ? /^(.*?(?:يوم|day\(s\)))\s+(.+)$/.exec(text) : null;
+    const code = a.vehicleId ? codes.get(a.vehicleId) : undefined;
+    out.push({ sev: a.severity, kind: kinds[a.kind], href, act: acts[a.kind], text: m ? m[1].replace('day(s)', 'days') : text.replace(/^(السيارة|Vehicle)\s+\S+?[:：]\s*/, ''),
+      meta: m ? t(`تاريخ الانتهاء ${m[2]}`, `End date ${m[2]}`) : code ? t(`السيارة ${code}`, `Vehicle ${code}`) : undefined });
   }
   return out.sort((x, y) => (x.sev === 'high' ? 0 : 1) - (y.sev === 'high' ? 0 : 1));
 }

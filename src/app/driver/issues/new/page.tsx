@@ -11,12 +11,12 @@ export default async function NewDriverIssue() {
   const { t, locale } = await getT();
   const c = await prisma.custody.findFirst({ where: { driverId: ctx.user.id, status: { in: ['ACTIVE', 'RETURN_REQUESTED'] } }, include: { vehicle: true } });
   if (!c || !ctx.perms.has('driver.issues')) {
-    return <div className="drv-car"><p>{t('يمكنك رفع بلاغ عن السيارة التي بعهدتك فقط، بعد تأكيد استلامها.', 'You can report issues only for the vehicle in your custody, after confirming pickup.')}</p><Link className="btn" href="/driver">{t('سيارتي', 'My car')}</Link></div>;
+    return <section className="card"><p>{t('يمكنك رفع بلاغ عن السيارة التي بعهدتك فقط، بعد تأكيد استلامها.', 'You can report issues only for the vehicle in your custody, after confirming pickup.')}</p><Link className="btn" href="/driver">{t('سيارتي', 'My car')}</Link></section>;
   }
   return (
     <>
-      <h1 style={{ fontSize: 20 }}>{t('بلاغ عن السيارة', 'Report an issue')} {c.vehicle.code}</h1>
-      <ActionForm action={createIssueAction} submit={t('إرسال البلاغ', 'Send report')} submitClass="btn primary block" pending={t('جارٍ الإرسال…', 'Sending…')}>
+      <h1>{t('بلاغ عن السيارة', 'Report an issue')} {c.vehicle.code}</h1>
+      <ActionForm action={createIssueAction} submit={t('إرسال البلاغ', 'Send report')} className="card" submitClass="btn primary block" pending={t('جارٍ الإرسال…', 'Sending…')}>
         <input type="hidden" name="vehicleId" value={c.vehicleId} />
         <div className="stack">
           <label className="field"><span>{t('نوع المشكلة', 'Problem type')}</span>

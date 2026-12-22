@@ -198,7 +198,8 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
       assert(/D-9999/.test(body) || /Unknown driver|unknown/i.test(body), 'rejected row not listed');
       await o.page.check('input[name=acceptRejected]');
       await o.page.locator('form:has(input[name=acceptRejected]) button[type=submit]').click();
-      await okStatus(o.page);
+      // إشعار المعاينة قد يكون ما زال ظاهرًا: ننتظر إشعار الاعتماد نفسه
+      await o.page.getByTestId('toast').filter({ hasText: 'Report committed' }).waitFor({ timeout: 20000 });
       assert((await db.orderRow.count({ where: { orderRef: { in: ['E2E-1', 'E2E-2'] }, committed: true } })) === 2, 'rows not committed');
       await shot(o.page, 'ops-orders-batch-en');
       return '2 valid, 1 rejected (unknown driver)';
@@ -237,12 +238,16 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
       assert(t.includes('3.00') && t.includes('1,200.00') && t.includes('400'), `metric text: ${t.replace(/\s+/g, ' ').slice(0, 160)}`);
       assert(t.includes('تكلفة السيارة لكل طلب، قبل أجور المناديب، شامل الضريبة'), 'label');
       let main = await w.page.locator('main').innerText();
-      assert(main.includes('قبل أجور المناديب') && main.includes('رسم توضيحي') && !main.includes('الخدمات المشمولة') && !main.includes('سجل العهد'), 'overview tab only');
+      assert(main.includes('قبل أجور المناديب') && main.includes('الملخص المالي') && main.includes('الحالة التشغيلية') && !main.includes('الخدمات المشمولة') && !main.includes('سجل العهد'), 'overview tab only');
       await w.page.locator('.tabs a', { hasText: 'العقد' }).click(); await w.page.waitForURL(/tab=contract/);
       main = await w.page.locator('main').innerText();
-      assert(main.includes('الخدمات المشمولة') && !main.includes('رسم توضيحي'), 'contract tab');
+      assert(main.includes('الخدمات المشمولة') && !main.includes('الملخص المالي'), 'contract tab');
       await w.page.locator('.tabs a', { hasText: 'العهد' }).click(); await w.page.waitForURL(/tab=custody/);
       assert((await w.page.locator('main').innerText()).includes('سجل العهد'), 'custody tab');
+      await w.page.goto(`${BASE}/vehicles/${v.id}?from=2026-11-01&to=2026-11-30`);
+      await w.page.goto(`${BASE}/vehicles/${v.id}?tab=expenses&from=2026-11-01&to=2026-11-30`);
+      const rows = (await w.page.locator('.tbl td.r').allInnerTexts()).map((x) => Number(x.replace(/,/g, '')));
+      assert(rows.slice(0, -1).reduce((a, b) => a + b, 0) === rows.at(-1) && rows.at(-1) === 1200, `expense summary ${rows}`);
       await w.page.goto(`${BASE}/vehicles/${v.id}?from=2026-11-01&to=2026-11-30`);
       await noOverflow(w.page, 'vehicle 12');
       await shot(w.page, 'owner-vehicle12-nov-ar');
@@ -253,7 +258,14 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
       await noOverflow(w.page, '/dashboard');
       const txt = await w.page.locator('main').innerText();
       assert(/2026/.test(txt), 'no period shown');
-      assert((await w.page.locator('.hkpi').count()) === 4, '4 KPIs');
+      assert((await w.page.locator('.kpi').count()) === 4, '4 KPIs');
+      const num = (x: string) => Number(x.replace('−', '-').replace(/[^\d.-]/g, ''));
+      const st3 = (await w.page.locator('.kpis .kpi-v').allInnerTexts()).map(num);
+      const cars = await db.vehicle.count({ where: { archived: false } });
+      const wait = await db.custody.count({ where: { status: 'PENDING_PICKUP', vehicle: { opStatus: 'ACTIVE', archived: false } } });
+      assert(st3.reduce((a, b) => a + b, 0) + wait === cars, `states ${st3} + ${wait} awaiting != ${cars}`);
+      const eq = (await w.page.locator('.brk-net bdi').allInnerTexts()).map(num);
+      assert(eq.length === 3 && Math.abs(eq[0] + eq[1] - eq[2]) < 0.01, `total - settlements = net: ${eq}`);
       assert((await w.page.locator('.cchart').count()) === 1, 'one cost chart');
       const tk = await w.page.locator('.tasks li').count();
       assert(tk >= 1 && tk <= 3, 'top tasks ' + tk);
@@ -261,9 +273,9 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
       const navs = await w.page.locator('.bar-link').allInnerTexts();
       for (const n of ['الأسطول', 'العقود', 'البلاغات', 'المصاريف', 'التقارير']) assert(navs.some((x) => x.includes(n)), 'nav ' + n);
       await shot(w.page, 'owner-dashboard-ar');
-      await w.page.locator('.hkpi.st-stopped').click(); await w.page.waitForURL(/status=stopped/);
+      await w.page.locator('.kpi.st-stopped').click(); await w.page.waitForURL(/status=stopped/);
       const st = await w.page.locator('.vrow:not(.vhead) .v-state').allInnerTexts();
-      assert(st.length > 0 && st.every((x) => !/مع مندوب|متاحة/.test(x)), 'stopped filter ' + st.join('|'));
+      assert(st.length > 0 && st.every((x) => !/عاملة|متاحة/.test(x)), 'stopped filter ' + st.join('|'));
       await w.page.locator('.vrow:not(.vhead) .v-id').first().click();
       await w.page.locator('.drawer .q-num').waitFor({ timeout: 10000 });
       await w.page.keyboard.press('Escape'); await w.page.waitForURL((u) => !u.search.includes('car='));

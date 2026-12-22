@@ -13,8 +13,9 @@ export default async function History() {
   const readings = await prisma.odometerReading.findMany({ where: { byId: ctx.user.id, supersededById: null }, include: { vehicle: true }, orderBy: { at: 'desc' }, take: 20 });
   return (
     <>
-      <h1 style={{ fontSize: 20 }}>{t('سجلّي', 'My history')}</h1>
-      <section className="drv-card">
+      <h1>{t('سجلّي', 'My history')}</h1>
+      <div className="driver-wrap">
+      <section className="card">
         <h2>{t('العهد', 'Custody')}</h2>
         {list.length === 0 ? <p className="muted small">{t('لا يوجد', 'None')}</p> : <ul className="timeline">{list.map((c) => (
           <li key={c.id}><div><b>{c.vehicle.code}</b> <Badge tone={CUSTODY_STATUS[c.status]?.tone}>{lbl(CUSTODY_STATUS, c.status, locale)}</Badge></div>
@@ -22,10 +23,11 @@ export default async function History() {
             {c.pickupOdometer != null && <div className="tiny muted">{t('العداد', 'Odometer')}: <span className="ltr">{N.format(c.pickupOdometer)}{c.returnOdometer != null && ` → ${N.format(c.returnOdometer)}`}</span></div>}
           </li>))}</ul>}
       </section>
-      <section className="drv-card">
+      <section className="card">
         <h2>{t('قراءات العداد', 'Odometer readings')}</h2>
-        {readings.length === 0 ? <p className="muted small">{t('لا يوجد', 'None')}</p> : <ul className="drv-list">{readings.map((r) => <li key={r.id} className="row between small"><span>{r.vehicle.code} · <span className="ltr">{N.format(r.value)}</span></span><span className="muted tiny">{fmtTime(r.at, locale)}</span></li>)}</ul>}
+        {readings.length === 0 ? <p className="muted small">{t('لا يوجد', 'None')}</p> : <ul className="drv-list flat">{readings.map((r) => <li key={r.id} className="row between small"><span>{r.vehicle.code} · <span className="ltr">{N.format(r.value)}</span></span><span className="muted tiny">{fmtTime(r.at, locale)}</span></li>)}</ul>}
       </section>
+      </div>
     </>
   );
 }

@@ -43,7 +43,7 @@ export default async function Batch({ params }: { params: Promise<{ id: string }
       {b.status === 'PREVIEW' && ctx.perms.has('orders.import') && (
         <section className="card mt">
           <h2>{t('اعتماد الاستيراد', 'Confirm import')}</h2>
-          {issues.length > 0 && <div className="notice warn small">{t('في الملف صفوف مرفوضة أو مكررة. الأفضل تصحيحها وإعادة الرفع. إن اعتمدت الآن ستُستورد الصفوف الصالحة فقط، وتظهر تكلفة الطلب «بيانات غير كافية» لهذه الفترة.', 'The file has rejected or duplicate rows. Best to fix and re-upload. Committing now imports valid rows only, and per-order cost shows “insufficient data” for this period.')}</div>}
+          {issues.length > 0 && <div className="notice warn small">{t('في الملف صفوف مرفوضة أو مكررة. الأفضل تصحيحها وإعادة الرفع. إن اعتمدت الآن ستُستورد الصفوف الصالحة فقط، وتظهر تكلفة الطلب «بيانات الطلبات ناقصة» لهذه الفترة.', 'The file has rejected or duplicate rows. Best to fix and re-upload. Committing now imports valid rows only, and per-order cost shows “orders data incomplete” for this period.')}</div>}
           <div className="row mt-s">
             <ActionForm action={commitImportAction} submit={t('اعتماد واستيراد', 'Commit import')} submitClass="btn primary">
               <input type="hidden" name="id" value={b.id} />

@@ -1,28 +1,24 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { ArrowLeft } from 'lucide-react';
 
+/** رأس كل صفحة: العنوان في البداية، والفترة والإجراء في النهاية. */
 export function Head({ title, sub, crumbs, actions }: { title: string; sub?: ReactNode; crumbs?: { href: string; label: string }[]; actions?: ReactNode }) {
   return (
-    <div className="head">
-      <div>
+    <div className="phead">
+      <div className="phead-t">
         {crumbs && (
-          <div className="crumbs">
-            {crumbs.map((c, i) => (
-              <span key={c.href}>
-                <Link href={c.href}>{c.label}</Link>
-                {i < crumbs.length - 1 ? ' / ' : ''}
-              </span>
-            ))}
-          </div>
+          crumbs.map((c) => <Link key={c.href} href={c.href} className="back"><ArrowLeft size={15} className="flip" aria-hidden="true" />{c.label}</Link>)
         )}
         <h1>{title}</h1>
-        {sub && <p>{sub}</p>}
+        {sub && <div className="phead-sub">{sub}</div>}
       </div>
-      {actions && <div className="actions">{actions}</div>}
+      {actions && <div className="phead-tools actions">{actions}</div>}
     </div>
   );
 }
 
+/** حالة: نقطة بلونها واسمها دائمًا. */
 export function Badge({ tone, children, plain }: { tone?: string; children: ReactNode; plain?: boolean }) {
   return <span className={`badge ${tone ?? 'info'}${plain ? ' plain' : ''}`}>{children}</span>;
 }
@@ -37,12 +33,7 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 }
 
 export function VCode({ code, plate }: { code: string; plate?: string }) {
-  return (
-    <span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
-      <span className="vcode">{code}</span>
-      {plate && <span className="plate">{plate}</span>}
-    </span>
-  );
+  return <span className="vcode"><b>{code}</b>{plate && <small>{plate}</small>}</span>;
 }
 
 export function Tabs({ items }: { items: { href: string; label: string; current: boolean }[] }) {
@@ -55,4 +46,14 @@ export function Tabs({ items }: { items: { href: string; label: string; current:
       ))}
     </nav>
   );
+}
+
+/** صف حقل: تسمية وقيمة */
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <div><dt>{label}</dt><dd>{children}</dd></div>;
+}
+
+/** رأس لوحة بعنوان وإجراء في النهاية */
+export function PanelHead({ id, title, sub, children }: { id?: string; title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+  return <div className="px-h"><h2 id={id}>{title}{sub && <> <span className="px-sub">{sub}</span></>}</h2>{children}</div>;
 }

@@ -14,7 +14,7 @@ export const metadata: Metadata = {
   description: 'منصة مراقبة سيارات التوصيل وتكاليفها',
   robots: { index: false, follow: false },
 };
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#0B0B0D' };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#FFFFFF' };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const locale = await getLocale();

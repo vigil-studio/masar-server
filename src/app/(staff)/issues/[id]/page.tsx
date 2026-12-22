@@ -48,7 +48,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
         sub={<span className="row"><Link href={`/vehicles/${issue.vehicleId}?tab=issues`}><VCode code={issue.vehicle.code} plate={issue.vehicle.plate} /></Link> {lbl(ISSUE_TYPE, issue.type, locale)} <Badge tone={STAGE_KIND_TONE[issue.stage.kind]}>{locale === 'ar' ? issue.stage.nameAr : issue.stage.nameEn}</Badge> <Badge tone={COVERAGE[issue.coverage].tone}>{lbl(COVERAGE, issue.coverage, locale)}</Badge></span>}
       />
       {issue.unusable && issue.vehicle.opStatus === 'ACTIVE' && !closed && (
-        <div className="notice bad" style={{ marginBottom: 14 }}>{t('أفاد المبلّغ أن السيارة لا تصلح للاستخدام، وحالتها ما زالت «جاهزة». قرار تغيير الحالة لك من ملف السيارة.', 'The reporter says the vehicle is unusable, and it is still marked ready. Changing the status is your decision, from the vehicle file.')} <Link href={`/vehicles/${issue.vehicleId}`}>{t('افتح ملف السيارة', 'Open vehicle')}</Link></div>
+        <div className="notice bad">{t('أفاد المبلّغ أن السيارة لا تصلح للاستخدام، وحالتها ما زالت «صالحة للتشغيل». قرار تغيير الحالة لك من ملف السيارة.', 'The reporter says the vehicle is unusable, and it is still marked roadworthy. Changing the status is your decision, from the vehicle file.')} <Link href={`/vehicles/${issue.vehicleId}`}>{t('افتح ملف السيارة', 'Open vehicle')}</Link></div>
       )}
       <div className="grid g-side">
         <div className="stack">
@@ -111,7 +111,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
                   <h3 className="mt">{t('فاتورة الإصلاح الفعلية', 'Actual repair invoice')}</h3>
                   {expenses.length === 0 ? <p className="muted small">{t('لم تُسجّل فاتورة.', 'No invoice recorded.')}</p> : (
                     <table><tbody>{expenses.map((e) => (
-                      <tr key={e.id}><td><Link href={`/expenses/${e.id}`}>{e.description}</Link>{e.overrun && <div className="tiny" style={{ color: 'var(--orange-ink)' }}>{t('أعلى من التقدير المعتمد — تحتاج موافقة صريحة', 'Above the approved estimate — needs explicit approval')}</div>}</td><td><Badge tone={EXP_STATUS[e.status].tone}>{lbl(EXP_STATUS, e.status, locale)}</Badge></td><td className="num">{fmtSar(e.total, locale)}</td></tr>
+                      <tr key={e.id}><td><Link href={`/expenses/${e.id}`}>{e.description}</Link>{e.overrun && <div className="tiny warn-t">{t('أعلى من التقدير المعتمد — تحتاج موافقة صريحة', 'Above the approved estimate — needs explicit approval')}</div>}</td><td><Badge tone={EXP_STATUS[e.status].tone}>{lbl(EXP_STATUS, e.status, locale)}</Badge></td><td className="num">{fmtSar(e.total, locale)}</td></tr>
                     ))}</tbody></table>
                   )}
                   {approvedEst && !hasInvoice && ctx.perms.has('expenses.create') && <Link className="btn small mt-s" href={`/expenses/new?issue=${id}`}>{t('تسجيل الفاتورة الفعلية', 'Record actual invoice')}</Link>}

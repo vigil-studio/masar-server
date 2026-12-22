@@ -5,7 +5,8 @@ import { getT, fmtDay, fmtTime } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
 import { fmtSar } from '@/lib/money';
 import { SETTLE_KIND, SOURCE, lbl } from '@/lib/labels';
-import { Badge, Empty, Head, VCode } from '@/components/ui';
+import { Empty, Field, Head, PanelHead, VCode } from '@/components/ui';
+import { Num } from '@/components/CostChart';
 import { TriangleAlert } from 'lucide-react';
 import { ActionForm } from '@/components/ActionForm';
 import { Decide } from '@/components/Decide';
@@ -27,16 +28,16 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
   const total = estimates.length + expenses.length + settlements.length;
   return (
     <>
-      <Head title={t('الاعتمادات', 'Approvals')} sub={t(`${total} بانتظار قرارك · لا شيء يُحسب في التكلفة قبل اعتمادك`, `${total} awaiting your decision · nothing counts as cost before you approve`)} />
+      <Head title={t('بانتظار الاعتماد', 'Awaiting approval')} sub={t(`${total} بانتظار قرارك. لا شيء يُحسب في التكلفة قبل اعتمادك.`, `${total} awaiting your decision. Nothing counts as cost before you approve.`)} />
       {total === 0 && <section className="card"><Empty title={t('لا يوجد ما ينتظر اعتمادك', 'Nothing awaiting your approval')} /></section>}
       {estimates.length > 0 && (
-        <section className="card" id="estimates" style={{ marginBottom: 20 }}>
-          <h2>{t('تقديرات إصلاح غير مشمول', 'Non-covered repair estimates')}</h2>
-          <div className="stack">{estimates.map((e) => (
-            <div key={e.id} className="row between" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-              <div><div className="row"><VCode code={e.issue.vehicle.code} /> <Link href={`/issues/${e.issueId}`}>{t('بلاغ', 'Issue')} #{e.issue.number}</Link> <b className="num">{fmtSar(e.amount, locale)}</b></div><div className="small muted">{e.note} · {fmtTime(e.createdAt, locale)}</div></div>
+        <section className="panel-x sect lst" id="estimates" aria-labelledby="es-t">
+          <PanelHead id="es-t" title={t('تقديرات إصلاح غير مشمول', 'Non-covered repair estimates')} sub={estimates.length} />
+          {estimates.map((e) => (
+            <div key={e.id} className="item">
+              <div><b>{t(`السيارة ${e.issue.vehicle.code}`, `Vehicle ${e.issue.vehicle.code}`)}، {fmtSar(e.amount, locale)}</b><p>{e.note}</p><small className="muted"><Link className="link" href={`/issues/${e.issueId}`}>{t('بلاغ', 'Issue')} #{e.issue.number}</Link> · {fmtTime(e.createdAt, locale)}</small></div>
               <Decide action={decideEstimateAction} idName="estimateId" id={e.id} t={t} noteName="reason" />
-            </div>))}</div>
+            </div>))}
         </section>
       )}
       {others.length > 0 && (() => {
@@ -47,42 +48,43 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
         const qs = (o: Record<string, string>) => `/approvals?${new URLSearchParams({ ...(kind !== 'all' ? { k: kind } : {}), ...o })}`;
         const day = (e: (typeof others)[number]) => `${fmtDay(e.serviceStart, locale)}${e.serviceEnd !== e.serviceStart ? ` – ${fmtDay(e.serviceEnd, locale)}` : ''}`;
         return (
-          <div className="ap" id="expenses" style={{ marginBottom: 20 }}>
-            <section className="panel ap-side" aria-labelledby="ap-t">
-              <div className="panel-head"><h2 id="ap-t">{t('مصاريف بانتظار قرارك', 'Expenses awaiting your decision')}</h2><span className="count-pill">{others.length}</span></div>
+          <div className="ap sect" id="expenses">
+            <section className="panel-x ap-side" aria-labelledby="ap-t">
+              <PanelHead id="ap-t" title={t('مصاريف بانتظار قرارك', 'Expenses awaiting you')}><span className="px-sub">{fmtSar(others.reduce((a, e) => a + e.total, 0), locale)}</span></PanelHead>
               <nav className="chips" aria-label={t('تصفية', 'Filter')}>
                 {([['all', t('الكل', 'All'), others.length], ['overrun', t('فوق التقدير', 'Over estimate'), others.filter((e) => e.overrun).length], ['nodoc', t('بلا مستند', 'No document'), others.filter((e) => e.docAttachmentId == null).length]] as [string, string, number][])
                   .filter(([k, , n]) => k === 'all' || n > 0)
-                  .map(([k, l, n]) => <Link key={k} className="chip" href={`/approvals?${new URLSearchParams(k !== 'all' ? { k } : {})}`} aria-current={kind === k ? 'true' : undefined}>{l} <b>{n}</b></Link>)}
+                  .map(([k, l, n]) => <Link key={k} className="chip" scroll={false} href={`/approvals?${new URLSearchParams(k !== 'all' ? { k } : {})}`} aria-current={kind === k ? 'true' : undefined}>{l} <b>{n}</b></Link>)}
               </nav>
               <div className="ap-list">
                 {shown.map((e) => (
-                  <Link key={e.id} href={qs({ e: String(e.id) }) + '#ap-detail'} className="ap-item" aria-current={sel?.id === e.id ? 'true' : undefined}>
-                    <span className="ap-l"><b>{locale === 'ar' ? e.category.nameAr : e.category.nameEn}{e.vehicle && <span className="vcode" style={{ height: 20, minWidth: 26, fontSize: 12 }}>{e.vehicle.code}</span>}</b><small>{day(e)}</small></span>
-                    <span className="ap-r"><b>{fmtSar(e.total, locale, false)}</b>{e.overrun ? <small className="warn-t">{t('فوق التقدير', 'Over estimate')}</small> : e.docAttachmentId == null ? <small className="muted">{t('بلا مستند', 'No document')}</small> : null}</span>
+                  <Link key={e.id} href={qs({ e: String(e.id) }) + '#ap-detail'} className="ap-item" scroll={false} aria-current={sel?.id === e.id ? 'true' : undefined}>
+                    <span className="ap-l"><b>{locale === 'ar' ? e.category.nameAr : e.category.nameEn} <span>{e.vehicle ? t(`السيارة ${e.vehicle.code}`, `Vehicle ${e.vehicle.code}`) : t('مشترك', 'Shared')}</span></b><small>{day(e)}</small></span>
+                    <span className="ap-r"><b dir="ltr">{fmtSar(e.total, locale, false)}</b>{e.overrun ? <small className="warn-t"><TriangleAlert size={13} aria-hidden="true" />{t('فوق التقدير', 'Over estimate')}</small> : e.docAttachmentId == null ? <small>{t('بلا مستند', 'No document')}</small> : null}</span>
                   </Link>
                 ))}
               </div>
             </section>
             <div className="ap-detail" id="ap-detail">
               {sel && (
-                <article className="ap-card" key={sel.id}>
-                  <header>
-                    <h2>{locale === 'ar' ? sel.category.nameAr : sel.category.nameEn}</h2>
-                    <p className="muted" style={{ margin: '4px 0 0' }}><Link href={`/expenses/${sel.id}`}>{sel.description}</Link></p>
+                <article className="panel-x ap-card" key={sel.id}>
+                  <header className="ap-head">
+                    <div><h2>{locale === 'ar' ? sel.category.nameAr : sel.category.nameEn}</h2><p><Link className="link" href={`/expenses/${sel.id}`}>{sel.description}</Link></p></div>
+                    <div className="ap-amount"><b><Num>{fmtSar(sel.total, locale, false)}</Num><small>{t('ر.س', 'SAR')}</small></b><small>{t('منها ضريبة', 'incl. VAT')} {fmtSar(sel.vat, locale, false)}</small></div>
                   </header>
-                  <div className="ap-amount"><b>{fmtSar(sel.total, locale, false)}</b><span>{t('ر.س', 'SAR')}</span><small>{fmtSar(sel.net, locale)} + {t('ضريبة', 'VAT')} {fmtSar(sel.vat, locale)}</small></div>
                   {sel.overrun && est && (
-                    <div className="overrun-box"><TriangleAlert size={20} aria-hidden="true" /><div>
-                      <b>{t('الفاتورة أعلى من تقدير الإصلاح المعتمد', 'Invoice is above the approved repair estimate')}</b>
-                      <p>{t('التقدير', 'Estimate')} <b>{fmtSar(est.amount, locale)}</b> · {t('الفرق', 'Difference')} <b className="warn-t">+{fmtSar(sel.total - est.amount, locale)}</b></p>
-                    </div></div>
+                    <div className="overrun-box"><b>{t('الفاتورة أعلى من التقدير المعتمد', 'Invoice is above the approved estimate')}</b>
+                      <dl>
+                        <div><dt>{t('التقدير', 'Estimate')}</dt><dd><Num>{fmtSar(est.amount, locale, false)}</Num></dd></div>
+                        <div><dt>{t('الفاتورة', 'Invoice')}</dt><dd><Num>{fmtSar(sel.total, locale, false)}</Num></dd></div>
+                        <div><dt>{t('الفرق', 'Difference')}</dt><dd><Num>+{fmtSar(sel.total - est.amount, locale, false)}</Num></dd></div>
+                      </dl></div>
                   )}
-                  <dl className="dl">
-                    <dt>{t('السيارة', 'Vehicle')}</dt><dd>{sel.vehicle ? <Link href={`/vehicles/${sel.vehicleId}`}>{t(`السيارة ${sel.vehicle.code}`, `Vehicle ${sel.vehicle.code}`)}</Link> : <>{t('مشترك', 'Shared')}: {sel.allocations.map((x) => `${x.vehicle.code} (${fmtSar(x.total, locale, false)})`).join('، ')}</>}</dd>
-                    <dt>{t('فترة الخدمة', 'Service period')}</dt><dd>{day(sel)}</dd>
-                    <dt>{t('المستند', 'Document')}</dt><dd>{sel.docAttachmentId != null ? <Link href={`/expenses/${sel.id}`}>{t('مرفق — افتحه', 'Attached — open')}</Link> : <span className="warn-t">{t('بلا مستند', 'No document')}{sel.docException ? ` — ${sel.docException}` : ''}</span>}</dd>
-                    <dt>{t('المصدر', 'Source')}</dt><dd>{lbl(SOURCE, sel.source, locale)}</dd>
+                  <dl className="fields">
+                    <Field label={t('السيارة', 'Vehicle')}>{sel.vehicle ? <Link href={`/vehicles/${sel.vehicleId}`}>{t(`السيارة ${sel.vehicle.code}`, `Vehicle ${sel.vehicle.code}`)}</Link> : <>{t('مشترك:', 'Shared:')} {sel.allocations.map((x) => `${x.vehicle.code} (${fmtSar(x.total, locale, false)})`).join('، ')}</>}</Field>
+                    <Field label={t('فترة الخدمة', 'Service period')}>{day(sel)}</Field>
+                    <Field label={t('المستند', 'Document')}>{sel.docAttachmentId != null ? <a href={`/api/files/${sel.docAttachmentId}`} target="_blank" rel="noopener">{t('فتح المستند', 'Open document')}</a> : <>{t('بلا مستند', 'No document')}{sel.docException && <small>{sel.docException}</small>}</>}</Field>
+                    <Field label={t('المصدر', 'Source')}>{lbl(SOURCE, sel.source, locale)}</Field>
                   </dl>
                   <Decide action={decideExpenseAction} idName="id" id={sel.id} t={t} small={false} overrun={sel.overrun && est ? t(`أوافق صراحة على تجاوز التقدير (${fmtSar(est.amount, 'ar')}) بمبلغ ${fmtSar(sel.total - est.amount, 'ar')}`, `I explicitly approve exceeding the estimate (${fmtSar(est.amount, 'en')}) by ${fmtSar(sel.total - est.amount, 'en')}`) : undefined} />
                 </article>
@@ -92,13 +94,13 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
         );
       })()}
       {settlements.length > 0 && (
-        <section className="card" id="settlements">
-          <h2>{t('تسويات بانتظار الاعتماد', 'Settlements awaiting approval')}</h2>
-          <div className="stack">{settlements.map((s) => (
-            <div key={s.id} className="row between" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-              <div><div className="row"><VCode code={s.vehicle.code} /> {lbl(SETTLE_KIND, s.kind, locale)} <b className="num">− {fmtSar(s.amount, locale)}</b></div><div className="small muted">{s.source} — {s.reason} · {fmtDay(s.serviceStart, locale)} – {fmtDay(s.serviceEnd, locale)}</div></div>
+        <section className="panel-x sect lst" id="settlements" aria-labelledby="se-t">
+          <PanelHead id="se-t" title={t('تسويات بانتظار الاعتماد', 'Settlements awaiting approval')} sub={settlements.length} />
+          {settlements.map((s) => (
+            <div key={s.id} className="item">
+              <div><b>{t(`السيارة ${s.vehicle.code}`, `Vehicle ${s.vehicle.code}`)}، {lbl(SETTLE_KIND, s.kind, locale)} <Num>−{fmtSar(s.amount, locale, false)}</Num> {t('ر.س', 'SAR')}</b><p>{s.source} — {s.reason}</p><small className="muted">{fmtDay(s.serviceStart, locale)} – {fmtDay(s.serviceEnd, locale)}</small></div>
               <Decide action={decideSettlementAction} idName="id" id={s.id} t={t} />
-            </div>))}</div>
+            </div>))}
         </section>
       )}
       {fuel.length > 0 && (

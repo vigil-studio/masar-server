@@ -15,7 +15,7 @@ export function PerOrderMetric({ c, locale, t, from, to }: { c: VehicleCost; loc
       </div>
     );
   }
-  const title = c.orders.status === 'NO_ORDERS' ? t('لا توجد طلبات', 'No orders') : c.orders.status === 'NO_REPORT' ? t('لا يوجد تقرير طلبات', 'No order report') : t('بيانات غير كافية', 'Insufficient data');
+  const title = c.orders.status === 'NO_ORDERS' ? t('لا توجد طلبات', 'No orders') : c.orders.status === 'NO_REPORT' ? t('لا يوجد تقرير طلبات', 'No order report') : t('بيانات الطلبات ناقصة', 'Orders data incomplete');
   return (
     <div className="metric missing" data-testid="per-order">
       <div className="label">{label}</div>

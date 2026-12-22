@@ -4,7 +4,8 @@ import { useRouter } from 'next/navigation';
 import 'leaflet/dist/leaflet.css';
 
 type P = { id: number; code: string; plate: string; lat: number; lng: number; status: string; tone: string; driver: string | null };
-const TONE: Record<string, string> = { ok: '#1f7a4d', hot: '#FF4A1C', bad: '#b3261e', warn: '#a86b00', info: '#5b5b66' };
+const TONE: Record<string, string> = { working: '#067647', available: '#35608F', stopped: '#B42318', reserved: '#A24A07' };
+const esc = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export function DemoMap({ points, t, carHref }: { points: P[]; t: Record<string, string>; carHref?: string }) {
   const router = useRouter();
@@ -24,7 +25,7 @@ export function DemoMap({ points, t, carHref }: { points: P[]; t: Record<string,
         layer.on('tileload', () => { tileOk++; setState('ok'); });
         layer.addTo(map);
         for (const p of points) {
-          const icon = L.divIcon({ className: 'map-pin', html: `<span style="background:${TONE[p.tone] ?? '#0B0B0D'}">${p.code}</span>`, iconSize: [44, 26], iconAnchor: [22, 13] });
+          const icon = L.divIcon({ className: 'map-pin', html: `<span><i style="background:${TONE[p.tone] ?? '#98A2B3'}"></i>${esc(p.code)}</span>`, iconSize: [60, 34], iconAnchor: [30, 17] });
           const m = L.marker([p.lat, p.lng], { icon, title: `${p.code} ${p.plate}` }).addTo(map);
           const div = document.createElement('div');
           const b = document.createElement('b'); b.textContent = `${p.code} — ${p.plate}`; div.appendChild(b);

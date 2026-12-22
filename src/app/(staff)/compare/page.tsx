@@ -26,7 +26,7 @@ export default async function Compare({ searchParams }: { searchParams: Promise<
   const openIssues = chosen.length ? await prisma.issue.groupBy({ by: ['vehicleId'], where: { vehicleId: { in: sel }, stage: { kind: { in: ['OPEN', 'WORKING'] } } }, _count: true }) : [];
   const N = nf(locale);
   const today = todayRiyadh();
-  type Row = { label: string; cells: (string | null)[]; hint?: string };
+  type Row = { label: string; cells: (string | null)[]; key?: boolean };
   const rows: Row[] = chosen.length ? [
     { label: t('الملكية', 'Ownership'), cells: chosen.map((v) => lbl(OWNERSHIP, v.ownership, locale)) },
     { label: t('مكتب التأجير والعقد', 'Office & contract'), cells: chosen.map((v) => { const c = activeContractFor(v.contractLinks, today) as null | (typeof v.contractLinks)[number]['contract']; return c ? `${c.office.name} · ${c.number}` : '—'; }) },
@@ -35,17 +35,17 @@ export default async function Compare({ searchParams }: { searchParams: Promise<
     { label: t('إصلاح غير مشمول', 'Non-covered repair'), cells: chosen.map((v) => fmtSar(costs.get(v.id)!.repair, locale)) },
     { label: t('مصاريف أخرى', 'Other expenses'), cells: chosen.map((v) => fmtSar(costs.get(v.id)!.other, locale)) },
     { label: t('تسويات مخصومة', 'Settlements deducted'), cells: chosen.map((v) => { const s = costs.get(v.id)!.settlements; return s ? `− ${fmtSar(s, locale)}` : fmtSar(0, locale); }) },
-    { label: t('صافي التكلفة المعتمدة', 'Net approved cost'), cells: chosen.map((v) => fmtSar(costs.get(v.id)!.net, locale)) },
+    { key: true, label: t('صافي التكلفة المعتمدة', 'Net approved cost'), cells: chosen.map((v) => fmtSar(costs.get(v.id)!.net, locale)) },
     { label: t('بانتظار الاعتماد (غير محسوب)', 'Pending (not counted)'), cells: chosen.map((v) => { const p = costs.get(v.id)!.pending; return p.count ? `${fmtSar(p.amount, locale)} (${p.count})` : '—'; }) },
     { label: t('مدة التوقف', 'Downtime'), cells: chosen.map((v) => fmtDuration(costs.get(v.id)!.downtimeMs, locale)) },
     { label: t('بلاغات مفتوحة الآن', 'Open issues now'), cells: chosen.map((v) => N.format(openIssues.find((o) => o.vehicleId === v.id)?._count ?? 0)) },
     { label: t('طلبات مطابقة', 'Matched orders'), cells: chosen.map((v) => N.format(costs.get(v.id)!.orders.matched)) },
-    { label: t('تكلفة السيارة لكل طلب، قبل أجور المناديب، شامل الضريبة', 'Vehicle cost per order, before driver wages, incl. VAT'), cells: chosen.map((v) => { const c = costs.get(v.id)!; return c.orders.status === 'OK' && c.perOrder != null ? fmtSar(c.perOrder, locale) : c.orders.status === 'NO_ORDERS' ? t('لا توجد طلبات', 'No orders') : c.orders.status === 'NO_REPORT' ? t('لا يوجد تقرير طلبات', 'No order report') : t('بيانات غير كافية', 'Insufficient data'); }) },
+    { key: true, label: t('تكلفة السيارة لكل طلب، قبل أجور المناديب، شامل الضريبة', 'Vehicle cost per order, before driver wages, incl. VAT'), cells: chosen.map((v) => { const c = costs.get(v.id)!; return c.orders.status === 'OK' && c.perOrder != null ? fmtSar(c.perOrder, locale) : c.orders.status === 'NO_ORDERS' ? t('لا توجد طلبات', 'No orders') : c.orders.status === 'NO_REPORT' ? t('لا يوجد تقرير طلبات', 'No order report') : t('بيانات الطلبات ناقصة', 'Orders data incomplete'); }) },
   ] : [];
   return (
     <>
       <Head title={t('المقارنة', 'Comparison')} sub={t('عرض الأرقام جنبًا إلى جنب لنفس الفترة. لا يُصدر النظام حكمًا بأن سيارة أو مكتبًا «أفضل»: الفروق قد تعود لطبيعة العمل أو المنطقة أو المدة.', 'Figures side by side for the same period. The system does not judge any vehicle or office “better”: differences may come from workload, area or duration.')} />
-      <form method="get" className="card" style={{ marginBottom: 14 }}>
+      <form method="get" className="card sect">
         <div className="row" style={{ alignItems: 'flex-end' }}>
           <label className="field"><span>{t('من', 'From')}</span><input type="date" name="from" defaultValue={from} /></label>
           <label className="field"><span>{t('إلى', 'To')}</span><input type="date" name="to" defaultValue={to} /></label>
@@ -59,7 +59,7 @@ export default async function Compare({ searchParams }: { searchParams: Promise<
         <section className="card flush">
           <div className="table-wrap"><table className="compare">
             <thead><tr><th>{t('البند', 'Item')}</th>{chosen.map((v) => <th key={v.id} className="num">{v.code}<div className="tiny muted" style={{ fontWeight: 400 }}>{v.plate}</div></th>)}</tr></thead>
-            <tbody>{rows.map((r) => <tr key={r.label}><td className="small strong">{r.label}</td>{r.cells.map((c, i) => <td key={i} className="num small">{c}</td>)}</tr>)}</tbody>
+            <tbody>{rows.map((r) => <tr key={r.label} className={r.key ? 'key' : undefined}><td>{r.label}</td>{r.cells.map((c, i) => <td key={i} className="num">{c}</td>)}</tr>)}</tbody>
           </table></div>
         </section>
       )}

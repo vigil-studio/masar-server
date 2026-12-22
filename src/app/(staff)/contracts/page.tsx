@@ -5,7 +5,8 @@ import { getT, fmtDay } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
 import { todayRiyadh, daysInclusive } from '@/lib/time';
 import { PRICING, lbl } from '@/lib/labels';
-import { Badge, Empty, Head, Tabs, VCode } from '@/components/ui';
+import { fmtSar } from '@/lib/money';
+import { Empty, Head, Tabs } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
 import { saveOfficeAction } from '@/app/actions/contracts';
 
@@ -20,28 +21,41 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
   const manage = ctx.perms.has('contracts.manage');
   const contracts = await prisma.contract.findMany({ where: { companyId: cid, archived: sp.archived === '1' }, include: { office: true, vehicles: { include: { vehicle: true } } }, orderBy: { endDate: 'asc' } });
   const offices = await prisma.rentalOffice.findMany({ where: { companyId: cid }, include: { _count: { select: { contracts: true } } }, orderBy: { name: 'asc' } });
+  // السؤال هنا «ما الذي ينتهي قريبًا؟»، فالمدة هي العمود الأوضح
+  const left = (c: (typeof contracts)[number]) => daysInclusive(today, c.endDate) - 1;
+  const phase = (c: (typeof contracts)[number]) => (c.endDate < today ? 'ended' : c.startDate > today ? 'future' : left(c) <= c.alertDays ? 'soon' : 'on');
+  const groups = ([['soon', t('تنتهي قريبًا', 'Ending soon')], ['on', t('سارية', 'Running')], ['future', t('لم تبدأ', 'Not started')], ['ended', t('منتهية', 'Ended')]] as const).map(([k, l]) => [k, l, contracts.filter((c) => phase(c) === k)] as const);
+  const row = (c: (typeof contracts)[number]) => {
+    const p = phase(c), n = left(c);
+    const span = Math.max(daysInclusive(c.startDate, c.endDate), 1);
+    const done = p === 'ended' ? 100 : p === 'future' ? 0 : Math.min(100, Math.max(0, (daysInclusive(c.startDate, today) / span) * 100));
+    const rents = [...new Set(c.vehicles.map((v) => v.rentAmount))].sort((a, b) => a - b);
+    return (
+      <div key={c.id} className={`lrow ct ${p === 'soon' ? 'soon' : ''}`}>
+        <div className="ct-main"><Link href={`/contracts/${c.id}`}><b><bdi>{c.number}</bdi></b></Link><small>{c.office.name}</small></div>
+        <div className="ct-term">
+          <b>{p === 'ended' ? t('منتهٍ', 'Ended') : p === 'future' ? t('لم يبدأ', 'Not started') : n === 0 ? t('ينتهي اليوم', 'Ends today') : t(`باقي ${n} يوم`, `${n} days left`)}</b>
+          <span className="term" role="img" aria-label={t(`مضى ${Math.round(done)}٪ من مدة العقد`, `${Math.round(done)}% of the term elapsed`)}><i style={{ inlineSize: `${done}%` }} /></span>
+          <small>{t(`من ${fmtDay(c.startDate, 'ar')} إلى ${fmtDay(c.endDate, 'ar')}`, `${fmtDay(c.startDate, 'en')} to ${fmtDay(c.endDate, 'en')}`)}</small>
+        </div>
+        <div className="ct-rent"><b>{rents.length ? `${rents.length > 1 ? t('من ', 'from ') : ''}${fmtSar(rents[0], locale)}` : '—'}</b><small>{t('للسيارة', 'per vehicle')} · {lbl(PRICING, c.pricingBasis, locale)}</small>{!c.pricingConfirmed && <small className="warn-t">{t('التسعير يحتاج تأكيدًا', 'Pricing needs confirmation')}</small>}</div>
+        <div className="ct-cars">{c.vehicles.map((v) => <Link key={v.id} className="num-link" href={`/vehicles/${v.vehicleId}?tab=contract`} aria-label={t(`عقد السيارة ${v.vehicle.code}`, `Contract of vehicle ${v.vehicle.code}`)}>{v.vehicle.code}</Link>)}</div>
+      </div>
+    );
+  };
   return (
     <>
-      <Head title={t('العقود ومكاتب التأجير', 'Contracts & rental offices')} actions={manage && tab === 'contracts' && <Link className="btn primary" href="/contracts/new">{t('عقد جديد', 'New contract')}</Link>} />
+      <Head title={t('العقود', 'Contracts')} actions={manage && tab === 'contracts' && <Link className="btn primary small" href="/contracts/new">{t('عقد جديد', 'New contract')}</Link>} />
       <Tabs items={[{ href: '/contracts', label: t('العقود', 'Contracts'), current: tab === 'contracts' }, { href: '/contracts?tab=offices', label: t('مكاتب التأجير', 'Rental offices'), current: tab === 'offices' }]} />
       {tab === 'contracts' ? (
-        <section className="card flush">
-          {contracts.length === 0 ? <Empty title={t('لا توجد عقود', 'No contracts')} /> : <div className="table-wrap"><table>
-            <thead><tr><th>{t('العقد', 'Contract')}</th><th>{t('المكتب', 'Office')}</th><th>{t('السيارات', 'Vehicles')}</th><th>{t('المدة', 'Term')}</th><th>{t('التسعير', 'Pricing')}</th><th>{t('الحالة', 'Status')}</th></tr></thead>
-            <tbody>{contracts.map((c) => {
-              const left = daysInclusive(today, c.endDate) - 1;
-              const st = c.endDate < today ? { tone: 'info', l: t('منتهٍ', 'Ended') } : c.startDate > today ? { tone: 'info', l: t('لم يبدأ', 'Not started') } : left <= c.alertDays ? { tone: 'hot', l: t(`ينتهي خلال ${left} يوم`, `Ends in ${left} d`) } : { tone: 'ok', l: t('ساري', 'Active') };
-              return (
-                <tr key={c.id}>
-                  <td><Link className="rowlink" href={`/contracts/${c.id}`}>{c.number}</Link></td>
-                  <td className="small">{c.office.name}</td>
-                  <td><span className="row" style={{ gap: 4 }}>{c.vehicles.map((v) => <VCode key={v.id} code={v.vehicle.code} />)}</span></td>
-                  <td className="small nowrap">{fmtDay(c.startDate, locale)} – {fmtDay(c.endDate, locale)}</td>
-                  <td className="small">{lbl(PRICING, c.pricingBasis, locale)}{!c.pricingConfirmed && <div className="tiny" style={{ color: 'var(--orange-ink)' }}>{t('يحتاج تأكيدًا', 'Needs confirmation')}</div>}</td>
-                  <td><Badge tone={st.tone}>{st.l}</Badge></td>
-                </tr>);
-            })}</tbody></table></div>}
-        </section>
+        contracts.length === 0 ? <section className="panel-x"><Empty title={t('لا توجد عقود', 'No contracts')} /></section> : (
+          <section className="panel-x lst" aria-label={t('العقود', 'Contracts')}>
+            <div className="lrow rhead ct" aria-hidden="true"><span>{t('العقد والمكتب', 'Contract and office')}</span><span>{t('المدة المتبقية', 'Time left')}</span><span>{t('الإيجار', 'Rent')}</span><span>{t('السيارات', 'Vehicles')}</span></div>
+            {groups.map(([k, title, list]) => list.length > 0 && (
+              <div key={k}><h2 className="lst-g">{title} <span>{list.length}</span></h2>{list.map(row)}</div>
+            ))}
+          </section>
+        )
       ) : (
         <div className="grid g-side">
           <section className="card flush">

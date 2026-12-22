@@ -30,8 +30,8 @@ export default async function ExpensePage({ params, searchParams }: { params: Pr
   return (
     <>
       <Head title={e.description} crumbs={[{ href: '/expenses', label: t('المصاريف', 'Expenses') }]} sub={<span className="row">{locale === 'ar' ? e.category.nameAr : e.category.nameEn} <Badge tone={EXP_STATUS[e.status].tone}>{lbl(EXP_STATUS, e.status, locale)}</Badge>{e.overrun && <Badge tone="hot">{t('أعلى من التقدير', 'Above estimate')}</Badge>}</span>} />
-      {sp.created && <div className="notice ok" style={{ marginBottom: 14 }}>{t('سُجّل المصروف وأُرسل لاعتماد المالك. لا يدخل التكلفة قبل الاعتماد.', 'Expense recorded and sent for owner approval. It does not count before approval.')}</div>}
-      {e.status === 'RETURNED' && <div className="notice warn" style={{ marginBottom: 14 }}>{t('معاد للمراجعة: غير محسوب في التكلفة حتى يُصحّح ويُعتمد. السبب:', 'Returned for review: not counted until corrected and approved. Reason:')} {e.reviewNote}</div>}
+      {sp.created && <div className="notice ok">{t('سُجّل المصروف وأُرسل لاعتماد المالك. لا يدخل التكلفة قبل الاعتماد.', 'Expense recorded and sent for owner approval. It does not count before approval.')}</div>}
+      {e.status === 'RETURNED' && <div className="notice warn">{t('معاد للمراجعة: غير محسوب في التكلفة حتى يُصحّح ويُعتمد. السبب:', 'Returned for review: not counted until corrected and approved. Reason:')} {e.reviewNote}</div>}
       <div className="grid g-side">
         <div className="stack">
           <section className="card">

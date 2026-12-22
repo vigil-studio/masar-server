@@ -35,9 +35,9 @@ export default async function Activity({ searchParams }: { searchParams: Promise
   return (
     <>
       <Head title={t('سجل النشاط', 'Activity log')} sub={t('من فعل ماذا ومتى، مع القيمة السابقة والجديدة والسبب. السجل لا يُعدّل من الواجهة.', 'Who did what and when, with before/after values and the reason. The log cannot be edited from the UI.')} />
-      <form method="get" className="row" style={{ marginBottom: 12 }}>
-        <select name="entity" defaultValue={sp.entity ?? ''} aria-label={t('العنصر', 'Entity')} style={{ width: 180 }}><option value="">{t('كل العناصر', 'All entities')}</option>{ENTITIES.map((e) => <option key={e} value={e}>{e}</option>)}</select>
-        <select name="actor" defaultValue={sp.actor ?? ''} aria-label={t('المنفّذ', 'Actor')} style={{ width: 200 }}><option value="">{t('كل المستخدمين', 'All users')}</option>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+      <form method="get" className="toolbar" style={{ justifyContent: 'flex-start' }}>
+        <select name="entity" defaultValue={sp.entity ?? ''} aria-label={t('العنصر', 'Entity')}><option value="">{t('كل العناصر', 'All entities')}</option>{ENTITIES.map((e) => <option key={e} value={e}>{e}</option>)}</select>
+        <select name="actor" defaultValue={sp.actor ?? ''} aria-label={t('المنفّذ', 'Actor')}><option value="">{t('كل المستخدمين', 'All users')}</option>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
         <button className="btn small">{t('تصفية', 'Filter')}</button>
       </form>
       <section className="card flush">

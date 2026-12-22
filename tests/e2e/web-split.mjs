@@ -87,7 +87,7 @@ try {
     await o.waitForURL(/#\/dashboard/);
     assert((await o.getAttribute('html', 'dir')) === 'ltr', 'not ltr');
     assert((await o.locator('nav a[href="#/approvals"]').count()) === 0, 'approvals link for ops');
-    await o.goto(WEB + '/#/approvals'); await o.locator('.row.ex').first().waitFor();
+    await o.goto(WEB + '/#/approvals'); await o.locator('.xt tbody tr').first().waitFor();
     assert((await o.locator('.ap-item').count()) === 0, 'pending approvals shown to ops');
     await o.screenshot({ path: 'test-results/web/demo-ops-en.png' });
   });
@@ -168,7 +168,7 @@ try {
     const o = await page(b, { lang: 'en' });
     await login(o, '0500000002', 'Test-ops-1234');
     await o.waitForURL(/#\/dashboard/);
-    await o.goto(WEB + '/#/approvals'); await o.locator('.row.ex').first().waitFor();
+    await o.goto(WEB + '/#/approvals'); await o.locator('.xt tbody tr').first().waitFor();
     assert((await o.locator('.ap-item').count()) === 0, 'pending approvals shown to ops');
     const status = await o.evaluate(async (base) => {
       const tok = sessionStorage.getItem('masar-token');

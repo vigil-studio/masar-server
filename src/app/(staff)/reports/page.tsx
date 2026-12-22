@@ -27,16 +27,16 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
     <>
       <Head title={t('التقارير', 'Reports')} sub={t('التصدير يطبّق نفس المرشحات والصلاحيات ولغة الواجهة الحالية.', 'Exports apply the same filters, permissions and current language.')} actions={ctx.perms.has('reports.export') && (
         <div className="row">
-          <a className="btn" href={`/api/export?${qs({ format: 'xlsx', lang: locale })}`} download data-testid="export-xlsx">{t('تصدير Excel', 'Export Excel')}</a>
-          <a className="btn" href={`/api/export?${qs({ format: 'pdf', lang: locale })}`} download data-testid="export-pdf">{t('تصدير PDF', 'Export PDF')}</a>
+          <a className="btn small" href={`/api/export?${qs({ format: 'xlsx', lang: locale })}`} download data-testid="export-xlsx">{t('تصدير Excel', 'Export Excel')}</a>
+          <a className="btn small" href={`/api/export?${qs({ format: 'pdf', lang: locale })}`} download data-testid="export-pdf">{t('تصدير PDF', 'Export PDF')}</a>
         </div>
       )} />
       <Tabs items={allowed.map((k) => ({ href: `/reports?${new URLSearchParams({ type: k, from, to, ...(sel.length ? { vehicles: sel.join(',') } : {}) })}`, label: reportTitle(k, locale), current: k === type }))} />
-      <div className="row between" style={{ marginBottom: 12 }}>
+      <div className="toolbar">
         <Period path="/reports" from={from} to={to} t={t} extra={{ type, ...(sel.length ? { vehicles: sel.join(',') } : {}) }} />
-        <details>
+        <details className="pop">
           <summary className="btn small">{t('السيارات', 'Vehicles')}: {sel.length ? sel.length : t('الكل', 'All')}</summary>
-          <form method="get" className="card mt-s" style={{ position: 'absolute', zIndex: 20, minWidth: 240 }}>
+          <form method="get" className="card">
             <input type="hidden" name="type" value={type} /><input type="hidden" name="from" value={from} /><input type="hidden" name="to" value={to} />
             <VehiclePicker vehicles={vehicles.map((v) => ({ id: v.id, label: `${v.code} — ${v.plate}` }))} selected={sel} />
             <p className="tiny muted">{t('بلا تحديد = كل السيارات.', 'None selected = all vehicles.')}</p>
@@ -47,11 +47,11 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
       <section className="card flush">
         {r.rows.length === 0 ? <Empty title={t('لا توجد بيانات في هذه الفترة', 'No data in this period')} /> : <div className="table-wrap"><table>
           <thead><tr>{r.columns.map((c) => <th key={c.key} className={c.kind === 'text' ? '' : 'num'}>{c.label}</th>)}</tr></thead>
-          <tbody>{r.rows.map((row, i) => <tr key={i}>{row.map((c, j) => <td key={j} className={r.columns[j].kind === 'text' ? 'small' : 'num'}>{fmt(c, r.columns[j])}</td>)}</tr>)}</tbody>
+          <tbody>{r.rows.map((row, i) => <tr key={i}>{row.map((c, j) => <td key={j} className={r.columns[j].kind !== 'text' ? 'num' : String(c ?? '').length < 26 ? 'nowrap' : ''}>{fmt(c, r.columns[j])}</td>)}</tr>)}</tbody>
           {r.totals && <tfoot><tr>{r.totals.map((c, j) => <td key={j} className={r.columns[j].kind === 'text' ? 'strong' : 'num strong'}>{c === '' ? '' : fmt(c, r.columns[j])}</td>)}</tr></tfoot>}
         </table></div>}
       </section>
-      <div className="small muted mt-s">{r.notes.map((n, i) => <div key={i}>• {n}</div>)}</div>
+      <ul className="notes">{r.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
     </>
   );
 }

@@ -21,18 +21,20 @@ export default async function DriverIssue({ params, searchParams }: { params: Pr
   const sName = (v: string | null) => { const s = v ? stages.get(v) : null; return s ? (locale === 'ar' ? s.nameAr : s.nameEn) : v ?? ''; };
   return (
     <>
-      {sp.new && <div className="notice ok" role="status" style={{ marginBottom: 12 }}>{t('وصل بلاغك للمسؤول. تابع حالته من هنا.', 'Your report reached the manager. Follow it here.')}</div>}
-      <div className="drv-car">
-        <div className="row between"><h1 style={{ fontSize: 18, margin: 0 }}>#{issue.number} · {issue.vehicle.code}</h1><Badge tone={STAGE_KIND_TONE[issue.stage.kind]}>{locale === 'ar' ? issue.stage.nameAr : issue.stage.nameEn}</Badge></div>
-        <div className="small mt-s">{lbl(ISSUE_TYPE, issue.type, locale)}{issue.unusable && <> · <Badge tone="bad">{t('لا تصلح للاستخدام', 'Unusable')}</Badge></>}</div>
-        <p style={{ whiteSpace: 'pre-wrap' }}>{issue.description}</p>
-        <div className="tiny muted">{fmtTime(issue.createdAt, locale)}</div>
-      </div>
-      <section className="drv-card">
+      {sp.new && <div className="notice ok" role="status">{t('وصل بلاغك للمسؤول. تابع حالته من هنا.', 'Your report reached the manager. Follow it here.')}</div>}
+      <h1>{lbl(ISSUE_TYPE, issue.type, locale)} <bdi className="muted">#{issue.number}</bdi></h1>
+      <div className="driver-wrap">
+      <section className="card">
+        <div className="row between"><Badge tone={STAGE_KIND_TONE[issue.stage.kind]}>{locale === 'ar' ? issue.stage.nameAr : issue.stage.nameEn}</Badge><span className="small muted">{t('السيارة', 'Vehicle')} {issue.vehicle.code} · {fmtTime(issue.createdAt, locale)}</span></div>
+        <p className="mt-s" style={{ whiteSpace: 'pre-wrap' }}>{issue.description}</p>
+        {issue.unusable && <Badge tone="bad">{t('لا تصلح للاستخدام', 'Unusable')}</Badge>}
+      </section>
+      <section className="card">
         <h2>{t('المتابعة', 'Follow-up')}</h2>
         <ul className="timeline">{events.map((e) => <li key={e.id}><div>{e.kind === 'CREATED' ? t('أُنشئ البلاغ', 'Issue created') : `${t('المرحلة', 'Stage')}: ${sName(e.toVal)}`}</div><div className="when">{fmtTime(e.at, locale)}</div></li>)}</ul>
       </section>
-      <section className="drv-card"><h2>{t('الصور', 'Photos')}</h2><Attachments ctx={ctx} entity="issue" entityId={issue.id} canUpload={!['CLOSED', 'CANCELLED'].includes(issue.stage.kind)} t={t} /></section>
+      <section className="card"><h2>{t('الصور', 'Photos')}</h2><Attachments ctx={ctx} entity="issue" entityId={issue.id} canUpload={!['CLOSED', 'CANCELLED'].includes(issue.stage.kind)} t={t} /></section>
+      </div>
     </>
   );
 }

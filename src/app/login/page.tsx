@@ -4,52 +4,46 @@ import { getT } from '@/lib/i18n';
 import { ActionForm } from '@/components/ActionForm';
 import { LangSwitch } from '@/components/LangSwitch';
 import { loginAction } from '@/app/actions/auth';
-import { Brand, CarSide } from '@/components/brand';
+import { Brand } from '@/components/brand';
 
 export default async function LoginPage() {
   if (await getCtx()) redirect('/');
   const { t, locale } = await getT();
   return (
-    <main className="auth">
-      <section className="auth-art">
-        <div className="row between">
-          <Brand t={t} />
-          <LangSwitch locale={locale} back="/login" className="tb-btn" />
-        </div>
-        <div className="auth-copy">
+    <main className="login">
+      <section className="login-main">
+        <div className="login-top"><Brand t={t} /><LangSwitch locale={locale} back="/login" className="tb-btn row" /></div>
+        <div className="login-copy">
           <h1>{t('كم تكلّفك كل سيارة، لكل طلب.', 'What each car costs you, per order.')}</h1>
           <p>{t('العهدة والحالة والمصاريف المعتمدة لأسطول التوصيل، في مكان واحد.', 'Custody, status and approved costs for your delivery fleet, in one place.')}</p>
         </div>
-        <div className="box">
-          <h2 style={{ fontSize: 14, color: '#8f8c84', fontWeight: 600 }}>{t('تسجيل الدخول', 'Sign in')}</h2>
+        <div className="choose">
+          <h2>{t('تسجيل الدخول', 'Sign in')}</h2>
           <ActionForm action={loginAction} submit={t('دخول', 'Sign in')} pending={t('جارٍ التحقق…', 'Checking…')} submitClass="btn primary block">
-            <div className="stack">
-              <label className="field">
-                <span>{t('رقم الجوال', 'Mobile number')}</span>
-                <input name="phone" inputMode="tel" autoComplete="username" placeholder="05XXXXXXXX" required dir="ltr" />
-              </label>
-              <label className="field">
-                <span>{t('كلمة المرور', 'Password')}</span>
-                <input name="password" type="password" autoComplete="current-password" required dir="ltr" />
-              </label>
-            </div>
+            <label className="field"><span>{t('رقم الجوال', 'Mobile number')}</span><input name="phone" inputMode="tel" autoComplete="username" placeholder="05XXXXXXXX" required dir="ltr" /></label>
+            <label className="field"><span>{t('كلمة المرور', 'Password')}</span><input name="password" type="password" autoComplete="current-password" required dir="ltr" /></label>
           </ActionForm>
-          <p className="tiny mt" style={{ color: '#8f8c84' }}>{t('لا يوجد تسجيل عام. نسيت كلمة المرور؟ اطلب من المسؤول إعادة تعيينها.', 'No public sign-up. Forgot your password? Ask your manager to reset it.')}</p>
+          <p className="small muted">{t('لا يوجد تسجيل عام. نسيت كلمة المرور؟ اطلب من المسؤول إعادة تعيينها.', 'No public sign-up. Forgot your password? Ask your manager to reset it.')}</p>
         </div>
       </section>
-      <section className="auth-form" aria-hidden="true">
-        <div className="preview">
-          <div className="preview-card">
-            <CarSide label="" />
-            <div className="eq">
-              <div className="eq-term"><b>{t('التكلفة', 'Cost')}</b><span>{t('المعتمدة فقط', 'approved only')}</span></div>
-              <span className="eq-op">÷</span>
-              <div className="eq-term"><b>{t('الطلبات', 'Orders')}</b><span>{t('المطابقة', 'matched')}</span></div>
-              <span className="eq-op">=</span>
-              <div className="eq-term result"><b>{t('لكل طلب', 'Per order')}</b><span>{t('قبل أجور المناديب', 'before driver pay')}</span></div>
-            </div>
+      <section className="login-art">
+        <div className="preview mini">
+          <div className="panel-x">
+            <div className="px-h"><strong>{t('كيف تُحسب التكلفة', 'How the cost is calculated')}</strong></div>
+            <ul className="how">
+              <li><b>{t('التكلفة', 'Cost')}</b><span>{t('المصاريف المعتمدة فقط، بعد خصم التسويات', 'Approved expenses only, less settlements')}</span></li>
+              <li><b>{t('الطلبات', 'Orders')}</b><span>{t('المطابقة للسيارة حسب العهدة ووقت الطلب', 'Matched to the car by custody and order time')}</span></li>
+              <li><b>{t('لكل طلب', 'Per order')}</b><span>{t('التكلفة على الطلبات، قبل أجور المناديب', 'Cost divided by orders, before driver pay')}</span></li>
+            </ul>
           </div>
-          <p className="preview-cap">{t('المالك يرى التكلفة ويعتمد. التشغيل يدير العهد والبلاغات. المندوب يرى سيارته فقط.', 'The owner sees costs and approves. Operations manage custody and issues. Drivers see only their own car.')}</p>
+          <div className="panel-x">
+            <div className="px-h"><strong>{t('من يرى ماذا', 'Who sees what')}</strong></div>
+            <ul className="how">
+              <li><b>{t('المالك', 'Owner')}</b><span>{t('يرى التكلفة ويعتمد المصاريف', 'Sees costs and approves expenses')}</span></li>
+              <li><b>{t('التشغيل', 'Operations')}</b><span>{t('يدير العهد والبلاغات', 'Manages custody and issues')}</span></li>
+              <li><b>{t('المندوب', 'Driver')}</b><span>{t('يرى سيارته فقط', 'Sees only their own car')}</span></li>
+            </ul>
+          </div>
         </div>
       </section>
     </main>
