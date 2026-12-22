@@ -1,3 +1,4 @@
+import { isSharedDemoAccount } from './online';
 import bcrypt from 'bcryptjs';
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { prisma } from './db';
@@ -96,7 +97,7 @@ export { DEVICE_COOKIE };
 export async function checkLogin(phoneRaw: string, password: string, ip: string | null, deviceTokenValue?: string | null) {
   const phone = normalizePhone(phoneRaw) ?? String(phoneRaw).slice(0, 20);
   const since = new Date(Date.now() - WINDOW_MS);
-  const keys = [`phone:${phone}`, ...(ip ? [`ip:${ip}`] : [])];
+  const keys = [...(isSharedDemoAccount(phone) ? [] : [`phone:${phone}`]), ...(ip ? [`ip:${ip}`] : [])];
   for (const key of keys) {
     const fails = await prisma.loginAttempt.count({ where: { key, ok: false, at: { gte: since } } });
     if (fails >= (key.startsWith('ip:') ? MAX_FAIL_IP : MAX_FAIL)) {
