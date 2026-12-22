@@ -5,10 +5,15 @@ import { ActionForm } from '@/components/ActionForm';
 import { LangSwitch } from '@/components/LangSwitch';
 import { loginAction } from '@/app/actions/auth';
 import { Brand } from '@/components/brand';
+import { DemoAccounts } from '@/components/DemoAccounts';
+import { DEMO_ACCOUNTS, isOnlineDemo } from '@/lib/online';
+import Link from 'next/link';
 
-export default async function LoginPage() {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   if (await getCtx()) redirect('/');
   const { t, locale } = await getT();
+  const demo = isOnlineDemo();
+  const pick = demo && (await searchParams).other !== '1';
   return (
     <main className="login">
       <section className="login-main">
@@ -20,11 +25,12 @@ export default async function LoginPage() {
         <div className="choose">
           <h2>{t('تسجيل الدخول', 'Sign in')}</h2>
           <ActionForm action={loginAction} submit={t('دخول', 'Sign in')} pending={t('جارٍ التحقق…', 'Checking…')} submitClass="btn primary block">
-            <label className="field"><span>{t('رقم الجوال', 'Mobile number')}</span><input name="phone" inputMode="tel" autoComplete="username" placeholder="05XXXXXXXX" required dir="ltr" /></label>
-            <label className="field"><span>{t('كلمة المرور', 'Password')}</span><input name="password" type="password" autoComplete="current-password" required dir="ltr" /></label>
+            {pick ? <DemoAccounts label={t('ادخل بصفة', 'Sign in as')} items={DEMO_ACCOUNTS.map((a) => ({ phone: a.phone, name: t(a.ar, a.en), sub: t(a.arSub, a.enSub) }))} /> : <label className="field"><span>{t('رقم الجوال', 'Mobile number')}</span><input name="phone" inputMode="tel" autoComplete="username" placeholder="05XXXXXXXX" required dir="ltr" /></label>}
+            <label className="field"><span>{t('كلمة المرور', 'Password')}</span><input name="password" type="password" inputMode={pick ? 'numeric' : undefined} autoComplete="current-password" required dir="ltr" /></label>
           </ActionForm>
-          {process.env.ONLINE_DEMO === '1' && <p className="notice" data-testid="online-note">{t('نسخة عرض ببيانات مصطنعة. تُمسح التعديلات تلقائيًا، فلا تُدخل بيانات حقيقية.', 'Demo with synthetic data. Changes are cleared automatically, so do not enter real data.')}</p>}
-          <p className="small muted">{t('لا يوجد تسجيل عام. نسيت كلمة المرور؟ اطلب من المسؤول إعادة تعيينها.', 'No public sign-up. Forgot your password? Ask your manager to reset it.')}</p>
+          {demo && <p className="notice" data-testid="online-note">{t('نسخة عرض ببيانات مصطنعة. تُمسح التعديلات تلقائيًا، فلا تُدخل بيانات حقيقية.', 'Demo with synthetic data. Changes are cleared automatically, so do not enter real data.')}</p>}
+          {demo ? <p className="small muted"><Link className="link" href={pick ? '/login?other=1' : '/login'}>{pick ? t('الدخول برقم جوال آخر', 'Use another mobile number') : t('اختيار حساب العرض', 'Choose a demo account')}</Link></p>
+            : <p className="small muted">{t('لا يوجد تسجيل عام. نسيت كلمة المرور؟ اطلب من المسؤول إعادة تعيينها.', 'No public sign-up. Forgot your password? Ask your manager to reset it.')}</p>}
         </div>
       </section>
       <section className="login-art">

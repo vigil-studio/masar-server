@@ -999,6 +999,11 @@ html[dir='rtl'] .notif-list .unread .notif-btn { box-shadow: inset -3px 0 0 var(
 .auth-form h1 { margin: 0 0 6px; font-size: 24px; font-weight: 700; }
 .login .choose form { display: grid; gap: 16px; }
 .login .choose .mt-s { margin-top: 0; }
+.demo-acc .role { min-block-size: 60px; cursor: pointer; }
+.demo-acc .role[data-on] { background: var(--accent-t); }
+.demo-acc .role:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -3px; }
+.demo-acc .role input:focus-visible { outline: none; }
+.demo-acc .role-txt { line-height: 1.45; }
 .how li { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; padding: 14px 24px; border-top: 1px solid var(--line); }
 .how b { font-weight: 600; } .how span { color: var(--ink-2); }
 

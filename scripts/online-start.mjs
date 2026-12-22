@@ -1,6 +1,7 @@
 /**
  * تشغيل نسخة العرض المستضافة. كل تشغيل يبدأ من نسخة نظيفة من البيانات، وكل ما يكتبه الزوار مؤقت.
- * المطلوب في متغيرات البيئة: SESSION_SECRET، وثلاث كلمات مرور يحددها المالك في لوحة الاستضافة.
+ * كلمة مرور واحدة سهلة لحسابات العرض الثلاثة، بطلب المالك: البيانات مصطنعة وتُمحى، والحسابات لا يمكن تعديلها.
+ * لتغييرها دون تعديل الكود: أضف ONLINE_DEMO_PASSWORD في لوحة الاستضافة. المطلوب دائمًا: SESSION_SECRET.
  */
 import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -9,15 +10,13 @@ import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
 
-const ACCOUNTS = [['ONLINE_OWNER_PASSWORD', '0500000001'], ['ONLINE_OPS_PASSWORD', '0500000002'], ['ONLINE_DRIVER_PASSWORD', '0500000011']];
+const PHONES = ['0500000001', '0500000002', '0500000011'];
+const PASSWORD = (process.env.ONLINE_DEMO_PASSWORD ?? '').trim() || '0000';
 const fail = (m) => { console.error(`[online] ${m}`); process.exit(1); };
 
 const src = path.resolve('.online/demo.db');
 if (!existsSync(src)) fail('missing .online/demo.db: run npm run online:build');
 if ((process.env.SESSION_SECRET ?? '').length < 32) fail('SESSION_SECRET must be set (32+ characters)');
-const pw = ACCOUNTS.map(([key]) => process.env[key] ?? '');
-ACCOUNTS.forEach(([key], i) => { if (pw[i].length < 10 || /^Test-/i.test(pw[i])) fail(`${key} must be set (10+ characters)`); });
-if (new Set(pw).size !== pw.length) fail('each account needs a different password');
 
 const dir = path.join(os.tmpdir(), 'masar-online');
 rmSync(dir, { recursive: true, force: true });
@@ -32,12 +31,10 @@ process.env.PDF_EXPORT = 'off'; // لا متصفح على الخادم المس�
 process.env.COOKIE_SECURE = 'true';
 
 const db = new PrismaClient();
-for (let i = 0; i < ACCOUNTS.length; i++) {
-  await db.user.update({ where: { phone: ACCOUNTS[i][1] }, data: { passwordHash: await bcrypt.hash(pw[i], 11) } });
-}
+await db.user.updateMany({ where: { phone: { in: PHONES } }, data: { passwordHash: await bcrypt.hash(PASSWORD, 11) } });
 await db.$disconnect();
 // لا تبقى كلمات المرور في بيئة التطبيق بعد حفظ بصماتها
-for (const [key] of ACCOUNTS) delete process.env[key];
+for (const key of ['ONLINE_DEMO_PASSWORD', 'ONLINE_OWNER_PASSWORD', 'ONLINE_OPS_PASSWORD', 'ONLINE_DRIVER_PASSWORD']) delete process.env[key];
 
 const next = createRequire(import.meta.url).resolve('next/dist/bin/next');
 process.argv = [process.argv[0], next, 'start', '-H', '0.0.0.0', '-p', process.env.PORT || '10000'];

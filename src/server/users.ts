@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db';
 import { audit } from '@/lib/audit';
 import { type Ctx, requirePerm, normalizePhone, hashPassword, tempPassword, validatePassword, verifyPassword } from '@/lib/auth';
 import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
+import { assertDemoAccountOpen } from '@/lib/online';
 import { ALL_DRIVER, ALL_STAFF, effectivePerms, parsePerms, type Perm, type RoleKind } from '@/lib/perms';
 
 /** هل يستطيع المنفّذ منح هذا الدور؟ لا يمنح أعلى مما يملك ولا يمنح دور مالك إلا المالك */
@@ -47,6 +48,7 @@ export async function updateUser(ctx: Ctx, id: number, input: { name: string; ro
   requirePerm(ctx, 'users.manage');
   const u = await prisma.user.findFirst({ where: { id, companyId: ctx.user.companyId }, include: { role: true } });
   if (!u) throw new NotFoundError();
+  assertDemoAccountOpen(u.phone);
   if (u.id === ctx.user.id && u.roleId !== input.roleId) throw new DomainError('لا يمكنك تغيير دورك بنفسك.', 'You cannot change your own role.', 'FORBIDDEN');
   if (ctx.kind !== 'OWNER' && u.role.kind === 'OWNER') throw new ForbiddenError();
   if (ctx.kind !== 'OWNER' && u.id !== ctx.user.id) await assertCanGrantRole(ctx, u.roleId); // لا يعدّل من هو أعلى منه
@@ -69,6 +71,7 @@ export async function setUserActive(ctx: Ctx, id: number, active: boolean, reaso
   requirePerm(ctx, 'users.manage');
   const u = await prisma.user.findFirst({ where: { id, companyId: ctx.user.companyId }, include: { role: true } });
   if (!u) throw new NotFoundError();
+  assertDemoAccountOpen(u.phone);
   if (u.id === ctx.user.id) throw new DomainError('لا يمكنك تعطيل حسابك.', 'You cannot deactivate your own account.');
   if (ctx.kind !== 'OWNER' && u.role.kind === 'OWNER') throw new ForbiddenError();
   if (ctx.kind !== 'OWNER') await assertCanGrantRole(ctx, u.roleId);
@@ -88,6 +91,7 @@ export async function resetPassword(ctx: Ctx, id: number) {
   const u = await prisma.user.findFirst({ where: { id, companyId: ctx.user.companyId }, include: { role: true } });
   if (!u) throw new NotFoundError();
   if (ctx.kind !== 'OWNER' && u.role.kind === 'OWNER') throw new ForbiddenError();
+  assertDemoAccountOpen(u.phone);
   if (ctx.kind !== 'OWNER' && u.id !== ctx.user.id) await assertCanGrantRole(ctx, u.roleId);
   const temp = tempPassword();
   await prisma.$transaction(async (tx) => {
@@ -99,6 +103,7 @@ export async function resetPassword(ctx: Ctx, id: number) {
 
 export async function changeOwnPassword(ctx: Ctx, current: string, next: string) {
   const u = await prisma.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
+  assertDemoAccountOpen(u.phone);
   if (!(await verifyPassword(current ?? '', u.passwordHash))) throw new DomainError('كلمة المرور الحالية غير صحيحة.', 'Current password is incorrect.');
   validatePassword(next);
   if (current === next) throw new DomainError('اختر كلمة مرور مختلفة.', 'Choose a different password.');
