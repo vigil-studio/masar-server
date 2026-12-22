@@ -73,14 +73,15 @@ export async function seedDemo(db: PrismaClient, opts: { fixedPasswords?: boolea
 
   const V = async (code: string, plate: string, make: string, model: string, year: number, ownership: 'RENTED' | 'OWNED', opStatus = 'ACTIVE', notes?: string) =>
     db.vehicle.create({ data: { companyId: cid, code, plate, make, model, year, ownership, opStatus, notes: notes ?? null, createdAt: T('2026-09-20 09:00') } });
-  const v12 = await V('12', DEMO_PLATE_12, 'Toyota', 'Yaris', 2024, 'RENTED', 'ACTIVE', 'مثال العرض: نوفمبر 2026');
-  const v15 = await V('15', 'DEMO 1515', 'Hyundai', 'Accent', 2023, 'RENTED');
-  const v17 = await V('17', 'DEMO 1717', 'Kia', 'Pegas', 2024, 'RENTED', 'IN_REPAIR');
-  const v19 = await V('19', 'DEMO 1919', 'Nissan', 'Sunny', 2023, 'RENTED');
-  const v21 = await V('21', 'DEMO 2121', 'Toyota', 'Yaris', 2023, 'RENTED');
-  const v23 = await V('23', 'DEMO 2323', 'Hyundai', 'Accent', 2024, 'RENTED');
-  const v25 = await V('25', 'DEMO 2525', 'Kia', 'Pegas', 2023, 'RENTED', 'STOPPED');
-  const v30 = await V('30', 'DEMO 3030', 'Suzuki', 'Dzire', 2022, 'OWNED', 'ACTIVE', 'سيارة مملوكة: لا عقد إيجار ولا إهلاك ضمن التكلفة');
+  // أوصاف عامة بلا علامات تجارية: هذه البيانات تظهر في العرض العام وفي التصوير
+  const v12 = await V('12', DEMO_PLATE_12, 'سيدان', 'صغيرة', 2024, 'RENTED', 'ACTIVE', 'مثال العرض: نوفمبر 2026');
+  const v15 = await V('15', 'DEMO 1515', 'سيدان', 'متوسطة', 2023, 'RENTED');
+  const v17 = await V('17', 'DEMO 1717', 'سيدان', 'صغيرة', 2024, 'RENTED', 'IN_REPAIR');
+  const v19 = await V('19', 'DEMO 1919', 'سيدان', 'متوسطة', 2023, 'RENTED');
+  const v21 = await V('21', 'DEMO 2121', 'سيدان', 'صغيرة', 2023, 'RENTED');
+  const v23 = await V('23', 'DEMO 2323', 'سيدان', 'متوسطة', 2024, 'RENTED');
+  const v25 = await V('25', 'DEMO 2525', 'سيدان', 'صغيرة', 2023, 'RENTED', 'STOPPED');
+  const v30 = await V('30', 'DEMO 3030', 'هاتشباك', 'صغيرة', 2022, 'OWNED', 'ACTIVE', 'سيارة مملوكة: لا عقد إيجار ولا إهلاك ضمن التكلفة');
 
   // ---- مكاتب التأجير والعقود (افتراضات تسعير تجريبية تحتاج تأكيدًا)
   const offA = await db.rentalOffice.create({ data: { companyId: cid, name: 'مكتب تأجير تجريبي (أ)', contact: 'منسق العقود', phone: '0110000001', email: 'office-a@example.test' } });

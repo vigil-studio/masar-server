@@ -10,6 +10,7 @@
     "setup": "prisma migrate deploy && tsx scripts/seed.ts --if-empty",
     "db:migrate": "prisma migrate dev",
     "demo:reset": "tsx scripts/reset-demo.ts",
+    "film": "tsx --conditions=react-server scripts/film.ts",
     "backup": "tsx scripts/backup.ts",
     "restore": "tsx scripts/restore.ts",
     "test": "vitest run",
