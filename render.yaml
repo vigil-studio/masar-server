@@ -1,5 +1,5 @@
 # نسخة العرض المستضافة من مسار على Render (الخطة المجانية).
-# كلمات المرور لا تُكتب هنا: يطلبها Render عند الإنشاء، ويحددها المالك.
+# كلمات المرور لا تُكتب هنا: يولّدها Render عند الإنشاء، ويقرؤها المالك من صفحة Environment أو يبدلها.
 services:
   - type: web
     name: masar-demo
@@ -17,8 +17,8 @@ services:
       - key: SESSION_SECRET
         generateValue: true
       - key: ONLINE_OWNER_PASSWORD
-        sync: false
+        generateValue: true
       - key: ONLINE_OPS_PASSWORD
-        sync: false
+        generateValue: true
       - key: ONLINE_DRIVER_PASSWORD
-        sync: false
+        generateValue: true
