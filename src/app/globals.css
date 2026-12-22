@@ -91,7 +91,7 @@ html[dir='rtl'] .flip { transform: scaleX(-1); }
 .top-tools { margin-inline-start: auto; display: flex; align-items: center; gap: 8px; }
 .demo-tag, .demo-dot { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--mute); white-space: nowrap; }
 .demo-tag { margin-inline-end: 8px; }
-.demo-tag i { inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--warn); }
+.demo-tag i, .demo-dot i { inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--warn); }
 .demo-dot { display: none; }
 .acct { position: relative; }
 .acct-btn { display: flex; align-items: center; gap: 8px; block-size: 38px; padding: 0 6px; border-radius: 8px; font-size: 13.5px; color: var(--ink-2); }
@@ -658,7 +658,7 @@ html[dir='rtl'] .switch input:checked + .track::after { transform: translateX(-1
   .login { grid-template-columns: minmax(0, 1fr); }
   .login-art { display: none; }
   .login-main { border: 0; }
-  .tab .count { position: absolute; top: 0; inset-inline-start: calc(50% + 6px); background: var(--ink-2); color: #fff; font-size: 11px; font-weight: 600; padding: 0 5px; min-inline-size: 18px; block-size: 18px; border-radius: 9px; }
+  .tab .count { position: absolute; top: 0; inset-inline-start: calc(50% + 11px); background: var(--ink-2); color: #fff; font-size: 11px; font-weight: 600; padding: 0 5px; min-inline-size: 18px; block-size: 18px; border-radius: 9px; }
 }
 @media (max-width: 720px) {
   .top { block-size: 52px; }
@@ -1057,6 +1057,14 @@ html[dir='rtl'] .notif-list .unread .notif-btn { box-shadow: inset -3px 0 0 var(
   .m-rows .m-a { grid-row: 1; grid-column: 1; } .m-rows .m-b { grid-row: 1; grid-column: 2; } .m-rows .m-b.solo { grid-column: 1 / 3; }
   .m-rows .m-amt { grid-row: 1; grid-column: 3; font-weight: 600; }
   .m-rows .m-c { grid-row: 2; grid-column: 1 / -1; } .m-rows .m-d { grid-row: 3; grid-column: 1 / 3; color: var(--mute); } .m-rows .m-e { grid-row: 3; grid-column: 3; }
+  /* سجل على الجوال: العنوان والحالة، ثم تسمية وقيمة لكل حقل كما في بيانات العقد */
+  .m-rec thead { display: none; }
+  .m-rec tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 6px 12px; padding: 14px 16px; border-top: 1px solid var(--line); }
+  .card .m-rec td, .m-rec td, .card .m-rec td.num, .table-wrap .m-rec td.num { padding: 0 !important; border: 0 !important; text-align: start; white-space: normal; }
+  .m-rec .m-t { grid-row: 1; grid-column: 1; font-size: 15px; } .m-rec .m-s { grid-row: 1; grid-column: 2; }
+  .m-rec td[data-k] { grid-column: 1 / -1; display: grid; grid-template-columns: 34% minmax(0, 1fr); column-gap: 16px; }
+  .m-rec td[data-k]::before { content: attr(data-k); grid-row: 1 / span 3; color: var(--mute); }
+  .m-rec td[data-k] > * { grid-column: 2; justify-self: start; }
   .seg a { padding: 0 10px; }
   .phead-tools .view-toggle, .phead-tools > .btn { order: -1; }
   .period { gap: 8px; }
@@ -1127,7 +1135,7 @@ html[dir='rtl'] .notif-list .unread .notif-btn { box-shadow: inset -3px 0 0 var(
 .s2-car .vh-facts { margin-top: 16px; }
 .s2-car .vh-facts > div { padding-block: 0; }
 .s2-car .vh-facts > div:first-child { padding-inline-start: 0; }
-.s2-car .vh-facts dd { margin-top: 2px; } .s2-car .vh-facts dd b { font-size: 16px; font-weight: 600; }
+.s2-car .vh-facts dd { margin-top: 2px; } .s2-car .vh-facts bdi { white-space: nowrap; } .s2-car .vh-facts dd b { font-size: 16px; font-weight: 600; }
 .s2-car .tabs { margin: 16px 0 0; border-bottom: 0; }
 .s2-car .tabs a { block-size: 46px; font-size: 15px; } .s2-car .tabs a.minor { font-size: 14px; }
 .s2-car .tabs a:first-child { padding-inline-start: 0; }

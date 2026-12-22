@@ -345,6 +345,12 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
       for (const p of ['/dashboard', '/vehicles', '/custody', '/issues', '/expenses', '/approvals', '/reports', '/compare?v=1&v=2', '/orders', '/users', '/settings']) {
         await m.page.goto(BASE + p); await noOverflow(m.page, p);
       }
+      // سجل العهد يُقرأ كاملًا على الجوال: لا عمود مقصوص داخل البطاقة
+      for (const v of await db.vehicle.findMany({ where: { archived: false } })) {
+        await m.page.goto(`${BASE}/vehicles/${v.id}?tab=custody`);
+        const cut = await m.page.locator('.tabpanel .table-wrap').evaluateAll((els) => els.map((e) => e.scrollWidth - e.clientWidth));
+        assert(cut.every((x) => x <= 1), `custody history of ${v.code} is cut by ${cut}px`);
+      }
       await m.page.goto(`${BASE}/dashboard`);
       await m.page.locator('.tabbar button[aria-expanded]').click();
       await m.page.locator('.sheet a[href="/reports"]').first().waitFor({ state: 'visible', timeout: 5000 });

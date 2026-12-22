@@ -90,9 +90,9 @@ export default async function CustodyPage({ searchParams }: { searchParams: Prom
           })}
           <section className="card flush">
             <h2>{t('آخر العهد المغلقة', 'Recently closed')}</h2>
-            {closed.length === 0 ? <Empty title={t('لا يوجد', 'None')} /> : <div className="table-wrap"><table>
+            {closed.length === 0 ? <Empty title={t('لا يوجد', 'None')} /> : <div className="table-wrap"><table className="m-rec">
               <thead><tr><th>{t('السيارة', 'Vehicle')}</th><th>{t('المندوب', 'Driver')}</th><th>{t('من', 'From')}</th><th>{t('إلى', 'To')}</th><th>{t('الحالة', 'Status')}</th></tr></thead>
-              <tbody>{closed.map((c) => <tr key={c.id}><td><VCode code={c.vehicle.code} /></td><td className="nowrap">{c.driver.name}{c.shiftLabel && <span className="muted tiny"> · {c.shiftLabel}</span>}</td><td className="small nowrap">{c.startAt ? fmtTime(c.startAt, locale) : '—'}</td><td className="small nowrap">{c.endAt ? fmtTime(c.endAt, locale) : '—'}</td><td><Badge tone={CUSTODY_STATUS[c.status].tone}>{lbl(CUSTODY_STATUS, c.status, locale)}</Badge></td></tr>)}</tbody>
+              <tbody>{closed.map((c) => <tr key={c.id}><td className="m-t"><VCode code={c.vehicle.code} /></td><td className="nowrap" data-k={t('المندوب', 'Driver')}>{c.driver.name}{c.shiftLabel && <span className="muted tiny"> · {c.shiftLabel}</span>}</td><td className="small nowrap" data-k={t('الاستلام', 'Pickup')}>{c.startAt ? fmtTime(c.startAt, locale) : '—'}</td><td className="small nowrap" data-k={t('التسليم', 'Return')}>{c.endAt ? fmtTime(c.endAt, locale) : '—'}</td><td className="m-s"><Badge tone={CUSTODY_STATUS[c.status].tone}>{lbl(CUSTODY_STATUS, c.status, locale)}</Badge></td></tr>)}</tbody>
             </table></div>}
           </section>
         </div>

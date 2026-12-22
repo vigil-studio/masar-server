@@ -88,7 +88,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
       brand={<Brand t={t} />}
       tools={
         <>
-          {company.isDemo && <>{demoTag}<span className="demo-dot">{t('تجريبي', 'Demo')}</span></>}
+          {company.isDemo && <>{demoTag}<span className="demo-dot"><i aria-hidden="true" />{t('بيانات مصطنعة', 'Synthetic data')}</span></>}
           <Link href="/notifications" className="tb-btn bell" aria-label={t(`التنبيهات (${unread})`, `Notifications (${unread})`)}>
             <Bell size={18} strokeWidth={1.75} aria-hidden="true" />{unread ? <em className="count">{unread}</em> : null}
           </Link>

@@ -273,16 +273,22 @@ async function CustodyTab({ id, locale, t }: { id: number; locale: 'ar' | 'en'; 
   const list = await prisma.custody.findMany({ where: { vehicleId: id }, include: { driver: true }, orderBy: { assignedAt: 'desc' }, take: 50 });
   const users = new Map((await prisma.user.findMany({ where: { id: { in: list.flatMap((c) => [c.pickupById, c.endApprovedById].filter(Boolean) as number[]) } } })).map((u) => [u.id, u.name]));
   if (!list.length) return <Empty title={t('لا توجد عهد مسجلة', 'No custody records')} />;
+  // قراءة واحدة تُذكر مناسبتها، والقراءتان بترتيبهما
+  const odo = (a: number | null, b: number | null) => {
+    const n = (x: number) => x.toLocaleString('en-US');
+    if (a != null && b != null) return <bdi dir="ltr">{n(a)} → {n(b)}</bdi>;
+    return a != null ? <span>{n(a)} {t('عند الاستلام', 'at pickup')}</span> : b != null ? <span>{n(b)} {t('عند التسليم', 'at return')}</span> : '—';
+  };
   return (
-    <div className="table-wrap"><table>
+    <div className="table-wrap"><table className="m-rec">
       <thead><tr><th>{t('المندوب', 'Driver')}</th><th>{t('الحالة', 'Status')}</th><th>{t('الاستلام', 'Pickup')}</th><th>{t('التسليم', 'Return')}</th><th className="num">{t('العداد', 'Odometer')}</th></tr></thead>
       <tbody>{list.map((c) => (
         <tr key={c.id}>
-          <td>{c.driver.name}{c.shiftLabel && <div className="muted tiny">{t('وردية', 'Shift')}: {c.shiftLabel}</div>}</td>
-          <td><Badge tone={CUSTODY_STATUS[c.status].tone}>{lbl(CUSTODY_STATUS, c.status, locale)}</Badge></td>
-          <td className="small">{c.startAt ? fmtTime(c.startAt, locale) : '—'}{c.pickupOnBehalf && <div className="tiny warn-t">{t('بالنيابة عن المندوب بواسطة', 'On behalf of the driver by')} {users.get(c.pickupById!)}</div>}</td>
-          <td className="small">{c.endAt ? fmtTime(c.endAt, locale) : c.returnRequestedAt ? t('طُلب ', 'Requested ') + fmtTime(c.returnRequestedAt, locale) : '—'}{c.endApprovedById && <div className="muted tiny">{t('اعتمد', 'Approved by')} {users.get(c.endApprovedById)}</div>}</td>
-          <td className="num small">{c.pickupOdometer?.toLocaleString('en-US') ?? '—'} → {c.returnOdometer?.toLocaleString('en-US') ?? '—'}</td>
+          <td className="m-t"><b>{c.driver.name}</b>{c.shiftLabel && <div className="muted tiny">{t('وردية', 'Shift')}: {c.shiftLabel}</div>}</td>
+          <td className="m-s"><Badge tone={CUSTODY_STATUS[c.status].tone}>{lbl(CUSTODY_STATUS, c.status, locale)}</Badge></td>
+          <td className="small" data-k={t('الاستلام', 'Pickup')}>{c.startAt ? fmtTime(c.startAt, locale) : '—'}{c.pickupOnBehalf && <div className="tiny warn-t">{t('بالنيابة عن المندوب بواسطة', 'On behalf of the driver by')} {users.get(c.pickupById!)}</div>}</td>
+          <td className="small" data-k={t('التسليم', 'Return')}>{c.endAt ? fmtTime(c.endAt, locale) : c.returnRequestedAt ? t('طُلب ', 'Requested ') + fmtTime(c.returnRequestedAt, locale) : '—'}{c.endApprovedById && <div className="muted tiny">{t('اعتمد', 'Approved by')} {users.get(c.endApprovedById)}</div>}</td>
+          <td className="num small" data-k={t('العداد', 'Odometer')}>{odo(c.pickupOdometer, c.returnOdometer)}</td>
         </tr>))}</tbody>
     </table></div>
   );
