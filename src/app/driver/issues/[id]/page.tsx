@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation';
 import { driverCtx } from '@/lib/current';
 import { getT, fmtTime } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
-import { ISSUE_TYPE, STAGE_KIND_TONE, lbl } from '@/lib/labels';
+import { ISSUE_TYPE, STAGE_KIND_TONE, lbl, stageName } from '@/lib/labels';
 import { getIssueForCtx } from '@/server/issues';
 import { NotFoundError } from '@/lib/errors';
 import { Badge } from '@/components/ui';
@@ -17,8 +17,7 @@ export default async function DriverIssue({ params, searchParams }: { params: Pr
   try { issue = await getIssueForCtx(ctx, Number.isInteger(id) ? id : -1); } catch (e) { if (e instanceof NotFoundError) notFound(); throw e; }
   // المندوب يرى المراحل والملاحظات العامة فقط، لا التكاليف ولا التقديرات
   const events = await prisma.issueEvent.findMany({ where: { issueId: issue.id, kind: { in: ['CREATED', 'STAGE'] } }, orderBy: { at: 'asc' } });
-  const stages = new Map((await prisma.issueStage.findMany({ where: { companyId: ctx.user.companyId } })).map((s) => [String(s.id), s]));
-  const sName = (v: string | null) => { const s = v ? stages.get(v) : null; return s ? (locale === 'ar' ? s.nameAr : s.nameEn) : v ?? ''; };
+  const stages = await prisma.issueStage.findMany({ where: { companyId: ctx.user.companyId } });
   return (
     <>
       {sp.new && <div className="notice ok" role="status">{t('وصل بلاغك للمسؤول. تابع حالته من هنا.', 'Your report reached the manager. Follow it here.')}</div>}
@@ -31,7 +30,7 @@ export default async function DriverIssue({ params, searchParams }: { params: Pr
       </section>
       <section className="card">
         <h2>{t('المتابعة', 'Follow-up')}</h2>
-        <ul className="timeline">{events.map((e) => <li key={e.id}><div>{e.kind === 'CREATED' ? t('أُنشئ البلاغ', 'Issue created') : `${t('المرحلة', 'Stage')}: ${sName(e.toVal)}`}</div><div className="when">{fmtTime(e.at, locale)}</div></li>)}</ul>
+        <ul className="timeline">{events.map((e) => <li key={e.id}><div>{e.kind === 'CREATED' ? t('أُنشئ البلاغ', 'Issue created') : `${t('المرحلة', 'Stage')}: ${stageName(stages, e.toVal, locale)}`}</div><div className="when">{fmtTime(e.at, locale)}</div></li>)}</ul>
       </section>
       <section className="card"><h2>{t('الصور', 'Photos')}</h2><Attachments ctx={ctx} entity="issue" entityId={issue.id} canUpload={!['CLOSED', 'CANCELLED'].includes(issue.stage.kind)} t={t} /></section>
       </div>

@@ -29,7 +29,7 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
     <>
       <Head
         title={t(`العقد ${c.number}`, `Contract ${c.number}`)} crumbs={[{ href: '/contracts', label: t('العقود', 'Contracts') }]}
-        sub={<>{c.office.name} · {fmtDay(c.startDate, locale)} – {fmtDay(c.endDate, locale)} {left >= 0 && left <= c.alertDays && <Badge tone="hot">{t(`ينتهي خلال ${left} يوم`, `Ends in ${left} days`)}</Badge>}{c.archived && <Badge tone="info">{t('مؤرشف', 'Archived')}</Badge>}</>}
+        sub={<><bdi>{c.office.name}</bdi> · {fmtDay(c.startDate, locale)} – {fmtDay(c.endDate, locale)} {left >= 0 && left <= c.alertDays && <Badge tone="hot">{t(`ينتهي خلال ${left} يوم`, `Ends in ${left} days`)}</Badge>}{c.archived && <Badge tone="info">{t('مؤرشف', 'Archived')}</Badge>}</>}
         actions={ctx.perms.has('contracts.manage') && <Link className="btn" href={`/contracts/${c.id}/edit`}>{t('تعديل', 'Edit')}</Link>}
       />
       {!c.pricingConfirmed && <div className="notice warn">{c.pricingNote ?? t('أساس التسعير يحتاج تأكيدًا من الجهة.', 'Pricing basis needs confirmation.')}</div>}

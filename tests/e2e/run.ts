@@ -353,6 +353,26 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
       }
       return seen.join(', ');
     });
+    await step('سجل البلاغ بالإنجليزية: أسماء المراحل مترجمة، والتاريخ لا يختلط باسم المندوب', async () => {
+      const w = await page(b, { lang: 'en' }); all.push(w); await login(w.page, ACC.owner);
+      const names = (await db.issueStage.findMany()).map((s) => s.nameAr);
+      for (const i of await db.issue.findMany()) {
+        await w.page.goto(`${BASE}/issues/${i.id}`);
+        const heads = await w.page.locator('.timeline li > div:first-child').allInnerTexts();
+        assert(heads.length > 0 && !heads.some((h) => names.some((n) => h.includes(n))), `Arabic stage in #${i.number}: ${heads.join(' | ')}`);
+        // الترتيب المرئي: الاسم كاملًا، ثم التاريخ كاملًا
+        const bad = await w.page.locator('.timeline .when').evaluateAll((els) => els.filter((e) => {
+          const name = e.querySelector('bdi')!.getBoundingClientRect(); const r = document.createRange(); r.setStart(e, 1); r.setEnd(e, e.childNodes.length);
+          return [...r.getClientRects()].some((x) => x.width > 0 && x.top < name.bottom - 2 && x.left < name.right - 1);
+        }).map((e) => e.textContent));
+        assert(bad.length === 0, `mixed name and date: ${bad[0]}`);
+      }
+      const d = await page(b, { mobile: true, lang: 'en' }); all.push(d); await login(d.page, ACC.d1012);
+      const mine = await db.issue.findFirstOrThrow({ where: { number: 1001 } });
+      await d.page.goto(`${BASE}/driver/issues/${mine.id}`);
+      const log = await d.page.locator('.timeline').innerText();
+      assert(log.includes('Closed') && !names.some((n) => log.includes(n)), `driver log: ${log}`);
+    });
     await step('Owner on mobile (EN): no horizontal overflow, menu opens', async () => {
       const m = await page(b, { mobile: true, lang: 'en' }); all.push(m);
       await login(m.page, ACC.owner);

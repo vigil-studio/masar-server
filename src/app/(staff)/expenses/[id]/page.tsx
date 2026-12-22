@@ -60,12 +60,12 @@ export default async function ExpensePage({ params, searchParams }: { params: Pr
               <p className="tiny muted">{t('يُحسب التوزيع فقط، لا الأصل والتوزيع معًا.', 'Only the allocations are counted, never the original plus allocations.')}</p>
             </>)}
             {e.docException && <p className="small muted">{t('بلا مستند مرفوع:', 'No uploaded document:')} {e.docException}</p>}
-            <p className="tiny muted">{t('أنشأه', 'Created by')} {users.get(e.createdById)} · {fmtTime(e.createdAt, locale)}{e.decidedById && <> · {t('قرار', 'Decision by')} {users.get(e.decidedById)} {e.decidedAt && fmtTime(e.decidedAt, locale)}</>}{e.reviewNote && e.status !== 'RETURNED' && <> · {e.reviewNote}</>}</p>
+            <p className="tiny muted">{t('أنشأه', 'Created by')} <bdi>{users.get(e.createdById)}</bdi> · {fmtTime(e.createdAt, locale)}{e.decidedById && <> · {t('قرار', 'Decision by')} <bdi>{users.get(e.decidedById)}</bdi> {e.decidedAt && fmtTime(e.decidedAt, locale)}</>}{e.reviewNote && e.status !== 'RETURNED' && <> · {e.reviewNote}</>}</p>
           </section>
           <section className="card"><h2>{t('المستندات', 'Documents')}</h2><Attachments ctx={ctx} entity="expense" entityId={e.id} canUpload={ctx.perms.has('expenses.create')} t={t} /></section>
           {e.revisions.length > 0 && (
             <section className="card"><h2>{t('سجل التعديلات', 'Revision history')}</h2>
-              <ul className="timeline">{e.revisions.map((r) => { const b = JSON.parse(r.before); return <li key={r.id}><div>{t('القيمة السابقة', 'Previous value')}: <b>{fmtSar(b.total, locale)}</b> ({lbl(EXP_STATUS, b.status, locale)})</div><div className="small">{r.reason}</div><div className="when">{users.get(r.byId)} · {fmtTime(r.at, locale)}</div></li>; })}</ul>
+              <ul className="timeline">{e.revisions.map((r) => { const b = JSON.parse(r.before); return <li key={r.id}><div>{t('القيمة السابقة', 'Previous value')}: <b>{fmtSar(b.total, locale)}</b> ({lbl(EXP_STATUS, b.status, locale)})</div><div className="small">{r.reason}</div><div className="when"><bdi>{users.get(r.byId)}</bdi> · {fmtTime(r.at, locale)}</div></li>; })}</ul>
             </section>
           )}
           {canEdit && (

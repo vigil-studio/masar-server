@@ -6,7 +6,7 @@ import { prisma } from '@/lib/db';
 import { fmtSar } from '@/lib/money';
 import { effectivePerms } from '@/lib/perms';
 import { todayRiyadh } from '@/lib/time';
-import { ISSUE_TYPE, STAGE_KIND_TONE, COVERAGE, EST_STATUS, EXP_STATUS, SERVICE, lbl } from '@/lib/labels';
+import { ISSUE_TYPE, STAGE_KIND_TONE, COVERAGE, EST_STATUS, EXP_STATUS, SERVICE, lbl, stageName } from '@/lib/labels';
 import { getIssueForCtx } from '@/server/issues';
 import { activeContractFor } from '@/server/views';
 import { NotFoundError } from '@/lib/errors';
@@ -25,7 +25,8 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
   const cid = ctx.user.companyId;
   const manage = ctx.perms.has('issues.manage');
   const closed = ['CLOSED', 'CANCELLED'].includes(issue.stage.kind);
-  const stages = await prisma.issueStage.findMany({ where: { companyId: cid, archived: false }, orderBy: { order: 'asc' } });
+  const allStages = await prisma.issueStage.findMany({ where: { companyId: cid }, orderBy: { order: 'asc' } });
+  const stages = allStages.filter((s) => !s.archived);
   const events = await prisma.issueEvent.findMany({ where: { issueId: id }, orderBy: { at: 'asc' } });
   const users = await prisma.user.findMany({ where: { companyId: cid }, include: { role: true } });
   const uname = new Map(users.map((u) => [u.id, u.name]));
@@ -38,7 +39,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
   const approvedEst = estimates.find((e) => e.status === 'APPROVED');
   const hasInvoice = expenses.some((e) => e.status !== 'REJECTED' && e.category.key === 'repair');
   const evLabel = (k: string) => ({ CREATED: t('أُنشئ البلاغ', 'Issue created'), STAGE: t('تغيير المرحلة', 'Stage changed'), ASSIGN: t('إسناد', 'Assigned'), NOTE: t('ملاحظة', 'Note'), COVERAGE: t('الشمول', 'Coverage'), ESTIMATE: t('تقدير', 'Estimate'), INVOICE: t('فاتورة', 'Invoice') } as Record<string, string>)[k] ?? k;
-  const evVal = (v: string | null) => v == null ? '' : /^\d+$/.test(v) && v.length > 3 ? fmtSar(Number(v), locale) : COVERAGE[v] ? lbl(COVERAGE, v, locale) : EST_STATUS[v] ? lbl(EST_STATUS, v, locale) : v;
+  const evVal = (v: string | null, kind: string) => v == null ? '' : kind === 'STAGE' || kind === 'CREATED' ? stageName(allStages, v, locale) : /^\d+$/.test(v) && v.length > 3 ? fmtSar(Number(v), locale) : COVERAGE[v] ? lbl(COVERAGE, v, locale) : EST_STATUS[v] ? lbl(EST_STATUS, v, locale) : v;
 
   return (
     <>
@@ -69,9 +70,9 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
             <ul className="timeline">
               {events.map((e) => (
                 <li key={e.id} className={e.kind === 'CREATED' ? 'hot' : ''}>
-                  <div><b>{evLabel(e.kind)}</b>{(e.fromVal || e.toVal) && <>: {e.fromVal && e.toVal ? <Change from={evVal(e.fromVal)} to={evVal(e.toVal)} locale={locale} /> : evVal(e.fromVal ?? e.toVal)}</>}</div>
-                  {e.note && <div className="small">{e.note}</div>}
-                  <div className="when">{uname.get(e.byId)} · {fmtTime(e.at, locale)}</div>
+                  <div><b>{evLabel(e.kind)}</b>{(e.fromVal || e.toVal) && <>: {e.fromVal && e.toVal ? <Change from={evVal(e.fromVal, e.kind)} to={evVal(e.toVal, e.kind)} locale={locale} /> : <bdi>{evVal(e.fromVal ?? e.toVal, e.kind)}</bdi>}</>}</div>
+                  {e.note && <div className="small"><bdi>{e.note}</bdi></div>}
+                  <div className="when"><bdi>{uname.get(e.byId)}</bdi> · {fmtTime(e.at, locale)}</div>
                 </li>
               ))}
             </ul>
@@ -158,7 +159,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
           <section className="card">
             <h2>{t('العقد والخدمات', 'Contract & services')}</h2>
             {contract ? (<>
-              <p className="small" style={{ marginTop: 0 }}><Link href={`/contracts/${contract.id}`}>{contract.number}</Link> · {contract.office.name}</p>
+              <p className="small" style={{ marginTop: 0 }}><Link href={`/contracts/${contract.id}`}>{contract.number}</Link> · <bdi>{contract.office.name}</bdi></p>
               <ul className="small" style={{ margin: 0, paddingInlineStart: 18 }}>{contract.services.map((s) => <li key={s.id}>{lbl(SERVICE, s.type, locale)}{s.terms && <span className="muted"> — {s.terms}</span>}</li>)}</ul>
             </>) : <p className="muted small">{issue.vehicle.ownership === 'OWNED' ? t('سيارة مملوكة: لا عقد.', 'Owned vehicle: no contract.') : t('لا يوجد عقد ساري.', 'No active contract.')}</p>}
           </section>

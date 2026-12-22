@@ -98,3 +98,8 @@ export const AUDIT_ACTION: Record<string, L> = {
   'report.export': m('تصدير تقرير', 'Report exported'),
   'demo.seed': m('تهيئة البيانات التجريبية', 'Demo data initialised'),
 };
+
+/** سجل البلاغ يحفظ اسم المرحلة بالعربية وقت التغيير: نعرضه بلغة الواجهة، والاسم الذي لم يعد موجودًا يبقى كما حُفظ. */
+export function stageName(stages: { nameAr: string; nameEn: string }[], v: string | null, locale: 'ar' | 'en') {
+  return (locale === 'en' && stages.find((s) => s.nameAr === v)?.nameEn) || (v ?? '');
+}
