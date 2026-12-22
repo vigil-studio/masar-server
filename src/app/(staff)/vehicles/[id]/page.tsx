@@ -9,10 +9,11 @@ import { getSetting } from '@/lib/settings';
 import { displayStatus, lbl, OWNERSHIP, OP_STATUS, CUSTODY_STATUS, READING_SOURCE, SERVICE, ISSUE_TYPE, STAGE_KIND_TONE, EXP_STATUS, SETTLE_KIND, PRICING, KM_SCOPE, AUDIT_ACTION, ORDERS_STATUS } from '@/lib/labels';
 import { computeCosts } from '@/server/costs';
 import { activeContractFor } from '@/server/views';
-import { Badge, Empty, Tabs } from '@/components/ui';
+import { Badge, Empty } from '@/components/ui';
+import { CostChart } from '@/components/CostChart';
 import { CarSide } from '@/components/brand';
 import { fleetState } from '@/components/fleet';
-import { ArrowLeft, Check, Clock } from 'lucide-react';
+import { ArrowLeft, Check } from 'lucide-react';
 import { Period } from '@/components/Period';
 import { ActionForm } from '@/components/ActionForm';
 import { Attachments } from '@/components/Attachments';
@@ -26,7 +27,8 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
   const id = Number((await params).id);
   const sp = await searchParams;
   const { from, to } = parsePeriod(sp);
-  const tab = sp.tab ?? 'custody';
+  const alias: Record<string, string> = { money: 'expenses', downtime: 'status' };
+  const tab0 = alias[sp.tab] ?? sp.tab ?? 'overview';
   const cid = ctx.user.companyId;
   const v = await prisma.vehicle.findFirst({
     where: { id: Number.isInteger(id) ? id : -1, companyId: cid },
@@ -48,166 +50,133 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
   const canAudit = ctx.perms.has('audit.view');
   const cost = canCost ? (await computeCosts(cid, from, to, [id])).get(id)! : null;
   const openDown = await prisma.downtime.findFirst({ where: { vehicleId: id, endAt: null } });
-  const base = `/vehicles/${id}?${new URLSearchParams({ from, to })}`;
-  const tabs = [
-    ['custody', t('العهد', 'Custody')], ['odometer', t('العداد', 'Odometer')], ...(canIssues ? [['issues', t('البلاغات', 'Issues')]] : []),
-    ...(canCost ? [['money', t('المصاريف والتسويات', 'Expenses & settlements')]] : []), ['downtime', t('التوقف والحالة', 'Downtime & status')], ['files', t('المرفقات', 'Attachments')], ...(canAudit ? [['activity', t('سجل النشاط', 'Activity')]] : []),
+  const openIssues = canIssues ? await prisma.issue.count({ where: { vehicleId: id, stage: { kind: { in: ['OPEN', 'WORKING'] } } } }) : 0;
+  const keepPeriod: Record<string, string> = sp.from || sp.to ? { from, to } : {};
+  const tabHref = (k: string) => `/vehicles/${id}?${new URLSearchParams({ ...keepPeriod, tab: k })}`;
+  const main: [string, string, number?][] = [
+    ['overview', t('نظرة عامة', 'Overview')],
+    ['contract', t('العقد', 'Contract')],
+    ['custody', t('العهد', 'Custody')],
+    ...(canIssues ? [['issues', t('البلاغات', 'Issues'), openIssues] as [string, string, number]] : []),
+    ...(canCost ? [['expenses', t('المصاريف', 'Expenses'), cost?.pending.count] as [string, string, number?]] : []),
   ];
+  const records: [string, string][] = [
+    ['odometer', t('العداد', 'Odometer')], ['status', t('الحالة والتوقف', 'Status & downtime')], ['files', t('المرفقات', 'Attachments')],
+    ...(canAudit ? [['activity', t('النشاط', 'Activity')] as [string, string]] : []),
+  ];
+  const tab = [...main, ...records].some(([k]) => k === tab0) ? tab0 : 'overview';
 
   const st = fleetState(v.opStatus, custody?.status);
-  const parts = cost ? [
-    { k: 'rent', l: t('الإيجار', 'Rent'), v: cost.rent }, { k: 'fuel', l: t('الوقود', 'Fuel'), v: cost.fuel },
-    { k: 'repair', l: t('إصلاح غير مشمول', 'Non-covered repair'), v: cost.repair }, { k: 'other', l: t('مصاريف أخرى', 'Other'), v: cost.other },
-  ] : [];
-  const gross = parts.reduce((x, p) => x + p.v, 0);
   const initials = (n: string) => n.replace(/\(.*?\)/g, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('');
+  const contractBody = v.ownership === 'OWNED' ? <p className="muted">{t('سيارة مملوكة: لا عقد إيجار، ولا يُضاف إهلاك أو تمويل إلى التكلفة.', 'Owned vehicle: no rental contract; no depreciation or financing is added to cost.')}</p>
+    : !contract ? <div className="notice warn small">{t('لا يوجد عقد ساري لهذه السيارة اليوم.', 'No active contract for this vehicle today.')}</div> : (
+    <div className="ct-grid">
+      <dl className="facts">
+        <div><dt>{t('رقم العقد', 'Contract no.')}</dt><dd className="ltr">{contract.number}</dd></div>
+        <div><dt>{t('المكتب', 'Office')}</dt><dd>{contract.office.name}</dd></div>
+        <div><dt>{t('المدة', 'Term')}</dt><dd>{fmtDay(contract.startDate, locale)} – {fmtDay(contract.endDate, locale)}</dd></div>
+        <div><dt>{t('الإيجار', 'Rent')}</dt><dd><b>{link && fmtSar(link.rentAmount, locale)}</b> · {lbl(PRICING, contract.pricingBasis, locale)}{!contract.pricingConfirmed && <div className="tiny" style={{ color: 'var(--orange-ink)' }}>{contract.pricingNote ?? t('أساس التسعير يحتاج تأكيدًا', 'Pricing basis needs confirmation')}</div>}</dd></div>
+        {contract.kmLimit && <div><dt>{t('حد الكيلومترات', 'Km limit')}</dt><dd>{N.format(contract.kmLimit)} {t('كم', 'km')} · {lbl(KM_SCOPE, contract.kmLimitScope, locale)}</dd></div>}
+      </dl>
+      <div>
+        <h3 className="h-sm">{t('الخدمات المشمولة', 'Included services')}</h3>
+        {contract.services.length ? (
+          <ul className="services">{contract.services.map((sv) => <li key={sv.id}><Check size={16} aria-hidden="true" /><div><b>{lbl(SERVICE, sv.type, locale)}{sv.label ? ` (${sv.label})` : ''}</b>{sv.terms && <small>{sv.terms}</small>}</div></li>)}</ul>
+        ) : <p className="muted small">{t('لا توجد خدمات مسجلة.', 'No services recorded.')}</p>}
+        <Link className="link-more" href={`/contracts/${contract.id}`}>{t('صفحة العقد', 'Contract page')}</Link>
+      </div>
+    </div>
+  );
+
   return (
     <>
-      <section className={`v-hero st-${st}`} aria-labelledby="v-num">
-        <div>
-          <Link href="/vehicles" className="back"><ArrowLeft size={16} className="flip" aria-hidden="true" />{t('السيارات', 'Vehicles')}</Link>
-          <div className="v-hero-row">
-            <h1 className="v-bignum" id="v-num" aria-label={t(`السيارة ${v.code}`, `Vehicle ${v.code}`)}>{v.code}</h1>
-            <div className="v-hero-meta">
-              <span className="plate-tag">{v.plate}</span>
-              <b>{v.make} {v.model} <span className="muted">· {v.year}</span></b>
-              <span className="badge" style={{ ['--b' as string]: `var(--${st})` }}>{s[locale]}<span className="muted">· {lbl(OWNERSHIP, v.ownership, locale)}</span></span>
-              {v.archived && <Badge tone="info" plain>{t('مؤرشفة', 'Archived')}</Badge>}
-              <div className="v-hero-actions">
-                {ctx.perms.has('issues.manage') && <Link className="btn small" href={`/issues/new?vehicle=${id}`}>{t('تسجيل بلاغ', 'Log issue')}</Link>}
-                {ctx.perms.has('vehicles.manage') && <Link className="btn small" href={`/vehicles/${id}/edit`}>{t('تعديل', 'Edit')}</Link>}
-              </div>
-            </div>
+      <Link href="/vehicles" className="back"><ArrowLeft size={16} className="flip" aria-hidden="true" />{t('الأسطول', 'Fleet')}</Link>
+      <header className={`vh st-${st}`}>
+        <div className="vh-id">
+          <h1 className="vh-num" id="v-num" aria-label={t(`السيارة ${v.code}`, `Vehicle ${v.code}`)}>{v.code}</h1>
+          <div className="vh-meta">
+            <span className="plate-tag">{v.plate}</span>
+            <span>{v.make} {v.model} · {v.year}</span>
+            <span className="v-state"><i className="dot" aria-hidden="true" />{s[locale]} <span className="muted">· {lbl(OWNERSHIP, v.ownership, locale)}</span></span>
+            {v.archived && <Badge tone="info" plain>{t('مؤرشفة', 'Archived')}</Badge>}
           </div>
         </div>
-        <figure className="v-hero-art"><CarSide label={t('رسم توضيحي لسيارة صغيرة', 'Illustration of a small car')} /><figcaption>{t('رسم توضيحي', 'Illustration')}</figcaption></figure>
-      </section>
+        <div className="vh-driver">
+          <span className="vh-label">{t('المندوب', 'Driver')}</span>
+          {custody ? (
+            <div className="person">
+              <span className="avatar" aria-hidden="true">{initials(custody.driver.name)}</span>
+              <div><b>{custody.driver.name}</b><small className="ltr">{custody.driver.driverCode}</small>{custody.status !== 'ACTIVE' && <small>{lbl(CUSTODY_STATUS, custody.status, locale)}</small>}</div>
+            </div>
+          ) : <p className="muted">{t('بلا مندوب', 'Unassigned')}</p>}
+        </div>
+        {cost && (
+          <div className="vh-cost" data-testid="per-order">
+            <span className="sr-only">{t('تكلفة السيارة لكل طلب، قبل أجور المناديب، شامل الضريبة', 'Vehicle cost per order, before driver wages, incl. VAT')}</span>
+            <span className="vh-label" aria-hidden="true">{t('لكل طلب', 'Per order')}</span>
+            {cost.orders.status === 'OK' && cost.perOrder != null ? (
+              <>
+                <b className="vh-po">{fmtSar(cost.perOrder, locale, false)} <small>{t('ر.س', 'SAR')}</small></b>
+                <span className="vh-eq">{fmtSar(cost.net, locale)} ÷ {N.format(cost.orders.matched)} {t('طلب', 'orders')}</span>
+              </>
+            ) : (
+              <>
+                <b className="vh-po muted">—</b>
+                <span className="vh-eq">{t('الصافي', 'Net')} {fmtSar(cost.net, locale)} · {lbl(ORDERS_STATUS, cost.orders.status, locale)}</span>
+                {cost.orders.reasons.length > 0 && <ul className="vh-reasons">{cost.orders.reasons.map((r, i) => <li key={i}>{locale === 'ar' ? r.ar : r.en}</li>)}</ul>}
+                {cost.orders.matched > 0 && <span className="vh-note">{t(`طلبات مطابقة حتى الآن: ${N.format(cost.orders.matched)} — لا تُستخدم لمؤشر جزئي.`, `Matched so far: ${cost.orders.matched} — not used for a partial indicator.`)}</span>}
+              </>
+            )}
+            <span className="vh-note">{t('شامل الضريبة · قبل أجور المناديب · المعتمد فقط · ليس ربحًا ولا وفرًا', 'VAT incl. · before driver pay · approved only · not profit or savings')}</span>
+          </div>
+        )}
+        <div className="vh-tools">
+          {cost && <Period path={`/vehicles/${id}`} from={from} to={to} t={t} extra={{ tab }} />}
+          {ctx.perms.has('issues.manage') && <Link className="btn small" href={`/issues/new?vehicle=${id}`}>{t('تسجيل بلاغ', 'Log issue')}</Link>}
+          {ctx.perms.has('vehicles.manage') && <Link className="btn small" href={`/vehicles/${id}/edit`}>{t('تعديل', 'Edit')}</Link>}
+        </div>
+      </header>
       {v.notes && <div className="notice info small" style={{ marginBottom: 14 }}>{v.notes}</div>}
 
-      <div className="v-grid">
-        <div className="v-main">
-          {cost && (
-            <section className="panel o-1" aria-labelledby="eq-title">
-              <div className="panel-head">
-                <h2 id="eq-title">{t('تكلفة السيارة لكل طلب', 'Vehicle cost per order')}</h2>
-                <span className="muted">{fmtDay(from, locale)} – {fmtDay(to, locale)}</span>
-              </div>
-              <div data-testid="per-order">
-                <span className="sr-only">{t('تكلفة السيارة لكل طلب، قبل أجور المناديب، شامل الضريبة', 'Vehicle cost per order, before driver wages, incl. VAT')}</span>
-                {cost.orders.status === 'OK' && cost.perOrder != null ? (
-                  <div className="eq">
-                    <div className="eq-term"><b>{fmtSar(cost.net, locale, false)}</b><span>{t('ر.س صافي التكلفة', 'SAR net cost')}</span></div>
-                    <span className="eq-op" aria-hidden="true">÷</span>
-                    <div className="eq-term"><b>{N.format(cost.orders.matched)}</b><span>{t('طلب مطابق', 'matched orders')}</span></div>
-                    <span className="eq-op" aria-hidden="true">=</span>
-                    <div className="eq-term result"><b>{fmtSar(cost.perOrder, locale, false)}</b><span>{t('ر.س لكل طلب', 'SAR per order')}</span></div>
-                  </div>
-                ) : (
-                  <div className="eq">
-                    <div className="eq-term"><b>{fmtSar(cost.net, locale, false)}</b><span>{t('ر.س صافي التكلفة', 'SAR net cost')}</span></div>
-                    <div className="eq-reason">
-                      <b>{t('لا تُحسب تكلفة الطلب: ', 'No cost per order: ')}{lbl(ORDERS_STATUS, cost.orders.status, locale)}</b>
-                      {cost.orders.reasons.length > 0 && <ul>{cost.orders.reasons.map((r, i) => <li key={i}>{locale === 'ar' ? r.ar : r.en}</li>)}</ul>}
-                      {cost.orders.matched > 0 && <span className="small muted">{t(`طلبات مطابقة حتى الآن: ${N.format(cost.orders.matched)} — لا تُستخدم لمؤشر جزئي.`, `Matched so far: ${cost.orders.matched} — not used for a partial indicator.`)}</span>}
-                    </div>
-                  </div>
-                )}
-              </div>
-              <p className="eq-note">{t('شامل ضريبة القيمة المضافة · قبل أجور المناديب · المعتمد فقط · ليس ربحًا ولا وفرًا', 'VAT included · before driver pay · approved only · not profit or savings')}</p>
-              <div className="mt"><Period path={`/vehicles/${id}`} from={from} to={to} t={t} extra={{ tab }} /></div>
-            </section>
-          )}
-          {cost ? (
-            <section className="panel o-4" aria-labelledby="cb-title">
-              <div className="panel-head"><h2 id="cb-title">{t('تفصيل التكلفة المعتمدة', 'Approved cost breakdown')}</h2><span className="muted">{t('مدة التوقف', 'Downtime')}: {fmtDuration(cost.downtimeMs, locale)}</span></div>
-              <ul className="cbars">
-                {parts.map((p) => (
-                  <li key={p.k} className={`c-${p.k}`}>
-                    <span>{p.l}</span>
-                    <span className="cbar-track"><span className="cbar-fill" style={{ width: `${gross ? Math.max((p.v / gross) * 100, p.v ? 1.5 : 0) : 0}%` }} /></span>
-                    <b className="cbar-val">{fmtSar(p.v, locale, false)}</b>
-                    <span className="cbar-pct">{gross ? `${Math.round((p.v / gross) * 100)}%` : '—'}</span>
-                  </li>
-                ))}
-                <li className="settle"><span>{t('تسويات مخصومة', 'Settlements deducted')}</span><span className="cbar-track" /><b className="cbar-val">{cost.settlements ? '−' + fmtSar(cost.settlements, locale, false) : fmtSar(0, locale, false)}</b><span className="cbar-pct" /></li>
-              </ul>
-              <div className="net-line"><span>{t('الصافي', 'Net')}</span><b>{fmtSar(cost.net, locale, false)} <small>{t('ر.س', 'SAR')}</small></b></div>
-              {(cost.pending.count > 0 || cost.returned.count > 0) && (
-                <p className="pending-line"><Clock size={16} aria-hidden="true" /><span>
-                  {cost.pending.count > 0 && t(`${N.format(cost.pending.count)} بانتظار الاعتماد غير محسوب: ${fmtSar(cost.pending.amount, 'ar')}. `, `${cost.pending.count} pending, not counted: ${fmtSar(cost.pending.amount, 'en')}. `)}
-                  {cost.returned.count > 0 && t(`${N.format(cost.returned.count)} معاد للمراجعة: ${fmtSar(cost.returned.amount, 'ar')}.`, `${cost.returned.count} returned for review: ${fmtSar(cost.returned.amount, 'en')}.`)}
-                </span></p>
-              )}
-              <p className="tiny muted mt-s">{t('المصاريف تُنسب لفترة الخدمة وتوزّع على أيامها.', 'Expenses are attributed to their service period and spread across its days.')}</p>
-            </section>
-          ) : <section className="panel o-4"><p className="muted small">{t('عرض التكاليف غير متاح لدورك.', 'Costs are not available for your role.')}</p></section>}
-        </div>
-
-        <div className="v-aside">
-          <section className="panel side-card o-2" aria-labelledby="cu-title">
-            <h2 id="cu-title">{t('العهدة', 'Custody')}</h2>
-            {custody ? (
-              <div className="person">
-                <span className="avatar lg" aria-hidden="true">{initials(custody.driver.name)}</span>
-                <div>
-                  <b>{custody.driver.name}</b><small className="ltr">{custody.driver.driverCode}</small>
-                  <Badge tone={CUSTODY_STATUS[custody.status].tone}>{lbl(CUSTODY_STATUS, custody.status, locale)}</Badge>
-                  <small>{t('منذ', 'Since')} {custody.startAt ? fmtTime(custody.startAt, locale) : t('لم يُوثّق الاستلام', 'pickup not documented')}{custody.shiftLabel ? ` · ${custody.shiftLabel}` : ''}</small>
-                </div>
-              </div>
-            ) : <p className="muted small">{t('لا توجد عهدة مفتوحة.', 'No open custody.')}</p>}
-            {ctx.perms.has('custody.manage') && <Link className="btn small" href={`/custody?vehicle=${id}`}>{t('إدارة العهدة', 'Manage custody')}</Link>}
-          </section>
-          <section className="panel side-card o-3" aria-labelledby="od-title">
-            <h2 id="od-title">{t('العداد', 'Odometer')}</h2>
-            {last ? (
-              <>
-                <div className="odo"><b>{last.value.toLocaleString('en-US')}</b><span>{t('كم', 'km')}</span></div>
-                <p className="small muted" style={{ margin: 0 }}>{lbl(READING_SOURCE, last.source, locale)} · {fmtTime(last.at, locale)}</p>
-                {stale && <div className="notice warn small">{t(`القراءة أقدم من ${staleDays} أيام.`, `Reading is older than ${staleDays} days.`)}</div>}
-              </>
-            ) : <p className="muted small">{t('لا توجد قراءة.', 'No reading yet.')}</p>}
-            {contract?.kmLimit && <p className="small" style={{ margin: 0 }}>{t('حد العقد', 'Contract limit')}: <b>{N.format(contract.kmLimit)} {t('كم', 'km')}</b> · {lbl(KM_SCOPE, contract.kmLimitScope, locale)}</p>}
-          </section>
-          <section className="panel side-card o-5" aria-labelledby="op-title">
-            <h2 id="op-title">{t('الحالة التشغيلية', 'Operational status')}</h2>
-            <p className="small" style={{ margin: 0 }}><Badge tone={OP_STATUS[v.opStatus]?.tone}>{lbl(OP_STATUS, v.opStatus, locale)}</Badge>{openDown && <span className="muted tiny"> · {t('متوقفة منذ', 'down since')} {fmtTime(openDown.startAt, locale)}</span>}</p>
-            {ctx.perms.has('vehicles.manage') && (
-              <ActionForm action={setStatusAction} submit={t('تحديث الحالة', 'Update status')} submitClass="btn small">
-                <input type="hidden" name="id" value={id} />
-                <div className="stack">
-                  <select name="status" defaultValue={v.opStatus} aria-label={t('الحالة', 'Status')}>
-                    {Object.keys(OP_STATUS).map((k) => <option key={k} value={k}>{lbl(OP_STATUS, k, locale)}</option>)}
-                  </select>
-                  <input name="reason" placeholder={t('السبب (مطلوب عند التوقف)', 'Reason (required when stopping)')} aria-label={t('السبب', 'Reason')} />
-                </div>
-              </ActionForm>
-            )}
-          </section>
-          <section className="panel side-card o-6" aria-labelledby="ct-title">
-            <div className="row between"><h2 id="ct-title">{t('العقد', 'Contract')}</h2>{contract && <Link className="link-more" href={`/contracts/${contract.id}`}>{t('التفاصيل', 'Details')}</Link>}</div>
-            {v.ownership === 'OWNED' ? <p className="muted small" style={{ margin: 0 }}>{t('سيارة مملوكة: لا عقد إيجار، ولا يُضاف إهلاك أو تمويل إلى التكلفة.', 'Owned vehicle: no rental contract; no depreciation or financing is added to cost.')}</p>
-              : !contract ? <div className="notice warn small">{t('لا يوجد عقد ساري لهذه السيارة اليوم.', 'No active contract for this vehicle today.')}</div> : (
-              <>
-                <dl className="dl">
-                  <dt>{t('الرقم', 'Number')}</dt><dd className="ltr">{contract.number}</dd>
-                  <dt>{t('المكتب', 'Office')}</dt><dd>{contract.office.name}</dd>
-                  <dt>{t('المدة', 'Term')}</dt><dd>{fmtDay(contract.startDate, locale)} – {fmtDay(contract.endDate, locale)}</dd>
-                  <dt>{t('الإيجار', 'Rent')}</dt><dd><b>{link && fmtSar(link.rentAmount, locale)}</b> · {lbl(PRICING, contract.pricingBasis, locale)}{!contract.pricingConfirmed && <div className="tiny" style={{ color: 'var(--orange-ink)' }}>{contract.pricingNote ?? t('أساس التسعير يحتاج تأكيدًا', 'Pricing basis needs confirmation')}</div>}</dd>
-                </dl>
-                <h3 style={{ margin: '4px 0 0' }} className="small muted">{t('الخدمات المشمولة', 'Included services')}</h3>
-                {contract.services.length ? (
-                  <ul className="services">{contract.services.map((sv) => <li key={sv.id}><Check size={16} aria-hidden="true" /><div><b>{lbl(SERVICE, sv.type, locale)}{sv.label ? ` (${sv.label})` : ''}</b>{sv.terms && <small>{sv.terms}</small>}</div></li>)}</ul>
-                ) : <p className="muted small" style={{ margin: 0 }}>{t('لا توجد خدمات مسجلة.', 'No services recorded.')}</p>}
-              </>
-            )}
-          </section>
-        </div>
-      </div>
-
-      <div className="mt" style={{ marginTop: 24 }}>
-        <Tabs items={tabs.map(([k, l]) => ({ href: `${base}&tab=${k}`, label: l, current: tab === k }))} />
-        {tab === 'custody' && <CustodyTab id={id} locale={locale} t={t} />}
+      <nav className="tabs" aria-label={t('أقسام ملف السيارة', 'Vehicle file sections')}>
+        {main.map(([k, l, n]) => <Link key={k} href={tabHref(k)} scroll={false} aria-current={tab === k ? 'page' : undefined}>{l}{n ? <em className="count">{n}</em> : null}</Link>)}
+        <span className="tabs-sep" aria-hidden="true" />
+        {records.map(([k, l]) => <Link key={k} href={tabHref(k)} scroll={false} className="minor" aria-current={tab === k ? 'page' : undefined}>{l}</Link>)}
+      </nav>
+      <div className="tabpanel" key={tab}>
+        {tab === 'overview' && (
+          <div className="ov">
+            {cost ? (
+              <section aria-labelledby="cb-title">
+                <div className="block-head"><h2 id="cb-title">{t('التكلفة المعتمدة', 'Approved cost')}</h2><span className="muted small">{fmtDay(from, locale)} – {fmtDay(to, locale)}</span></div>
+                <CostChart s={cost} locale={locale} t={t} pending={cost.pending} pendingHref={tabHref('expenses')} />
+                {cost.returned.count > 0 && <p className="small muted">{t(`${N.format(cost.returned.count)} معاد للمراجعة: ${fmtSar(cost.returned.amount, 'ar')}.`, `${cost.returned.count} returned for review: ${fmtSar(cost.returned.amount, 'en')}.`)}</p>}
+              </section>
+            ) : <p className="muted">{t('عرض التكاليف غير متاح لدورك.', 'Costs are not available for your role.')}</p>}
+            <div className="ov-side">
+              <dl className="facts">
+                <div><dt>{t('العداد', 'Odometer')}</dt><dd>{last ? <><b>{last.value.toLocaleString('en-US')}</b> {t('كم', 'km')}<small>{lbl(READING_SOURCE, last.source, locale)} · {fmtTime(last.at, locale)}</small></> : '—'}</dd></div>
+                {stale && <div className="warn"><dt>{t('تنبيه', 'Note')}</dt><dd>{t(`القراءة أقدم من ${staleDays} أيام.`, `Reading is older than ${staleDays} days.`)}</dd></div>}
+                <div><dt>{t('نهاية العقد', 'Contract ends')}</dt><dd>{contract ? fmtDay(contract.endDate, locale) : '—'}</dd></div>
+                {canIssues && <div><dt>{t('بلاغات مفتوحة', 'Open issues')}</dt><dd>{N.format(openIssues)}</dd></div>}
+                <div><dt>{t('الحالة التشغيلية', 'Operational status')}</dt><dd>{lbl(OP_STATUS, v.opStatus, locale)}{openDown && <small>{t('متوقفة منذ', 'down since')} {fmtTime(openDown.startAt, locale)}</small>}</dd></div>
+                {cost && <div><dt>{t('مدة التوقف في الفترة', 'Downtime in period')}</dt><dd>{fmtDuration(cost.downtimeMs, locale)}</dd></div>}
+              </dl>
+              <figure className="ov-art"><CarSide label={t('رسم توضيحي لسيارة صغيرة', 'Illustration of a small car')} /><figcaption>{t('رسم توضيحي', 'Illustration')}</figcaption></figure>
+            </div>
+          </div>
+        )}
+        {tab === 'contract' && contractBody}
+        {tab === 'custody' && (
+          <div className="stack">
+            <div className="row between">
+              {custody ? <p><b>{custody.driver.name}</b> · {lbl(CUSTODY_STATUS, custody.status, locale)} · {t('منذ', 'Since')} {custody.startAt ? fmtTime(custody.startAt, locale) : t('لم يُوثّق الاستلام', 'pickup not documented')}{custody.shiftLabel ? ` · ${custody.shiftLabel}` : ''}</p> : <p className="muted">{t('لا توجد عهدة مفتوحة.', 'No open custody.')}</p>}
+              {ctx.perms.has('custody.manage') && <Link className="btn small" href={`/custody?vehicle=${id}`}>{t('إدارة العهدة', 'Manage custody')}</Link>}
+            </div>
+            <h2 className="h-sm">{t('سجل العهد', 'Custody history')}</h2>
+            <CustodyTab id={id} locale={locale} t={t} />
+          </div>
+        )}
         {tab === 'odometer' && (
           <section className="grid g-side">
             <div className="card flush">
@@ -236,7 +205,6 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
                 </div>
                 <div className="card">
                   <h3>{t('تصحيح قراءة خاطئة', 'Correct a wrong reading')}</h3>
-                  <p className="tiny muted">{t('تبقى القراءة الأصلية في السجل وتُعلَّم كمصححة.', 'The original stays in the log, marked as corrected.')}</p>
                   <ActionForm action={correctReadingAction} submit={t('تصحيح', 'Correct')} resetOnSuccess>
                     <div className="stack">
                       <label className="field"><span>{t('رقم القراءة (#)', 'Reading no. (#)')}</span><input name="readingId" inputMode="numeric" required /></label>
@@ -250,8 +218,26 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
           </section>
         )}
         {tab === 'issues' && canIssues && <IssuesTab id={id} locale={locale} t={t} />}
-        {tab === 'money' && canCost && <MoneyTab id={id} locale={locale} t={t} />}
-        {tab === 'downtime' && <DowntimeTab id={id} locale={locale} t={t} />}
+        {tab === 'expenses' && canCost && <MoneyTab id={id} locale={locale} t={t} />}
+        {tab === 'status' && (
+          <div className="stack">
+            <div className="row between">
+              <p><Badge tone={OP_STATUS[v.opStatus]?.tone}>{lbl(OP_STATUS, v.opStatus, locale)}</Badge>{openDown && <span className="muted small"> · {t('متوقفة منذ', 'down since')} {fmtTime(openDown.startAt, locale)}</span>}</p>
+              {ctx.perms.has('vehicles.manage') && (
+                <ActionForm action={setStatusAction} submit={t('تحديث الحالة', 'Update status')} submitClass="btn small">
+                  <input type="hidden" name="id" value={id} />
+                  <div className="row">
+                    <select name="status" defaultValue={v.opStatus} aria-label={t('الحالة', 'Status')}>
+                      {Object.keys(OP_STATUS).map((k) => <option key={k} value={k}>{lbl(OP_STATUS, k, locale)}</option>)}
+                    </select>
+                    <input name="reason" placeholder={t('السبب (مطلوب عند التوقف)', 'Reason (required when stopping)')} aria-label={t('السبب', 'Reason')} />
+                  </div>
+                </ActionForm>
+              )}
+            </div>
+            <DowntimeTab id={id} locale={locale} t={t} />
+          </div>
+        )}
         {tab === 'files' && <section className="card"><Attachments ctx={ctx} entity="vehicle" entityId={id} canUpload={ctx.perms.has('vehicles.manage')} t={t} /></section>}
         {tab === 'activity' && canAudit && <ActivityTab id={id} companyId={cid} locale={locale} t={t} />}
       </div>

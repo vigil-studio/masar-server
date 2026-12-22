@@ -1,11 +1,13 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import 'leaflet/dist/leaflet.css';
 
 type P = { id: number; code: string; plate: string; lat: number; lng: number; status: string; tone: string; driver: string | null };
 const TONE: Record<string, string> = { ok: '#1f7a4d', hot: '#FF4A1C', bad: '#b3261e', warn: '#a86b00', info: '#5b5b66' };
 
-export function DemoMap({ points, t }: { points: P[]; t: Record<string, string> }) {
+export function DemoMap({ points, t, carHref }: { points: P[]; t: Record<string, string>; carHref?: string }) {
+  const router = useRouter();
   const el = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<'loading' | 'ok' | 'fail'>('loading');
   useEffect(() => {
@@ -29,7 +31,8 @@ export function DemoMap({ points, t }: { points: P[]; t: Record<string, string> 
           const s = document.createElement('div'); s.textContent = p.status; div.appendChild(s);
           const d = document.createElement('div'); d.textContent = `${t.driver}: ${p.driver ?? t.none}`; div.appendChild(d);
           const n = document.createElement('div'); n.textContent = t.label; n.style.color = '#c2330e'; n.style.fontSize = '12px'; div.appendChild(n);
-          m.bindPopup(div);
+          if (carHref) m.on('click', () => router.push(carHref + p.id, { scroll: false }));
+          else m.bindPopup(div);
         }
         setTimeout(() => { if (!cancelled && tileOk === 0) setState((s) => (s === 'loading' ? 'fail' : s)); }, 8000);
       } catch {
@@ -37,7 +40,7 @@ export function DemoMap({ points, t }: { points: P[]; t: Record<string, string> 
       }
     })();
     return () => { cancelled = true; map?.remove(); };
-  }, [points, t]);
+  }, [points, t, carHref, router]);
   return (
     <div className="map-wrap">
       <div ref={el} className="map" role="region" aria-label={t.label} />

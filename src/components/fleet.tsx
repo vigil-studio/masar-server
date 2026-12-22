@@ -35,11 +35,11 @@ export type ListVehicle = {
 
 /**
  * قائمة السيارات: بحث، فلتر حالة، فرز — كلها GET في الخادم (تعمل بلا JavaScript).
- * الصفوف خطوط دقيقة على سطح المكتب وبطاقات مضغوطة على الجوال.
+ * الضغط على السيارة يفتح ملخصًا سريعًا (quick)، ورابط «الملف» يفتح صفحتها الكاملة.
  */
-export function VehicleList({ path, vehicles, costs, sp, locale, t, keep = {}, title, extraHead }: {
+export function VehicleList({ path, vehicles, costs, sp, locale, t, keep = {}, title, extraHead, quick, filters }: {
   path: string; vehicles: ListVehicle[]; costs: Map<number, VehicleCost> | null; sp: Record<string, string>; locale: Locale; t: TT;
-  keep?: Record<string, string>; title: string; extraHead?: string;
+  keep?: Record<string, string>; title: string; extraHead?: string; quick?: (id: number) => string; filters?: React.ReactNode;
 }) {
   const N = nf(locale);
   const q = (sp.q ?? '').trim();
@@ -60,39 +60,40 @@ export function VehicleList({ path, vehicles, costs, sp, locale, t, keep = {}, t
     });
   const href = (o: Record<string, string>) => `${path}?${new URLSearchParams({ ...keep, ...(q ? { q } : {}), status, sort, ...o })}`;
   const hasCost = !!costs;
+  const qs = keep.from ? `?${new URLSearchParams({ from: keep.from, to: keep.to })}` : '';
   return (
-    <section className="panel" aria-labelledby="vl-title">
-      <div className="panel-head">
-        <h2 id="vl-title">{title}</h2>
-        <span className="muted">{rows.length === vehicles.length ? carsWord(vehicles.length, locale) : t(`${N.format(rows.length)} من ${carsWord(vehicles.length, 'ar')}`, `${rows.length} of ${carsWord(vehicles.length, 'en')}`)}</span>
-      </div>
-      <form className="toolbar" method="get" action={path} role="search">
+    <section className="fleet" aria-labelledby="vl-title">
+      <h2 id="vl-title" className="sr-only">{title}</h2>
+      <form className="f-tools" method="get" action={path} role="search">
         {Object.entries(keep).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
         <input type="hidden" name="status" value={status} />
-        <input type="search" name="q" defaultValue={q} placeholder={t('رقم، لوحة، موديل أو مندوب', 'Number, plate, model or driver')} aria-label={t('بحث في السيارات', 'Search vehicles')} />
-        <nav className="chips" aria-label={t('تصفية حسب الحالة', 'Filter by status')}>
-          <Link className="chip" href={href({ status: 'all' })} aria-current={status === 'all' ? 'true' : undefined}>{t('الكل', 'All')} <b>{N.format(vehicles.length)}</b></Link>
+        <label className="f-search"><Search size={17} aria-hidden="true" /><input type="search" name="q" defaultValue={q} placeholder={t('رقم، لوحة، موديل أو مندوب', 'Number, plate, model or driver')} aria-label={t('بحث في السيارات', 'Search vehicles')} /></label>
+        <nav className="filters" aria-label={t('تصفية حسب الحالة', 'Filter by status')}>
+          <Link className="flt" href={href({ status: 'all' })} aria-current={status === 'all' ? 'true' : undefined} scroll={false}>{t('الكل', 'All')} <b>{N.format(vehicles.length)}</b></Link>
           {STATES.map((s) => (
-            <Link key={s} className={`chip st-${s}`} href={href({ status: s })} aria-current={status === s ? 'true' : undefined}>
+            <Link key={s} className={`flt st-${s}`} href={href({ status: s })} aria-current={status === s ? 'true' : undefined} scroll={false}>
               <i className="dot" aria-hidden="true" />{stateLabel(s, t)} <b>{N.format(counts[s])}</b>
             </Link>
           ))}
         </nav>
-        <div className="end">
-          <ArrowUpDown size={16} aria-hidden="true" className="muted" />
-          <select name="sort" defaultValue={sort} aria-label={t('ترتيب', 'Sort')}>
-            <option value="code">{t('رقم السيارة', 'Car number')}</option>
-            <option value="state">{t('الحالة', 'Status')}</option>
-            {hasCost && <option value="cost">{t('الأعلى تكلفة', 'Highest cost')}</option>}
-            {hasCost && <option value="perOrder">{t('الأعلى لكل طلب', 'Highest per order')}</option>}
-          </select>
-          <button className="btn small" type="submit"><Search size={15} aria-hidden="true" />{t('تطبيق', 'Apply')}</button>
+        <div className="f-end">
+          {filters}
+          <label className="sort"><ArrowUpDown size={15} aria-hidden="true" />
+            <select name="sort" defaultValue={sort} aria-label={t('ترتيب', 'Sort')}>
+              <option value="code">{t('رقم السيارة', 'Car number')}</option>
+              <option value="state">{t('الحالة', 'Status')}</option>
+              {hasCost && <option value="cost">{t('الأعلى تكلفة', 'Highest cost')}</option>}
+              {hasCost && <option value="perOrder">{t('الأعلى لكل طلب', 'Highest per order')}</option>}
+            </select>
+          </label>
+          <button className="btn small" type="submit">{t('تطبيق', 'Apply')}</button>
         </div>
       </form>
+      <p className="f-info" aria-live="polite">{rows.length === vehicles.length ? carsWord(vehicles.length, locale) : t(`${N.format(rows.length)} من ${carsWord(vehicles.length, 'ar')}`, `${rows.length} of ${carsWord(vehicles.length, 'en')}`)}</p>
       <div className={`vlist${hasCost ? '' : ' no-cost'}`} role="list">
         <div className="vrow vhead" aria-hidden="true">
           <span>{t('السيارة', 'Vehicle')}</span><span>{t('الحالة', 'Status')}</span><span>{t('المندوب', 'Driver')}</span>
-          {hasCost ? <><span>{t('تكلفة الفترة', 'Period cost')}</span><span>{t('لكل طلب', 'Per order')}</span></> : <span>{extraHead ?? ''}</span>}
+          {hasCost ? <><span className="num">{t('تكلفة الفترة', 'Period cost')}</span><span className="num">{t('لكل طلب', 'Per order')}</span></> : <span>{extraHead ?? ''}</span>}
           <span />
         </div>
         {rows.length === 0 ? (
@@ -101,10 +102,10 @@ export function VehicleList({ path, vehicles, costs, sp, locale, t, keep = {}, t
           const st = fleetState(v.opStatus, v.custody?.status);
           const ds = displayStatus(v.opStatus, v.custody?.status);
           const c = costs?.get(v.id);
-          const vh = `/vehicles/${v.id}${keep.from ? `?${new URLSearchParams({ from: keep.from, to: keep.to })}` : ''}`;
+          const full = `/vehicles/${v.id}${qs}`;
           return (
             <div key={v.id} className={`vrow st-${st}`} role="listitem">
-              <Link className="v-id" href={vh} aria-label={t(`فتح السيارة ${v.code}`, `Open vehicle ${v.code}`)}>
+              <Link className="v-id" href={quick ? quick(v.id) : full} scroll={!quick} aria-label={quick ? t(`ملخص السيارة ${v.code}`, `Vehicle ${v.code} summary`) : t(`فتح السيارة ${v.code}`, `Open vehicle ${v.code}`)}>
                 <span className="v-num">{v.code}</span>
                 <span className="v-meta"><b>{v.plate}</b><small>{v.make} {v.model}</small></span>
               </Link>
@@ -112,11 +113,11 @@ export function VehicleList({ path, vehicles, costs, sp, locale, t, keep = {}, t
               <span className="v-driver">{v.custody ? <><b>{v.custody.driver.name}</b><small className="ltr">{v.custody.driver.driverCode}</small></> : <span className="none">{t('بلا مندوب', 'Unassigned')}</span>}</span>
               {hasCost ? (
                 <>
-                  <span className="v-cost">{c ? <><b>{fmtSar(c.net, locale, false)}</b> <small className="muted">{t('ر.س', 'SAR')}</small></> : '—'}</span>
-                  <span className="v-po">{c && c.perOrder != null ? <><b>{fmtSar(c.perOrder, locale, false)}</b><small>{t(`${N.format(c.orders.matched)} طلب`, `${c.orders.matched} orders`)}</small></> : <small className="reason">{c ? lbl(ORDERS_STATUS, c.orders.status, locale) : '—'}</small>}</span>
+                  <span className="v-cost num">{c ? <><b>{fmtSar(c.net, locale, false)}</b> <small>{t('ر.س', 'SAR')}</small></> : '—'}</span>
+                  <span className="v-po num">{c && c.perOrder != null ? <><b>{fmtSar(c.perOrder, locale, false)}</b><small>{t(`${N.format(c.orders.matched)} طلب`, `${c.orders.matched} orders`)}</small></> : <small className="reason">{c ? lbl(ORDERS_STATUS, c.orders.status, locale) : '—'}</small>}</span>
                 </>
               ) : <span className="v-cell">{v.extra ?? null}</span>}
-              <span className="v-open" aria-hidden="true">{t('فتح', 'Open')}<ChevronRight size={16} className="flip" /></span>
+              <Link className="v-open" href={full} aria-label={t(`الملف الكامل للسيارة ${v.code}`, `Vehicle ${v.code} full file`)}>{t('الملف', 'File')}<ChevronRight size={16} className="flip" aria-hidden="true" /></Link>
             </div>
           );
         })}

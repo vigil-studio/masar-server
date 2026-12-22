@@ -236,8 +236,14 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
       const t = await w.page.getByTestId('per-order').first().innerText();
       assert(t.includes('3.00') && t.includes('1,200.00') && t.includes('400'), `metric text: ${t.replace(/\s+/g, ' ').slice(0, 160)}`);
       assert(t.includes('تكلفة السيارة لكل طلب، قبل أجور المناديب، شامل الضريبة'), 'label');
-      const main = await w.page.locator('main').innerText();
-      assert(main.includes('قبل أجور المناديب') && main.includes('الخدمات المشمولة') && main.includes('رسم توضيحي'), 'profile sections');
+      let main = await w.page.locator('main').innerText();
+      assert(main.includes('قبل أجور المناديب') && main.includes('رسم توضيحي') && !main.includes('الخدمات المشمولة') && !main.includes('سجل العهد'), 'overview tab only');
+      await w.page.locator('.tabs a', { hasText: 'العقد' }).click(); await w.page.waitForURL(/tab=contract/);
+      main = await w.page.locator('main').innerText();
+      assert(main.includes('الخدمات المشمولة') && !main.includes('رسم توضيحي'), 'contract tab');
+      await w.page.locator('.tabs a', { hasText: 'العهد' }).click(); await w.page.waitForURL(/tab=custody/);
+      assert((await w.page.locator('main').innerText()).includes('سجل العهد'), 'custody tab');
+      await w.page.goto(`${BASE}/vehicles/${v.id}?from=2026-11-01&to=2026-11-30`);
       await noOverflow(w.page, 'vehicle 12');
       await shot(w.page, 'owner-vehicle12-nov-ar');
       return t.replace(/\s+/g, ' ').slice(0, 120);
@@ -247,7 +253,21 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
       await noOverflow(w.page, '/dashboard');
       const txt = await w.page.locator('main').innerText();
       assert(/2026/.test(txt), 'no period shown');
+      assert((await w.page.locator('.hkpi').count()) === 4, '4 KPIs');
+      assert((await w.page.locator('.cchart').count()) === 1, 'one cost chart');
+      const tk = await w.page.locator('.tasks li').count();
+      assert(tk >= 1 && tk <= 3, 'top tasks ' + tk);
+      assert((await w.page.locator('.vrow, .map').count()) === 0, 'no fleet list or map on home');
+      const navs = await w.page.locator('.bar-link').allInnerTexts();
+      for (const n of ['الأسطول', 'العقود', 'البلاغات', 'المصاريف', 'التقارير']) assert(navs.some((x) => x.includes(n)), 'nav ' + n);
       await shot(w.page, 'owner-dashboard-ar');
+      await w.page.locator('.hkpi.st-stopped').click(); await w.page.waitForURL(/status=stopped/);
+      const st = await w.page.locator('.vrow:not(.vhead) .v-state').allInnerTexts();
+      assert(st.length > 0 && st.every((x) => !/مع مندوب|متاحة/.test(x)), 'stopped filter ' + st.join('|'));
+      await w.page.locator('.vrow:not(.vhead) .v-id').first().click();
+      await w.page.locator('.drawer .q-num').waitFor({ timeout: 10000 });
+      await w.page.keyboard.press('Escape'); await w.page.waitForURL((u) => !u.search.includes('car='));
+      return `${tk} tasks; KPI → ${st.length} stopped; quick summary opens/closes`;
     });
     for (const fmt of ['xlsx', 'pdf'] as const) {
       for (const lang of ['ar', 'en'] as const) {
@@ -275,7 +295,8 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
     }
     await w.ctx.addCookies([{ name: 'masar_lang', value: 'ar', url: BASE }]);
     await step('المالك: الخريطة التجريبية تعرض الوسم الدائم والنص المطلوب', async () => {
-      await w.page.goto(`${BASE}/map`);
+      await w.page.goto(`${BASE}/map`); await w.page.waitForURL(/view=map/);
+      assert((await w.page.locator('.vrow').count()) === 0, 'list shown with map');
       const txt = await w.page.locator('main').innerText();
       assert(txt.includes('تتبّع تجريبي — ليس موقعًا حيًا'), 'map label');
       assert(txt.includes('يتاح التتبّع الفعلي عند توفر مزوّد خدمة يدعم الربط عبر API ومنح صلاحية الوصول.'), 'required sentence');
@@ -313,8 +334,8 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
         await m.page.goto(BASE + p); await noOverflow(m.page, p);
       }
       await m.page.goto(`${BASE}/dashboard`);
-      await m.page.locator('button[aria-expanded]').first().click();
-      await m.page.locator('aside.side a[href="/vehicles"]').first().waitFor({ state: 'visible', timeout: 5000 });
+      await m.page.locator('.tabbar button[aria-expanded]').click();
+      await m.page.locator('.sheet a[href="/reports"]').first().waitFor({ state: 'visible', timeout: 5000 });
       await shot(m.page, 'owner-dashboard-en-mobile');
     });
     await step('كل الصفحات: لا أخطاء في وحدة التحكم', async () => {

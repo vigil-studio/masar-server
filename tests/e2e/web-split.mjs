@@ -58,8 +58,11 @@ try {
     await p.getByRole('button', { name: /المالك/ }).click();
     await p.waitForURL(/#\/dashboard/);
     assert((await p.locator('.demo-tag').first().innerText()).includes('بيانات مصطنعة'), 'demo tag');
-    await p.getByRole('button', { name: /نوفمبر/ }).click();
-    await p.locator('.vrow:has(.v-num:text-is("12")) a.v-id').click();
+    assert((await p.locator('.kpi').count()) === 4, '4 KPIs on home');
+    await p.getByRole('button', { name: /نوفمبر/ }).click(); await sleep(300);
+    await p.locator('.bar-link[href="#/vehicles"]').click();
+    await p.locator('.vrow:has(.v-num:text-is("12")) .v-id').click();
+    await p.locator('.drawer a', { hasText: 'الملف الكامل' }).click();
     await p.waitForURL(/#\/vehicles\/\d+/);
     const t = await p.getByTestId('per-order').innerText();
     assert(t.includes('3.00') && t.includes('1,200.00') && t.includes('400'), t);
@@ -84,8 +87,8 @@ try {
     await o.waitForURL(/#\/dashboard/);
     assert((await o.getAttribute('html', 'dir')) === 'ltr', 'not ltr');
     assert((await o.locator('nav a[href="#/approvals"]').count()) === 0, 'approvals link for ops');
-    await o.goto(WEB + '/#/approvals'); await o.waitForURL(/#\/dashboard/);
-    await o.locator('.vrow:not(.vhead)').first().waitFor();
+    await o.goto(WEB + '/#/approvals'); await o.locator('.row.ex').first().waitFor();
+    assert((await o.locator('.ap-item').count()) === 0, 'pending approvals shown to ops');
     await o.screenshot({ path: 'test-results/web/demo-ops-en.png' });
   });
   await step('demo driver (mobile emulated): own car only, staff pages redirect, no overflow', async () => {
@@ -147,7 +150,9 @@ try {
     assert(cookies.length === 0, 'API set cookies');
     await o.fill('input[type=date] >> nth=0', '2026-11-01'); await o.fill('input[type=date] >> nth=1', '2026-11-30');
     await o.getByRole('button', { name: 'تطبيق' }).first().click(); await sleep(600);
-    await o.locator('.vrow:has(.v-num:text-is("12")) a.v-id').click();
+    await o.goto(WEB + '/#/vehicles');
+    await o.locator('.vrow:has(.v-num:text-is("12")) .v-id').click();
+    await o.locator('.drawer a', { hasText: 'الملف الكامل' }).click();
     const t = await o.getByTestId('per-order').innerText();
     assert(t.includes('3.00') && t.includes('400'), t);
     await o.goto(WEB + '/#/approvals');
@@ -163,7 +168,8 @@ try {
     const o = await page(b, { lang: 'en' });
     await login(o, '0500000002', 'Test-ops-1234');
     await o.waitForURL(/#\/dashboard/);
-    await o.goto(WEB + '/#/approvals'); await o.waitForURL(/#\/dashboard/);
+    await o.goto(WEB + '/#/approvals'); await o.locator('.row.ex').first().waitFor();
+    assert((await o.locator('.ap-item').count()) === 0, 'pending approvals shown to ops');
     const status = await o.evaluate(async (base) => {
       const tok = sessionStorage.getItem('masar-token');
       const r = await fetch(base + '/api/v1/approvals/expenses/1', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: '{"decision":"approve"}' });
