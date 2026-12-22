@@ -1134,7 +1134,7 @@ html[dir='rtl'] .notif-list .unread .notif-btn { box-shadow: inset -3px 0 0 var(
 
 .s2-car .tabs a::after { inset-inline: 16px; } .s2-car .tabs a.minor::after { inset-inline: 11px; }
 .s2-car .tabs a:first-child::after { inset-inline: 0 16px; }
-.s2-car .ov > .panel-x:first-child { align-self: stretch; }
+.s2-car .ov > .panel-x:has(.fin) { align-self: stretch; }
 .s2 .period > .ic { display: none; }
 .s2 .tasks li:not(:has(small)) .tk-ic { align-self: center; margin: 0; }
 .s2 .fin > div:nth-of-type(1) { border-inline-start: 0; }

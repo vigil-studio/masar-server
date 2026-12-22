@@ -58,6 +58,7 @@ try {
     await p.getByRole('button', { name: /المالك/ }).click();
     await p.waitForURL(/#\/dashboard/);
     assert((await p.locator('.demo-tag').first().innerText()).includes('بيانات مصطنعة'), 'demo tag');
+    await p.locator('.kpi').first().waitFor(); // الرابط يتغير قبل رسم الصفحة
     assert((await p.locator('.kpi').count()) === 4, '4 KPIs on home');
     await p.getByRole('button', { name: /نوفمبر/ }).click(); await sleep(300);
     await p.locator('.bar-link[href="#/vehicles"]').click();
