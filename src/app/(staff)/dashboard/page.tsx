@@ -9,6 +9,7 @@ import { loadTasks } from '@/server/tasks';
 import { Empty, Head, PanelHead } from '@/components/ui';
 import { Period, periodLabel } from '@/components/Period';
 import { CostBar, CostChart, Num, costParts, grossOf } from '@/components/CostChart';
+import { PLink } from '@/components/PLink';
 import { TaskList } from '@/components/TaskList';
 import { STATES, carsWord, fleetState, stateLabel, type FleetState } from '@/components/fleet';
 
@@ -43,7 +44,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const m = (v: number) => fmtSar(v, locale, false);
 
   return (
-    <>
+    <div className="s2 s2-home">
       <Head title={t('ملخص الأسطول', 'Fleet summary')} actions={canCost && <Period path="/dashboard" from={from} to={to} t={t} extra={by === 'vehicle' ? { by } : {}} />} />
       <div className={`home-grid ${totals ? '' : 'solo'}`}>
         <div className="col">
@@ -70,8 +71,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           <section className="panel-x cost" aria-labelledby="co-t">
             <PanelHead id="co-t" title={t('التكلفة', 'Cost')} sub={periodLabel(from, to, locale)}>
               <div className="seg sm" role="group" aria-label={t('طريقة العرض', 'View')}>
-                <Link href={`/dashboard?${period}`} scroll={false} aria-current={by === 'category' ? 'true' : undefined}>{t('حسب البند', 'By category')}</Link>
-                <Link href={`/dashboard?${period}&by=vehicle`} scroll={false} aria-current={by === 'vehicle' ? 'true' : undefined}>{t('حسب السيارة', 'By vehicle')}</Link>
+                <PLink href={`/dashboard?${period}`} scroll={false} aria-current={by === 'category' ? 'true' : undefined}>{t('حسب البند', 'By category')}</PLink>
+                <PLink href={`/dashboard?${period}&by=vehicle`} scroll={false} aria-current={by === 'vehicle' ? 'true' : undefined}>{t('حسب السيارة', 'By vehicle')}</PLink>
               </div>
             </PanelHead>
             <Link className="kpi k-money" href={`/expenses?${period}`}>
@@ -83,7 +84,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           </section>
         )}
       </div>
-    </>
+    </div>
   );
 
   function ByVehicle() {

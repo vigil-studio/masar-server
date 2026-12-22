@@ -15,7 +15,7 @@ const PORT = 3101;
 const BASE = `http://localhost:${PORT}`;
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const OUT = path.resolve('test-results');
-const DB = `file:../.tmp/e2e/${stamp}.db`;
+const DB = `file:${path.resolve('.tmp/e2e', `${stamp}.db`).replace(/\\/g, '/')}`;
 const PW = (label: string) => `Test-${label}-1234`;
 const ACC = { owner: { phone: '0500000001', password: PW('owner') }, ops: { phone: '0500000002', password: PW('ops') }, d1012: { phone: '0500000011', password: PW('D-1012') }, d1023: { phone: '0500000016', password: PW('D-1023') } };
 

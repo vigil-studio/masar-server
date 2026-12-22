@@ -10,6 +10,10 @@ export type Task = { sev: 'high' | 'mid'; kind: 'approve' | 'return' | 'issues' 
 /** نص الخادم قد يحوي تواريخ ISO: نعرضها مقروءة حتى لا تنكسر في اتجاه النص */
 const prose = (s: string, locale: 'ar' | 'en') => s.replace(/\(?(\d{4}-\d{2}-\d{2})\)?/g, (_m, d: string) => fmtDay(d, locale));
 
+/** معدود عربي سليم: واحد، اثنان، 3–10 جمع، وما فوقها مفرد منصوب */
+const countAr = (n: number, one: string, two: string, few: string, many: string) => (n === 1 ? one : n === 2 ? two : `${n.toLocaleString('en-US')} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`);
+const countEn = (n: number, noun: string) => `${n.toLocaleString('en-US')} ${noun}${n === 1 ? '' : 's'}`;
+
 /** ما يحتاج إجراء، مرتبًا بالأهمية: الاعتماد، طلبات التسليم، البلاغات، ثم تنبيهات العقود والعداد */
 export async function loadTasks(ctx: Ctx, t: TT, locale: 'ar' | 'en'): Promise<Task[]> {
   const cid = ctx.user.companyId;
@@ -21,11 +25,15 @@ export async function loadTasks(ctx: Ctx, t: TT, locale: 'ar' | 'en'): Promise<T
     prisma.settlement.count({ where: { companyId: cid, status: 'PENDING' } }),
   ]);
   const pending = nExp + nEst + nSet;
-  const parts = [[nExp, 'مصروف', 'expense(s)'], [nEst, 'تقدير إصلاح', 'repair estimate(s)'], [nSet, 'تسوية', 'settlement(s)']].filter(([n]) => n) as [number, string, string][];
+  const parts = [
+    nExp && t(countAr(nExp, 'مصروف واحد', 'مصروفان', 'مصاريف', 'مصروفًا'), countEn(nExp, 'expense')),
+    nEst && t(countAr(nEst, 'تقدير إصلاح واحد', 'تقديرا إصلاح', 'تقديرات إصلاح', 'تقدير إصلاح'), countEn(nEst, 'repair estimate')),
+    nSet && t(countAr(nSet, 'تسوية واحدة', 'تسويتان', 'تسويات', 'تسوية'), countEn(nSet, 'settlement')),
+  ].filter(Boolean);
   if (pending && (ctx.kind === 'OWNER' || ctx.perms.has('costs.view')))
     out.push({ sev: 'high', kind: 'approve', href: ctx.kind === 'OWNER' ? '/approvals' : '/expenses?status=PENDING', act: ctx.kind === 'OWNER' ? t('مراجعة', 'Review') : t('عرض', 'View'),
       text: ctx.kind === 'OWNER' ? t(`${N.format(pending)} بانتظار اعتمادك`, `${pending} awaiting your approval`) : t(`${N.format(pending)} بانتظار اعتماد المالك`, `${pending} awaiting owner approval`),
-      meta: parts.map(([n, ar, en]) => `${N.format(n)} ${locale === 'ar' ? ar : en}`).join(t('، ', ', ')) });
+      meta: parts.join(t('، ', ', ')) });
   if (ctx.perms.has('custody.manage')) {
     const rs = await prisma.custody.findMany({ where: { status: 'RETURN_REQUESTED', vehicle: { companyId: cid } }, include: { vehicle: true, driver: true }, orderBy: { returnRequestedAt: 'asc' } });
     if (rs.length) out.push({ sev: 'high', kind: 'return', href: '/custody', act: t('اعتماد التسليم', 'Approve return'),
@@ -34,7 +42,7 @@ export async function loadTasks(ctx: Ctx, t: TT, locale: 'ar' | 'en'): Promise<T
   }
   if (ctx.perms.has('issues.view') || ctx.perms.has('issues.manage')) {
     const open = await prisma.issue.count({ where: { companyId: cid, stage: { kind: { in: ['OPEN', 'WORKING'] } } } });
-    if (open) out.push({ sev: 'mid', kind: 'issues', href: '/issues', act: t('عرض البلاغات', 'View issues'), text: t(`${N.format(open)} بلاغ مفتوح قيد المتابعة`, `${open} open issue(s) in progress`) });
+    if (open) out.push({ sev: 'mid', kind: 'issues', href: '/issues', act: t('عرض البلاغات', 'View issues'), text: t(`${countAr(open, 'بلاغ مفتوح', 'بلاغان مفتوحان', 'بلاغات مفتوحة', 'بلاغًا مفتوحًا')} قيد المتابعة`, `${countEn(open, 'open issue')} in progress`) });
   }
   const kinds = { CONTRACT_END: 'contract', KM_LIMIT: 'km', ODOMETER_STALE: 'odometer', UNUSABLE: 'unusable' } as const;
   const codes = new Map((await prisma.vehicle.findMany({ where: { companyId: cid }, select: { id: true, code: true } })).map((v) => [v.id, v.code]));

@@ -6,14 +6,15 @@
  */
 import { execSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
 
-const PORT = 3110;
+const PORT = Number(process.env.FILM_PORT ?? 3110);
 
 (async () => {
   if (!existsSync('.next/BUILD_ID')) throw new Error('شغّل npm run build أولًا.');
   mkdirSync('.tmp/film', { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const DB = `file:../.tmp/film/${stamp}.db`;
+  const DB = `file:${path.resolve('.tmp/film', `${stamp}.db`).replace(/\\/g, '/')}`; // مطلق: لا يعتمد على مكان مخطط Prisma
   const env = { ...process.env, DATABASE_URL: DB, STORAGE_DIR: `./.tmp/film/storage-${stamp}`, SESSION_SECRET: 'film-only-secret-film-only-secret-film-only' };
   Object.assign(process.env, { DATABASE_URL: DB, SESSION_SECRET: env.SESSION_SECRET });
   execSync('npx prisma migrate deploy', { stdio: 'pipe', env });

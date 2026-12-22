@@ -12,6 +12,7 @@ import { activeContractFor } from '@/server/views';
 import { Badge, Empty, Field, PanelHead } from '@/components/ui';
 import { CostChart, Num, PendingNote, costParts, grossOf } from '@/components/CostChart';
 import { ArrowLeft, Info } from 'lucide-react';
+import { PLink } from '@/components/PLink';
 import { Period, periodLabel } from '@/components/Period';
 import { ActionForm } from '@/components/ActionForm';
 import { Attachments } from '@/components/Attachments';
@@ -72,7 +73,8 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
   const period = cost && <Period path={`/vehicles/${id}`} from={from} to={to} t={t} extra={{ tab }} />;
 
   return (
-    <>
+    <div className="s2 s2-car">
+      <div className="band">
       <Link href="/vehicles" className="back"><ArrowLeft size={15} className="flip" aria-hidden="true" />{t('الأسطول', 'Fleet')}</Link>
       <header className="vh">
         <div className="vh-top">
@@ -86,20 +88,20 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
           </div>
         </div>
         {/* أربع حقائق لحظية لا تتبع الفترة. الجاهزية التشغيلية والعهدة حقلان منفصلان. */}
-        <dl className="panel-x vh-facts">
+        <dl className="vh-facts">
           {fact(t('الحالة التشغيلية', 'Operational status'), <><i className="dot" aria-hidden="true" />{lbl(OP_STATUS, v.opStatus, locale)}</>, openDown ? <>{t('متوقفة منذ', 'Down since')} {fmtDay(dayOf(openDown.startAt), locale)}</> : canIssues ? (openIssues ? t(`بلاغات مفتوحة: ${N.format(openIssues)}`, `Open issues: ${openIssues}`) : t('لا بلاغات مفتوحة', 'No open issues')) : null, v.opStatus === 'ACTIVE' ? 'st-working' : 'st-stopped')}
           {fact(t('المندوب والعهدة', 'Driver and custody'), custody ? custody.driver.name : t('بلا مندوب', 'No driver'), custody ? <>{lbl(CUSTODY_STATUS, custody.status, locale)}{custody.driver.driverCode && <> · <bdi>{custody.driver.driverCode}</bdi></>}</> : t('لا عهدة مفتوحة', 'No open custody'))}
           {fact(t('العداد', 'Odometer'), last ? `${last.value.toLocaleString('en-US')} ${t('كم', 'km')}` : '—', last ? <>{t('قراءة', 'Read')} {fmtDay(dayOf(last.at), locale)}{stale && t('، قديمة', ', outdated')}</> : t('لا قراءة مسجلة', 'No reading'), stale ? 'stale' : '')}
           {fact(t('نهاية العقد', 'Contract ends'), contract ? fmtDay(contract.endDate, locale) : t('لا عقد', 'No contract'), contract ? <bdi>{contract.number}</bdi> : lbl(OWNERSHIP, v.ownership, locale))}
         </dl>
       </header>
-      {v.notes && <div className="notice">{v.notes}</div>}
-
       <nav className="tabs" aria-label={t('أقسام ملف السيارة', 'Vehicle file sections')}>
-        {main.map(([k, l, n]) => <Link key={k} href={tabHref(k)} scroll={false} aria-current={tab === k ? 'page' : undefined}>{l}{n ? <em className="count">{n}</em> : null}</Link>)}
+        {main.map(([k, l, n]) => <PLink key={k} href={tabHref(k)} scroll={false} aria-current={tab === k ? 'page' : undefined}>{l}{n ? <em className="count">{n}</em> : null}</PLink>)}
         <span className="tabs-sep" aria-hidden="true" />
-        {records.map(([k, l]) => <Link key={k} href={tabHref(k)} scroll={false} className="minor" aria-current={tab === k ? 'page' : undefined}>{l}</Link>)}
+        {records.map(([k, l]) => <PLink key={k} href={tabHref(k)} scroll={false} className="minor" aria-current={tab === k ? 'page' : undefined}>{l}</PLink>)}
       </nav>
+      </div>
+      {v.notes && <div className="notice">{v.notes}</div>}
       <div className="tabpanel" key={tab}>
         {tab === 'overview' && (
           <div className={`ov ${cost ? '' : 'solo'}`}>
@@ -261,7 +263,7 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
         {tab === 'files' && <section className="card"><Attachments ctx={ctx} entity="vehicle" entityId={id} canUpload={ctx.perms.has('vehicles.manage')} t={t} /></section>}
         {tab === 'activity' && canAudit && <ActivityTab id={id} companyId={cid} locale={locale} t={t} />}
       </div>
-    </>
+    </div>
   );
 }
 

@@ -1074,9 +1074,120 @@ html[dir='rtl'] .notif-list .unread .notif-btn { box-shadow: inset -3px 0 0 var(
   .how li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .pop > .card { inset-inline-end: auto; inset-inline-start: 0; }
 }
+/* ==========================================================================
+   نظام الشاشتين (.s2): الرئيسية وملف السيارة. القيم من docs/design/design-dna.json
+   رأس أبيض واحد فوق أرضية رمادية، صفوف 44، تحكّم 36، وخطوط الصفوف أخفّ من خطوط الأقسام.
+   ========================================================================== */
+.s2 { --ctl: 36px; --row: 44px; --row-line: #EEF0F3; --gap: 24px; }
+.stage { overflow-x: clip; }
+
+/* الرأس: أبيض بعرض مساحة العمل كلها */
+.s2 .band, .s2-home > .phead { position: relative; z-index: 3; margin: -32px 0 var(--gap); padding-top: 24px; }
+.s2 .band::before, .s2-home > .phead::before { content: ''; position: absolute; z-index: -1; inset-block: 0; inset-inline: -100vmax; background: var(--sheet); border-bottom: 1px solid var(--line); }
+.s2-home > .phead { padding-block: 20px; }
+.s2 .phead h1, .s2 .vh h1 { font-size: 26px; font-weight: 600; line-height: 36px; }
+.crumb-back { display: inline-flex; align-items: center; gap: 6px; min-block-size: 32px; color: var(--ink-2); }
+.crumbs a.crumb-back:hover { text-decoration: none; }
+.crumb-back .ic, .crumb-back svg { transition: translate 140ms var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { .crumb-back:hover svg { translate: -2px 0; } html[dir='rtl'] .crumb-back:hover svg { translate: 2px 0; } }
+
+/* أحجام موحّدة */
+.s2 .btn.sm, .s2 .btn.small { block-size: var(--ctl); padding: 0 14px; font-size: 14px; }
+.s2 .seg { padding: 3px; } .s2 .seg a { block-size: calc(var(--ctl) - 6px); padding: 0 12px; }
+.s2 .period-custom > summary { block-size: var(--ctl); }
+.s2 .seg a[aria-current], .s2 .tabs a[aria-current], .s2 .px-h h2, .s2 .brk-net .tot { font-weight: 600; }
+.s2 .px-h { min-block-size: 60px; padding-block: 12px; }
+.s2 .px-h h2 { font-size: 17px; }
+.s2 .kpi-v, .s2 .fin b { font-size: 28px; font-weight: 600; line-height: 40px; font-variant-numeric: tabular-nums; }
+.s2 .kpi-l, .s2 .fin span, .s2 .vh-facts dt { font-size: 14px; }
+.s2 .kpi-s, .s2 .vh-facts dd small, .s2 .brk-p, .s2 .fields dt, .s2 .tk-t small { font-size: 14px; }
+.s2 .fin em { line-height: 40px; }
+
+/* الصفوف: ارتفاع واحد، وخط أخفّ بين الصفوف من الخط الذي يفصل المجاميع */
+.s2 .brk { --amt: 112px; }
+.s2 .brk-bar .sbar { block-size: 12px; } .s2 .brk-bar { padding-bottom: 20px; }
+.s2 .brk-row { min-block-size: var(--row); border-top-color: var(--row-line); }
+.s2 .brk-rows li:first-child .brk-row { border-top-color: var(--line); }
+.s2 .brk-v { font-size: 15px; }
+.s2 .brk-net > div { min-block-size: 36px; } .s2 .brk-net > div:first-child { padding-top: 4px; border-top-color: var(--line); }
+.s2 .brk-net .ded { min-block-size: 36px; }
+.s2 .brk-net .tot { min-block-size: 52px; border-top-color: var(--line); } .s2 .brk-net .tot dd { font-size: 18px; }
+.s2 .fields > div { grid-template-columns: 34% minmax(0, 1fr); gap: 16px; min-block-size: var(--row); padding: 10px 24px; border-top-color: var(--row-line); }
+.s2 .fields > div:first-child { border-top-color: var(--line); }
+.s2 .fields dt { line-height: 23px; }
+.s2 .tasks li { padding-block: 14px; border-top-color: var(--row-line); } .s2 .tasks li:first-child { border-top-color: var(--line); }
+
+/* الرئيسية: اللوحتان تنتهيان على خط واحد */
+.s2-home .home-grid { align-items: stretch; } .s2-home .col { grid-template-rows: auto 1fr; }
+.s2-home .kpi { padding-bottom: 16px; } .s2-home .k-money { padding-bottom: 20px; }
+.s2-home .kfoot { padding-block: 12px; border-top-color: var(--row-line); }
+
+/* ملف السيارة: الحقائق داخل الرأس بلا صندوق، والتبويبات حافته السفلى */
+.s2-car .vh { margin: 0; }
+.s2-car .vh-facts { margin-top: 16px; }
+.s2-car .vh-facts > div { padding-block: 0; }
+.s2-car .vh-facts > div:first-child { padding-inline-start: 0; }
+.s2-car .vh-facts dd { margin-top: 2px; } .s2-car .vh-facts dd b { font-size: 16px; font-weight: 600; }
+.s2-car .tabs { margin: 16px 0 0; border-bottom: 0; }
+.s2-car .tabs a { block-size: 46px; font-size: 15px; } .s2-car .tabs a.minor { font-size: 14px; }
+.s2-car .tabs a:first-child { padding-inline-start: 0; }
+
+.s2-car .tabs a::after { inset-inline: 16px; } .s2-car .tabs a.minor::after { inset-inline: 11px; }
+.s2-car .tabs a:first-child::after { inset-inline: 0 16px; }
+.s2-car .ov > .panel-x:first-child { align-self: stretch; }
+.s2 .period > .ic { display: none; }
+.s2 .tasks li:not(:has(small)) .tk-ic { align-self: center; margin: 0; }
+.s2 .fin > div:nth-of-type(1) { border-inline-start: 0; }
+
+/* الحركة: ردّ فوري على الضغط، ثم المحتوى. لا حركة بلا سبب. */
+.lk-hint { display: none; }
+.s2 .tabs a:has(.lk-hint[data-on])::after { transform: scaleX(1); opacity: .45; }
+.s2 .seg a:has(.lk-hint[data-on]) { background: rgba(255, 255, 255, .7); color: var(--ink); }
+.s2 .tabpanel, .s2 .home-grid > .cost { transition: opacity 120ms ease; }
+.s2:has(.lk-hint[data-on]) .tabpanel, .s2-home:has(.lk-hint[data-on]) .cost { opacity: .5; transition: opacity 160ms ease 140ms; }
+.s2 .tabpanel { animation: rise 180ms var(--ease-out); }
+.period-custom[open] > .period-pop { transform-origin: top; animation: pop 160ms var(--ease-out); }
+.period-custom > summary svg { transition: transform 160ms var(--ease-out); } .period-custom[open] > summary svg { transform: rotate(180deg); }
+@keyframes rise { from { opacity: 0; transform: translateY(4px); } }
+.toast-host .toast { animation: toast-in 220ms var(--ease-out); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(10px); } }
+.tick { flex: none; stroke: #7BD3A4; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; animation: tick 200ms var(--ease-out) 140ms backwards; }
+@keyframes tick { from { stroke-dashoffset: 1; } }
+.btn[aria-busy='true']::before { content: ''; inline-size: 14px; block-size: 14px; border: 2px solid currentColor; border-inline-start-color: transparent; border-radius: 50%; animation: spin 900ms linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+
+@media (max-width: 1099px) {
+  .s2 .band, .s2-home > .phead { margin-top: -20px; padding-top: 12px; }
+  .s2-home > .phead { padding-bottom: 16px; }
+  .s2-home .home-grid { align-items: start; }
+}
+@media (max-width: 720px) {
+  .s2 { --ctl: 44px; --row: 48px; --gap: 16px; }
+  .s2 .band, .s2-home > .phead { margin-top: -16px; }
+  .s2 .phead h1, .s2 .vh h1 { font-size: 24px; line-height: 34px; }
+  .s2 .px-h { min-block-size: 56px; }
+  .s2 .fields > div { padding-inline: 16px; }
+  .s2-car .vh-facts { margin-top: 14px; }
+  .s2-car .vh-facts > div, .s2-car .vh-facts > div:nth-child(4) { padding: 10px 16px; }
+  .s2-car .vh-facts > div:nth-child(odd) { padding-inline-start: 0; }
+  .s2-car .vh-facts > div:nth-child(even) { padding-inline-end: 0; }
+  .s2-car .vh-facts > div:nth-child(n+3) { border-top-color: var(--row-line); }
+  .s2-car .tabs { margin: 4px -16px 0; padding-inline: 16px 4px; }
+  .s2 .fin b, .s2 .fin > div:first-child b { font-size: 24px; line-height: 34px; } .s2 .fin > div:first-child b { font-size: 28px; line-height: 40px; }
+  .s2 .fin em { line-height: 34px; }
+  .s2 .fin > div:nth-of-type(1) { grid-column: 1 / -1; } .s2 .fin > div:nth-of-type(2) { border-inline-start: 0; } .s2 .fin > div:nth-of-type(3) { border-inline-start: 1px solid var(--line); }
+  .s2 .brk-net .ded { padding-bottom: 8px; } .s2 .kfoot { padding-inline: 16px; }
+  .s2-car .tabs a::after { inset-inline: 11px; } .s2-car .tabs a:first-child::after { inset-inline: 0 11px; }
+  /* الفترة في سطر واحد بعرض اللوحة */
+  .s2 .period { inline-size: 100%; flex-wrap: nowrap; gap: 6px; }
+  .s2 .period .seg { flex: 1; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
+  .s2 .period .seg a { flex: 1; justify-content: center; padding: 0 5px; font-size: 13.5px; }
+  .s2 .period-custom { flex: none; } .s2 .period-custom > summary { padding: 0 9px; font-size: 13.5px; gap: 4px; }
+  .s2 .period-pop { inset-inline-end: 0; inset-inline-start: auto; }
+}
 @media print { .subnav, .drv-nav { display: none !important; } }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+  *, *::before, *::after { animation-iteration-count: 1 !important; animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
 }
 @media print {
   .side, .top, .tabbar, .phead-tools, .drawer-wrap, .toast { display: none !important; }

@@ -17,6 +17,7 @@ export function Flash({ raw, close }: { raw: string | null; close: string }) {
     <div className="toast-host" aria-live="polite">
       {msg && (
         <div className="toast" role="status" key={msg.id} data-testid="toast">
+          <svg className="tick" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="m4 9.5 3.4 3.4L14 6" pathLength="1" /></svg>
           <span>{msg.text}</span>
           <button type="button" onClick={() => setMsg(null)} aria-label={close}>×</button>
         </div>

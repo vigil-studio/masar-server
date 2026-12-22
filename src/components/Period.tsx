@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import { PLink } from './PLink';
 import { CalendarDays, ChevronDown } from 'lucide-react';
 import { addDays, monthRange, todayRiyadh } from '@/lib/time';
 import { fmtDay, type Locale } from '@/lib/i18n';
@@ -30,7 +30,7 @@ export function Period({ path, from, to, t, extra = {} }: { path: string; from: 
       <CalendarDays size={16} strokeWidth={1.75} className="ic" aria-hidden="true" />
       <div className="seg">
         {presets.map((p) => (
-          <Link key={p.label} href={q(p.from, p.to)} scroll={false} aria-current={p.from === from && p.to === to ? 'true' : undefined}>{p.label}</Link>
+          <PLink key={p.label} href={q(p.from, p.to)} scroll={false} aria-current={p.from === from && p.to === to ? 'true' : undefined}>{p.label}</PLink>
         ))}
       </div>
       <details className="period-custom">

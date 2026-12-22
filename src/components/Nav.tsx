@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
-  House, Car, FileText, Wrench, Receipt, ChartColumn, Ellipsis, X,
+  House, ArrowLeft, Car, FileText, Wrench, Receipt, ChartColumn, Ellipsis, X,
   Users, Settings, History, Bell, type LucideIcon,
 } from 'lucide-react';
 
@@ -36,7 +36,9 @@ export function Shell({ sections, extra, tools, account, children, brand, worksp
   }, []);
   const cur = sectionOf(path, sections);
   const extraCur = extra.find((i) => under(path, i.href));
-  const sub = cur?.children && cur.children.length > 1 ? cur.children : null;
+  // ملف السيارة له تبويباته: رابط رجوع بدل صف تنقّل ثانٍ فوقها
+  const detail = /^\/vehicles\/\d+$/.test(path) && !!cur;
+  const sub = !detail && cur?.children && cur.children.length > 1 ? cur.children : null;
   const subCur = sub ? [...sub].sort((a, b) => b.href.length - a.href.length).find((i) => under(path, i.href)) : null;
   const tabs = sections.slice(0, 4);
   const rest = sections.slice(4);
@@ -58,7 +60,9 @@ export function Shell({ sections, extra, tools, account, children, brand, worksp
         <header className="top">
           <div className="top-brand"><Link href="/dashboard" className="side-brand">{brand}</Link></div>
           <div className="crumbs">
-            <span aria-current="page">{cur?.label ?? extraCur?.label ?? ''}</span>
+            {detail
+              ? <Link href="/vehicles" className="crumb-back"><ArrowLeft size={15} strokeWidth={1.75} className="flip" aria-hidden="true" />{cur.label}</Link>
+              : <span aria-current="page">{cur?.label ?? extraCur?.label ?? ''}</span>}
           </div>
           <div className="top-tools">{tools}</div>
         </header>

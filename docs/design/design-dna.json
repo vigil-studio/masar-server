@@ -1,0 +1,126 @@
+{
+  "meta": {
+    "name": "MASAR two-screen system, derived from Fleetio product screenshots",
+    "description": "تحليل صور واجهة Fleetio المعتمدة مرجعًا، وما أُخذ منها للرئيسية وملف السيارة في مسار.",
+    "created_at": "2026-12-22",
+    "method": "بنية الملف من design-dna (zanwei, MIT). لم يُشغَّل سكربت القياس الخاص بها: قُرئت بكسلات الصور الأصلية بدقتها الكاملة عبر Canvas (ألوان، حواف، ارتفاعات).",
+    "basis_legend": {
+      "measured": "قُرئ من بكسلات الصورة. وحدته بكسل الصورة الأصلية، وليست CSS.",
+      "derived": "محسوب من قيم مقاسة بافتراض مذكور.",
+      "estimated": "تقدير بالنظر.",
+      "not_observable": "لا يظهر في الصور، ولا قيمة له هنا.",
+      "masar": "قرار مسار أو قيمة معتمدة سابقًا."
+    },
+    "source_references": [
+      { "id": "V", "what": "ملف السيارة", "size": "1845x1029", "page": "https://help.fleetio.com/en_US/vehicle-overview", "note": "عليها إطارات وحروف شرح صفراء ليست من الواجهة" },
+      { "id": "L", "what": "قائمة السيارات", "size": "2444x708", "page": "https://help.fleetio.com/en_US/vehicle-overview", "note": "أزرق في الأزرار بدل الأخضر: نسخة أقدم من الواجهة" },
+      { "id": "D1", "what": "لوحة My Dashboard", "size": "1000x1200", "page": "https://www.fleetio.com/features/fleet-management-dashboards/", "note": "رسم تسويقي للواجهة، ومقياسه غير معروف" },
+      { "id": "D2", "what": "لوحة Maintenance Status", "size": "1000x1232", "page": "https://www.fleetio.com/features/fleet-management-dashboards/", "note": "رسم تسويقي للواجهة، ومقياسه غير معروف" }
+    ],
+    "scale": {
+      "L": { "value": 2.0, "basis": "derived", "from": "افتراض أن الزر 64px في الصورة هو 32px" },
+      "V": { "value": 1.53, "basis": "derived", "from": "الزر 49px في الصورة بافتراض 32px" },
+      "cross_check": "الصف ÷ الزر = 67.5/49 = 1.38 في V، و88/64 = 1.375 في L. تطابق النسبتين يدعم أن المكوّنات نفسها، ولا يثبت قيمة 32."
+    }
+  },
+  "design_system": {
+    "composition": {
+      "vehicle_file": {
+        "structure": { "value": "رابط رجوع، ثم الاسم وسطر الحالة والمشغّل، ثم التبويبات، كلها على سطح أبيض متصل؛ وتحته أرضية رمادية ببطاقات بيضاء", "basis": "measured", "source": "V" },
+        "columns_px": { "value": [850, 852], "ratio": "1:1", "basis": "measured", "source": "V" },
+        "column_gap_px": { "value": 21, "css": 14, "basis": "measured", "source": "V" }
+      },
+      "dashboard": {
+        "structure": { "value": "عنوان في شريط أبيض، ثم بطاقة تكلفة بعرض كامل، ثم شبكة عمودين", "basis": "measured", "source": "D1" },
+        "card_width_px": { "value": 417, "basis": "measured", "source": "D1" },
+        "gutter_px": { "value": 26, "ratio_to_card": 0.062, "basis": "measured", "source": "D1" }
+      }
+    },
+    "navigation": {
+      "sidebar_width": { "value": null, "basis": "not_observable", "note": "لا تُظهر أي صورة الشريط كاملًا. في D1 وD2 شريحة خضراء مقصوصة عرضها 89px و80px، وهي ليست عرض التنقل." },
+      "tab_active": { "value": "نص أخضر وخط سفلي", "underline_px": 5, "underline_css": 3.3, "basis": "measured", "source": "V" },
+      "masar_sidebar": { "value": "232px", "basis": "masar" }
+    },
+    "color": {
+      "palette_type": "monochromatic neutral + one action hue",
+      "surface": {
+        "background": { "V": "#F5F5F5", "D1": "#F6F6F6", "basis": "measured" },
+        "card": { "value": "#FFFFFF", "basis": "measured", "source": "V، L، D1، D2" }
+      },
+      "primary": { "hex": "#008B44", "role": "زر الإضافة والروابط والتبويب النشط", "basis": "measured", "source": "V" },
+      "text": { "value": { "field_label": "#232323", "field_value": "#000000", "issue_meta": "#565656" }, "basis": "measured", "source": "V", "note": "أغمق بكسل داخل النص في JPEG، وليس قيمة اللون المصدرية" },
+      "borders": { "section": "#E5E5E5", "search_field": "#DBDBDB", "row_divider": "#F4F4F4–#F7F7F7", "table_L": "#E8E8E8", "basis": "measured", "note": "خط الصفوف أخف من خط الأقسام" },
+      "semantic": { "active": "#4EBB81", "active_pill": "#CDF0DA", "inactive_pill": "#C5E4FA", "in_shop_pill": "#F3DEBF", "out_of_service_pill": "#FED2CE", "basis": "measured", "source": "D1" },
+      "contrast_strategy": "dark-on-light dominant"
+    },
+    "typography": {
+      "font_families": { "value": "sans قريب من Inter", "basis": "estimated" },
+      "cap_height_px": { "title": 27, "card_heading": 20, "stat_number": 20, "tab": 16, "field_label": 15, "issue_meta": 11, "basis": "measured", "source": "V" },
+      "size_css": { "title": 24, "card_heading": 18, "stat_number": 18, "tab": 14, "field_label": 14, "basis": "derived", "from": "المقياس 1.53، وارتفاع الحرف الكبير 0.727 من المقاس كما في Inter" },
+      "weights": { "title": 600, "card_heading": 600, "body": 400, "basis": "estimated" },
+      "title_to_body_ratio": { "value": 1.8, "basis": "measured", "from": "27/15" }
+    },
+    "spacing": {
+      "base_unit": { "value": "4px", "basis": "estimated" },
+      "field_label_column": { "value": "34% من عرض البطاقة", "basis": "measured", "from": "293/850", "source": "V" },
+      "content_density": { "value": "compact", "basis": "derived" }
+    },
+    "components": {
+      "button": { "height_px": { "V": 49, "L": 64 }, "height_css": 32, "basis": "measured ثم derived" },
+      "search_field": { "height_px": { "V": 49, "L": 64 }, "note": "بارتفاع الزر نفسه", "basis": "measured" },
+      "field_row": { "height_px": 67.5, "height_css": 44, "basis": "measured ثم derived", "source": "V" },
+      "table_row": { "height_px": 88, "height_css": 44, "basis": "measured ثم derived", "source": "L" },
+      "table_header": { "height_px": 73, "height_css": 36, "basis": "measured ثم derived", "source": "L" },
+      "dashboard_status_row": { "height_px": 58, "basis": "measured", "source": "D1" }
+    },
+    "shape": {
+      "border_radius": { "button": "6px", "card": "8px", "basis": "estimated" },
+      "border_usage": { "value": "حد 1px على الحقول والأزرار، وظل خفيف أسفل البطاقات", "basis": "measured", "source": "V، D1" }
+    },
+    "elevation": { "shadow_style": { "value": "حافة سفلية 2px بلون #E3E3E3–#EFEFEF", "basis": "measured", "source": "D1" } },
+    "iconography": { "style": { "value": "خطية", "basis": "estimated" } },
+    "motion": { "value": null, "basis": "not_observable", "note": "صور ثابتة. حركة مسار من مبادئ motion-design وقراراته السابقة." }
+  },
+  "information_hierarchy": {
+    "basis": "measured بالترتيب والمقاس، والتفسير estimated",
+    "levels": [
+      "1: اسم السيارة وحالتها ومن يشغّلها، قبل أي بطاقة",
+      "2: التبويبات، تفصل الهوية عن العمل",
+      "3: عنوان البطاقة ومعه إجراؤها في الطرف المقابل",
+      "4: رقم موجز بحجم عنوان البطاقة، لا أكبر",
+      "5: صفوف: تسمية ثابتة العرض ثم القيمة، بخط فاصل خفيف"
+    ]
+  },
+  "design_style": {
+    "basis": "estimated",
+    "aesthetic": { "mood": ["practical", "calm", "dense"], "genre": "corporate SaaS", "personality_traits": ["direct", "orderly"] },
+    "visual_language": { "complexity": "moderate", "ornamentation": "none", "whitespace_usage": "functional", "contrast_level": "high" },
+    "composition": { "hierarchy_method": "typographic hierarchy", "balance_type": "symmetric", "grouping_strategy": "cards on a grey canvas" }
+  },
+  "visual_effects": { "overview": { "effect_intensity": "none", "performance_tier": "lightweight", "primary_technology": "CSS only" }, "3d_elements": { "enabled": false }, "shader_effects": { "enabled": false }, "particle_systems": { "enabled": false } },
+  "masar_application": {
+    "scope": "الرئيسية وملف السيارة فقط (.s2 في src/app/globals.css)",
+    "adopted": [
+      { "from": "رأس أبيض متصل حتى التبويبات", "to": "رأس أبيض بعرض مساحة العمل في الشاشتين. في ملف السيارة يحمل الهوية والحقائق الأربع والتبويبات" },
+      { "from": "رابط رجوع بدل تنقّل ثانٍ", "to": "«الأسطول» رابط رجوع في الشريط العلوي، وأُخفي صف «السيارات / العهد والتسليم» داخل ملف السيارة فقط" },
+      { "from": "صف 44", "to": "صفوف التكلفة والعقد 44px، و48px على الجوال" },
+      { "from": "زر وحقل بارتفاع واحد", "to": "تحكّم 36px بدل 38 و36 و44، و44px على الجوال" },
+      { "from": "خط الصفوف أخف من خط الأقسام", "to": "#EEF0F3 للصفوف و#E4E7EC للأقسام" },
+      { "from": "عمود التسمية 34%", "to": "34% في بيانات العقد" },
+      { "from": "الوزن 600 للعناوين", "to": "600 بدل 700" }
+    ],
+    "adapted": [
+      { "what": "ارتفاع التحكّم 36 لا 32", "why": "الحروف العربية ونقاطها تحتاج ارتفاعًا أكبر" },
+      { "what": "أرقام المؤشرات 28px لا 18px", "why": "المقاس المعتمد من المالك 28–34px" },
+      { "what": "الاتجاه", "why": "خصائص منطقية، ورابط الرجوع يشير يمينًا، والأرقام معزولة الاتجاه" }
+    ],
+    "not_adopted": [
+      { "what": "اللون الأخضر", "why": "هوية مسار البرتقالية" },
+      { "what": "عمودان متساويان", "why": "الملخص المالي بثلاثة أرقام يحتاج 60%" },
+      { "what": "أقراص ملوّنة خلف أعداد الحالات", "why": "المؤشرات المعتمدة تكفي: نقطة واسم ورقم" },
+      { "what": "صورة السيارة وصور الأشخاص", "why": "قرار معتمد: لا صور أو رسوم سيارات" },
+      { "what": "الرسوم الدائرية والأعمدة", "why": "شريط التركيب مع المبالغ أدق لأربع فئات" }
+    ]
+  },
+  "credits": "Design DNA © zanwei (MIT). Review checklist: unslop by Damir Sokolovsky (@heydamir), CC BY 4.0, https://github.com/heydamir/unslop. Motion principles: LottieFiles motion-design-skill (MIT)."
+}
