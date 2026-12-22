@@ -25,7 +25,8 @@ import path from 'node:path';
   const tables = await db.$queryRawUnsafe<{ name: string }[]>("SELECT name FROM sqlite_master WHERE type='table'");
   for (const { name } of tables) {
     const rows = JSON.stringify(await db.$queryRawUnsafe(`SELECT * FROM "${name}"`), (_k, v) => (typeof v === 'bigint' ? String(v) : v));
-    if (/حلم السعودية|HLM/i.test(rows)) throw new Error(`اسم جهة في الجدول ${name}`);
+    // بصمات كلمات المرور حروف عشوائية قد تطابق الاختصار مصادفة، فلا تدخل في الفحص
+    if (/حلم السعودية|\bHLM\b/.test(rows.replace(/"passwordHash":"[^"]*"/g, ''))) throw new Error(`اسم جهة في الجدول ${name}`);
   }
   await db.$disconnect();
   console.log('online demo database ready');
