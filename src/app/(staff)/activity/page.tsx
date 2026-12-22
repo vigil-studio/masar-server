@@ -3,7 +3,7 @@ import { staffCtx } from '@/lib/current';
 import { getT, fmtTime } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
 import { AUDIT_ACTION, lbl } from '@/lib/labels';
-import { Empty, Head } from '@/components/ui';
+import { Change, Empty, Head } from '@/components/ui';
 
 const ENTITIES = ['User', 'Role', 'Vehicle', 'Contract', 'Custody', 'Issue', 'Expense', 'Settlement', 'OdometerReading', 'OrderImport', 'Setting'];
 
@@ -50,7 +50,7 @@ export default async function Activity({ searchParams }: { searchParams: Promise
                 <td className="small nowrap">{fmtTime(a.at, locale)}</td>
                 <td className="small">{a.actorId ? uname.get(a.actorId) : t('النظام', 'System')}</td>
                 <td className="small">{lbl(AUDIT_ACTION, a.action, locale)}<div className="tiny muted ltr">{a.entity}{a.entityId ? ` #${a.entityId}` : ''}</div></td>
-                <td className="tiny">{d.length ? d.map((x) => <div key={x.k}><span className="ltr">{x.k}</span>: <span className="muted">{show(x.b)}</span> → <b>{show(x.a)}</b></div>) : <span className="muted">—</span>}</td>
+                <td className="tiny">{d.length ? d.map((x) => <div key={x.k}><span className="ltr">{x.k}</span>: <Change from={<span className="muted">{show(x.b)}</span>} to={<b>{show(x.a)}</b>} locale={locale} /></div>) : <span className="muted">—</span>}</td>
                 <td className="small">{a.reason ?? ''}</td>
               </tr>);
           })}</tbody></table></div>}

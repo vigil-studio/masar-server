@@ -109,7 +109,7 @@ export async function prepareRent(ctx: Ctx, input: { contractId: number; vehicle
   return prisma.$transaction(async (tx) => {
     const e = await tx.expense.create({
       data: {
-        companyId: cid, vehicleId: input.vehicleId, categoryId: rent!.id, description: `إيجار ${c.number} (${maxDay(input.serviceStart, c.startDate)} → ${minDay(input.serviceEnd, c.endDate)})${input.note ? ' — ' + input.note : ''}`,
+        companyId: cid, vehicleId: input.vehicleId, categoryId: rent!.id, description: `إيجار ${c.number} (من ${maxDay(input.serviceStart, c.startDate)} إلى ${minDay(input.serviceEnd, c.endDate)})${input.note ? ' — ' + input.note : ''}`,
         source: 'CONTRACT', sourceRef: ref, docDate: input.docDate, serviceStart: input.serviceStart, serviceEnd: input.serviceEnd,
         vatMode: 'INCLUSIVE', vatRateBp: rate, ...v, contractId: c.id, status: 'PENDING', createdById: ctx.user.id,
       },

@@ -18,6 +18,15 @@ export function Head({ title, sub, crumbs, actions }: { title: string; sub?: Rea
   );
 }
 
+/**
+ * تغيير من قيمة إلى قيمة: السهم يشير دائمًا إلى القيمة الجديدة في اللغتين.
+ * كل قيمة معزولة الاتجاه، فلا تنقلب القيم اللاتينية أو الأرقام داخل النص العربي.
+ */
+export function Change({ from, to, locale }: { from: ReactNode; to: ReactNode; locale: 'ar' | 'en' }) {
+  const ar = locale === 'ar';
+  return <span className="chg"><bdi>{from}</bdi> <span aria-hidden="true">{ar ? '←' : '→'}</span><span className="sr-only">{ar ? 'إلى' : 'to'}</span> <bdi>{to}</bdi></span>;
+}
+
 /** حالة: نقطة بلونها واسمها دائمًا. */
 export function Badge({ tone, children, plain }: { tone?: string; children: ReactNode; plain?: boolean }) {
   return <span className={`badge ${tone ?? 'info'}${plain ? ' plain' : ''}`}>{children}</span>;

@@ -339,6 +339,20 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
     });
 
     // ---------- المالك على الجوال (إنجليزي) ----------
+    await step('سهم التغيير يشير إلى القيمة الجديدة في اللغتين', async () => {
+      const i = await db.issue.findFirstOrThrow({ where: { number: 1002 } });
+      const seen: string[] = [];
+      for (const lang of ['ar', 'en'] as const) {
+        const w = await page(b, { lang }); all.push(w); await login(w.page, ACC.owner);
+        for (const url of [`/issues/${i.id}`, `/vehicles/${i.vehicleId}?tab=status`]) {
+          await w.page.goto(BASE + url);
+          const g = await w.page.locator('.timeline .chg').first().evaluate((e) => { const [from, arrow, , to] = [...e.children].map((c) => c.getBoundingClientRect()); return { from: from.x, arrow: arrow.x, to: to.x, sign: e.children[1].textContent }; });
+          assert(lang === 'ar' ? g.sign === '←' && g.to < g.arrow && g.arrow < g.from : g.sign === '→' && g.from < g.arrow && g.arrow < g.to, `${lang} ${url} ${JSON.stringify(g)}`);
+        }
+        seen.push(lang);
+      }
+      return seen.join(', ');
+    });
     await step('Owner on mobile (EN): no horizontal overflow, menu opens', async () => {
       const m = await page(b, { mobile: true, lang: 'en' }); all.push(m);
       await login(m.page, ACC.owner);

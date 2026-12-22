@@ -9,7 +9,7 @@ import { getSetting } from '@/lib/settings';
 import { lbl, OWNERSHIP, OP_STATUS, CUSTODY_STATUS, READING_SOURCE, SERVICE, ISSUE_TYPE, STAGE_KIND_TONE, EXP_STATUS, SETTLE_KIND, PRICING, KM_SCOPE, AUDIT_ACTION, ORDERS_STATUS } from '@/lib/labels';
 import { computeCosts } from '@/server/costs';
 import { activeContractFor } from '@/server/views';
-import { Badge, Empty, Field, PanelHead } from '@/components/ui';
+import { Badge, Change, Empty, Field, PanelHead } from '@/components/ui';
 import { CostChart, Num, PendingNote, costParts, grossOf } from '@/components/CostChart';
 import { ArrowLeft, Info } from 'lucide-react';
 import { PLink } from '@/components/PLink';
@@ -276,7 +276,7 @@ async function CustodyTab({ id, locale, t }: { id: number; locale: 'ar' | 'en'; 
   // قراءة واحدة تُذكر مناسبتها، والقراءتان بترتيبهما
   const odo = (a: number | null, b: number | null) => {
     const n = (x: number) => x.toLocaleString('en-US');
-    if (a != null && b != null) return <bdi dir="ltr">{n(a)} → {n(b)}</bdi>;
+    if (a != null && b != null) return <Change from={n(a)} to={n(b)} locale={locale} />;
     return a != null ? <span>{n(a)} {t('عند الاستلام', 'at pickup')}</span> : b != null ? <span>{n(b)} {t('عند التسليم', 'at return')}</span> : '—';
   };
   return (
@@ -354,7 +354,7 @@ async function DowntimeTab({ id, locale, t }: { id: number; locale: 'ar' | 'en';
           <tbody>{downs.map((d) => <tr key={d.id}><td className="small">{fmtTime(d.startAt, locale)}</td><td className="small">{d.endAt ? fmtTime(d.endAt, locale) : <Badge tone="bad">{t('مستمرة', 'Ongoing')}</Badge>}</td><td className="small">{d.reason}</td></tr>)}</tbody></table></div>}
       </section>
       <section className="card"><h2>{t('سجل الحالة', 'Status log')}</h2>
-        {log.length === 0 ? <p className="muted small">{t('لا تغييرات.', 'No changes.')}</p> : <ul className="timeline">{log.map((l) => <li key={l.id}><div>{lbl(OP_STATUS, l.from, locale)} → <b>{lbl(OP_STATUS, l.to, locale)}</b></div>{l.reason && <div className="small muted">{l.reason}</div>}<div className="when">{fmtTime(l.at, locale)}</div></li>)}</ul>}
+        {log.length === 0 ? <p className="muted small">{t('لا تغييرات.', 'No changes.')}</p> : <ul className="timeline">{log.map((l) => <li key={l.id}><div><Change from={lbl(OP_STATUS, l.from, locale)} to={<b>{lbl(OP_STATUS, l.to, locale)}</b>} locale={locale} /></div>{l.reason && <div className="small muted">{l.reason}</div>}<div className="when">{fmtTime(l.at, locale)}</div></li>)}</ul>}
       </section>
     </div>
   );

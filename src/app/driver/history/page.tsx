@@ -2,7 +2,7 @@ import { driverCtx } from '@/lib/current';
 import { getT, fmtTime, nf } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
 import { CUSTODY_STATUS, lbl } from '@/lib/labels';
-import { Badge, Empty } from '@/components/ui';
+import { Badge, Change, Empty } from '@/components/ui';
 
 export default async function History() {
   const ctx = await driverCtx();
@@ -19,8 +19,8 @@ export default async function History() {
         <h2>{t('العهد', 'Custody')}</h2>
         {list.length === 0 ? <p className="muted small">{t('لا يوجد', 'None')}</p> : <ul className="timeline">{list.map((c) => (
           <li key={c.id}><div><b>{c.vehicle.code}</b> <Badge tone={CUSTODY_STATUS[c.status]?.tone}>{lbl(CUSTODY_STATUS, c.status, locale)}</Badge></div>
-            <div className="small">{c.startAt ? fmtTime(c.startAt, locale) : t('بانتظار الاستلام', 'Awaiting pickup')} {c.endAt && <>← {fmtTime(c.endAt, locale)}</>}</div>
-            {c.pickupOdometer != null && <div className="tiny muted">{t('العداد', 'Odometer')}: <span className="ltr">{N.format(c.pickupOdometer)}{c.returnOdometer != null && ` → ${N.format(c.returnOdometer)}`}</span></div>}
+            <div className="small">{(() => { const a = c.startAt ? fmtTime(c.startAt, locale) : t('بانتظار الاستلام', 'Awaiting pickup'); return c.endAt ? <Change from={a} to={fmtTime(c.endAt, locale)} locale={locale} /> : a; })()}</div>
+            {c.pickupOdometer != null && <div className="tiny muted">{t('العداد', 'Odometer')}: {c.returnOdometer != null ? <Change from={N.format(c.pickupOdometer)} to={N.format(c.returnOdometer)} locale={locale} /> : N.format(c.pickupOdometer)}</div>}
           </li>))}</ul>}
       </section>
       <section className="card">

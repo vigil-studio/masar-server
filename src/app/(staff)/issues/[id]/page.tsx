@@ -10,7 +10,7 @@ import { ISSUE_TYPE, STAGE_KIND_TONE, COVERAGE, EST_STATUS, EXP_STATUS, SERVICE,
 import { getIssueForCtx } from '@/server/issues';
 import { activeContractFor } from '@/server/views';
 import { NotFoundError } from '@/lib/errors';
-import { Badge, Head, VCode } from '@/components/ui';
+import { Badge, Change, Head, VCode } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
 import { Decide } from '@/components/Decide';
 import { Attachments } from '@/components/Attachments';
@@ -69,7 +69,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
             <ul className="timeline">
               {events.map((e) => (
                 <li key={e.id} className={e.kind === 'CREATED' ? 'hot' : ''}>
-                  <div><b>{evLabel(e.kind)}</b>{(e.fromVal || e.toVal) && <>: {evVal(e.fromVal)}{e.fromVal && e.toVal ? ' → ' : ''}{evVal(e.toVal)}</>}</div>
+                  <div><b>{evLabel(e.kind)}</b>{(e.fromVal || e.toVal) && <>: {e.fromVal && e.toVal ? <Change from={evVal(e.fromVal)} to={evVal(e.toVal)} locale={locale} /> : evVal(e.fromVal ?? e.toVal)}</>}</div>
                   {e.note && <div className="small">{e.note}</div>}
                   <div className="when">{uname.get(e.byId)} · {fmtTime(e.at, locale)}</div>
                 </li>
