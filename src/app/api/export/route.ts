@@ -15,6 +15,7 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const type = sp.get('type') as ReportType;
   const format = sp.get('format') === 'pdf' ? 'pdf' : 'xlsx';
+  if (format === 'pdf' && process.env.PDF_EXPORT === 'off') return new NextResponse('PDF export is not available in this demo. Export Excel instead.', { status: 404 });
   if (!REPORT_TYPES.includes(type)) return new NextResponse('Bad request', { status: 400 });
   if (!ctx.perms.has('reports.export') || !canRunReport(ctx, type)) return new NextResponse('Forbidden', { status: 403 });
   const locale: Locale = sp.get('lang') === 'en' ? 'en' : sp.get('lang') === 'ar' ? 'ar' : ((req.cookies.get('masar_lang')?.value === 'en' ? 'en' : 'ar') as Locale);

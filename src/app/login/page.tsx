@@ -23,6 +23,7 @@ export default async function LoginPage() {
             <label className="field"><span>{t('رقم الجوال', 'Mobile number')}</span><input name="phone" inputMode="tel" autoComplete="username" placeholder="05XXXXXXXX" required dir="ltr" /></label>
             <label className="field"><span>{t('كلمة المرور', 'Password')}</span><input name="password" type="password" autoComplete="current-password" required dir="ltr" /></label>
           </ActionForm>
+          {process.env.ONLINE_DEMO === '1' && <p className="notice" data-testid="online-note">{t('نسخة عرض ببيانات مصطنعة. تُمسح التعديلات تلقائيًا، فلا تُدخل بيانات حقيقية.', 'Demo with synthetic data. Changes are cleared automatically, so do not enter real data.')}</p>}
           <p className="small muted">{t('لا يوجد تسجيل عام. نسيت كلمة المرور؟ اطلب من المسؤول إعادة تعيينها.', 'No public sign-up. Forgot your password? Ask your manager to reset it.')}</p>
         </div>
       </section>

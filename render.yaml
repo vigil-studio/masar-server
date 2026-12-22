@@ -1,0 +1,24 @@
+# نسخة العرض المستضافة من مسار على Render (الخطة المجانية).
+# كلمات المرور لا تُكتب هنا: يطلبها Render عند الإنشاء، ويحددها المالك.
+services:
+  - type: web
+    name: masar-demo
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    buildCommand: npm ci --include=dev && npm run online:build
+    startCommand: npm run online:start
+    healthCheckPath: /login
+    autoDeployTrigger: 'off'
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: ONLINE_OWNER_PASSWORD
+        sync: false
+      - key: ONLINE_OPS_PASSWORD
+        sync: false
+      - key: ONLINE_DRIVER_PASSWORD
+        sync: false

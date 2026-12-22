@@ -28,7 +28,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
       <Head title={t('التقارير', 'Reports')} sub={t('التصدير يطبّق نفس المرشحات والصلاحيات ولغة الواجهة الحالية.', 'Exports apply the same filters, permissions and current language.')} actions={ctx.perms.has('reports.export') && (
         <div className="row">
           <a className="btn small" href={`/api/export?${qs({ format: 'xlsx', lang: locale })}`} download data-testid="export-xlsx">{t('تصدير Excel', 'Export Excel')}</a>
-          <a className="btn small" href={`/api/export?${qs({ format: 'pdf', lang: locale })}`} download data-testid="export-pdf">{t('تصدير PDF', 'Export PDF')}</a>
+          {process.env.PDF_EXPORT !== 'off' && <a className="btn small" href={`/api/export?${qs({ format: 'pdf', lang: locale })}`} download data-testid="export-pdf">{t('تصدير PDF', 'Export PDF')}</a>}
         </div>
       )} />
       <Tabs items={allowed.map((k) => ({ href: `/reports?${new URLSearchParams({ type: k, from, to, ...(sel.length ? { vehicles: sel.join(',') } : {}) })}`, label: reportTitle(k, locale), current: k === type }))} />
