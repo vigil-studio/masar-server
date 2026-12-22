@@ -65,7 +65,7 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
   await seedDemo(db, { fixedPasswords: true });
 
   console.log('— تشغيل نسخة الإنتاج على', BASE);
-  const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', String(PORT)], { env: { ...process.env, DATABASE_URL: DB, STORAGE_DIR: `./.tmp/e2e/storage-${stamp}`, NODE_ENV: 'production' }, stdio: 'pipe' });
+  const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', String(PORT)], { env: { ...process.env, DATABASE_URL: DB, STORAGE_DIR: `./.tmp/e2e/storage-${stamp}`, NODE_ENV: 'production', SESSION_SECRET: process.env.SESSION_SECRET ?? 'e2e-only-secret-e2e-only-secret-e2e-only' }, stdio: 'pipe' });
   let serverLog = '';
   server.stdout.on('data', (d) => (serverLog += d)); server.stderr.on('data', (d) => (serverLog += d));
   for (let i = 0; i < 60; i++) { try { const r = await fetch(`${BASE}/login`); if (r.ok) break; } catch { /* انتظر */ } await new Promise((r) => setTimeout(r, 1000)); }
