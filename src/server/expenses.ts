@@ -3,7 +3,7 @@ import { audit } from '@/lib/audit';
 import { type Ctx, requirePerm, requireOwner } from '@/lib/auth';
 import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
 import { computeVat, splitByWeights, type VatMode } from '@/lib/money';
-import { daysInclusive, isDay, overlapDays } from '@/lib/time';
+import { dayOf, daysInclusive, isDay, overlapDays } from '@/lib/time';
 import { notifyByPerm } from './notify';
 import { assertNoRentOverlap } from './contracts';
 import { withStoredFiles, type CheckedFile } from './files';
@@ -170,6 +170,10 @@ function snapshot(e: Awaited<ReturnType<typeof getExpense>>) {
 async function validateLocked(e: Awaited<ReturnType<typeof getExpense>>, i: { docDate: string; serviceStart: string; serviceEnd: string; vatMode: VatMode; vatRateBp: number; amount: number }) {
   const v = checkAmounts(i);
   if (e.source === 'FUEL_PROVIDER' && i.serviceStart !== i.serviceEnd) throw new DomainError('عملية الوقود ليوم واحد. اكتب اليوم نفسه في البداية والنهاية.', 'A fuel transaction is for one day. Use the same start and end day.');
+  if (e.source === 'FUEL_PROVIDER') {
+    const tx = await prisma.fuelTransaction.findUnique({ where: { expenseId: e.id }, select: { at: true } });
+    if (tx && dayOf(tx.at) !== i.serviceStart) throw new DomainError(`يوم الخدمة هو يوم التعبئة عند المزوّد (${dayOf(tx.at)}).`, `The service day is the provider's fuelling day (${dayOf(tx.at)}).`);
+  }
   if (e.source === 'CONTRACT' && e.contractId) {
     const c = await prisma.contract.findUniqueOrThrow({ where: { id: e.contractId } });
     if (overlapDays(i.serviceStart, i.serviceEnd, c.startDate, c.endDate) !== daysInclusive(i.serviceStart, i.serviceEnd)) throw new DomainError('فترة الخدمة خارج مدة العقد.', 'Service period is outside the contract term.');

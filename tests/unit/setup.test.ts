@@ -6,6 +6,7 @@ import { PrismaClient } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { loadCtx, verifyPassword, type Ctx } from '@/lib/auth';
 import { createCompany } from '@/server/bootstrap';
+import { readTable } from '@/server/orders';
 import { commitSetup, countWaiting, discardSetup, getSetup, issuePasswords, MAX_SETUP_ROWS, previewSetup, setupTemplate } from '@/server/setup-import';
 import { addDays, todayRiyadh } from '@/lib/time';
 import { driver, expectDomain, freshDriver, freshVehicle, ops, owner } from './helpers';
@@ -117,6 +118,20 @@ describe('استيراد بيانات البداية', () => {
     expect(await prisma.custody.count({ where: { vehicleId: w.id } })).toBe(0);
   });
   const g = (x: Awaited<ReturnType<typeof getSetup>>) => x.issues.filter((i) => i.type === 'error').map((i) => i.row);
+  it('خلية تاريخ في Excel للنهاية تشمل يومها كاملًا، ورفض صف يعيد فحص جاره', async () => {
+    const o = await ops(), v = await freshVehicle(), d = await freshDriver(), wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('custody');
+    ws.addRow(C.split(',')); ws.addRow([v.code, d.user.driverCode, new Date('2026-05-10T00:00:00Z'), new Date('2026-05-10T00:00:00Z'), 100, 100, '']); ws.addRow([v.code, d.user.driverCode, new Date('2026-05-12T09:30:00Z'), new Date('2026-05-12T17:00:00Z'), '', '', '']);
+    const id = await previewSetup(o, { kind: 'CUSTODY', fileName: 'c.xlsx', buf: Buffer.from(await wb.xlsx.writeBuffer()) });
+    expect(await batch(id)).toMatchObject({ validRows: 2, errorRows: 0 });
+    await commitSetup(o, id, false);
+    const c = await prisma.custody.findMany({ where: { vehicleId: v.id }, orderBy: { startAt: 'asc' } });
+    expect(c[0].endAt!.toISOString()).toBe('2026-05-10T21:00:00.000Z');
+    expect(c[1].startAt!.toISOString()).toBe('2026-05-12T06:30:00.000Z');
+    // 50 ثم 80 بعد قراءة مسجلة 100: كلاهما مرفوض، فلا تبقى دفعة لا تُعتمد
+    const g2 = await getSetup(o, await up(o, 'CUSTODY', [C, `${v.code},${d.user.driverCode},2026-06-01,2026-06-02,50,,`, `${v.code},${d.user.driverCode},2026-06-05,2026-06-06,80,,`, `${v.code},${d.user.driverCode},2026-06-08,2026-06-09,120,,`]));
+    expect(g(g2)).toEqual([2, 3]);
+    expect(await commitSetup(o, g2.b.id, true)).toBe(1);
+  });
   it('سيارة خارج الخدمة أو مندوب معطّل: تُقبل العهدة السابقة لا القائمة', async () => {
     const o = await ops(), v = await freshVehicle('OUT_OF_SERVICE'), d = await freshDriver();
     expect(await batch(await up(o, 'CUSTODY', [C, `${v.code},${d.user.driverCode},2026-06-01,2026-06-05,,,`]))).toMatchObject({ validRows: 1 });
@@ -158,6 +173,14 @@ describe('استيراد بيانات البداية', () => {
     await expectDomain(up(o, 'VEHICLES', [V, ...Array.from({ length: MAX_SETUP_ROWS + 1 }, (_, k) => `L-${k},LP ${k},A,B,2024,rented,`)]), 'TOO_MANY_ROWS');
     const zip = new (await import('jszip')).default(); zip.file('a.xml', Buffer.alloc(20 * 1024 * 1024, 0x41));
     await expectDomain(previewSetup(o, { kind: 'VEHICLES', fileName: 'z.xlsx', buf: await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }) }));
+    // ملفات صغيرة تطلب مدى ضخمًا: عمود أو دمج يُتجاهل، ورقم صف خيالي أو اسم معرّف ضخم يُرفض
+    const JSZip = (await import('jszip')).default, base = await setupTemplate('VEHICLES', 'xlsx', true);
+    const craft = async (file: string, edit: (x: string) => string) => { const z = await JSZip.loadAsync(base), x = await z.file(file)!.async('string'), y = edit(x); expect(y).not.toBe(x); z.file(file, y); return z.generateAsync({ type: 'nodebuffer' }); };
+    const S1 = 'xl/worksheets/sheet1.xml', WB = 'xl/workbook.xml', load = (buf: Buffer) => readTable(buf, 'x.xlsx', { sheet: 'vehicles', cols: 7, timeCols: [] });
+    expect(await load(await craft(S1, (x) => x.replace(/<cols>.*?<\/cols>/s, '<cols><col min="1" max="999999999" width="9"/></cols>').replace('</sheetData>', '</sheetData><mergeCells count="1"><mergeCell ref="A9:XFD1048576"/></mergeCells>')))).toHaveLength(3);
+    await expectDomain(load(await craft(S1, (x) => x.replace('<row r="2"', '<row r="3999999999"'))));
+    await expectDomain(load(await craft(S1, (x) => x.replace('<row r="2"', '<row r="&#51;999999999"'))));
+    await expectDomain(load(await craft(WB, (x) => x.replace('</sheets>', '</sheets><definedNames><definedName name="a">vehicles!$A$1:$XFD$1048576</definedName></definedNames>'))));
     for (const f of ['csv', 'xlsx'] as const) {
       const id = await previewSetup(await owner(), { kind: 'DRIVERS', fileName: `t.${f}`, buf: await setupTemplate('DRIVERS', f, true) });
       expect(await batch(id)).toMatchObject({ validRows: 2, errorRows: 0 });

@@ -4,7 +4,7 @@ import { run, fd, type ActionState } from './_run';
 import { createUser, updateUser, setUserActive, resetPassword, saveRole } from '@/server/users';
 import { saveSetting, saveStage, saveCategory, markNotifications } from '@/server/admin';
 import { syncFuel } from '@/server/fuel';
-import { previewImport, commitImport, discardImport } from '@/server/orders';
+import { previewImport, commitImport, discardImport, closeRejected } from '@/server/orders';
 import { previewSetup, commitSetup, discardSetup, issuePasswords } from '@/server/setup-import';
 import { getCtx } from '@/lib/current';
 import { DomainError } from '@/lib/errors';
@@ -80,6 +80,9 @@ export async function previewImportAction(_: ActionState, f: FormData): Promise<
 }
 export async function commitImportAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => { await commitImport(ctx, fd.id(f, 'id'), fd.bool(f, 'acceptRejected')); return { message: t('اعتُمد التقرير. الصفوف المرفوضة لم تُستورد.', 'Report committed. Rejected rows were not imported.') }; }, '/orders');
+}
+export async function closeRejectedAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => { await closeRejected(ctx, fd.id(f, 'id'), fd.str(f, 'reason')); return { message: t('أُغلقت الصفوف المرفوضة، والسبب محفوظ.', 'Rejected rows closed; the reason is saved.') }; }, '/orders');
 }
 export async function discardImportAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => { await discardImport(ctx, fd.id(f, 'id')); return { message: t('أُلغيت المعاينة.', 'Preview discarded.') }; }, '/orders');

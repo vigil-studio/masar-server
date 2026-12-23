@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { prisma } from '@/lib/db';
 import { computeCosts } from '@/server/costs';
-import { previewImport, commitImport } from '@/server/orders';
+import { previewImport, commitImport, closeRejected } from '@/server/orders';
 import { prepareRent } from '@/server/contracts';
 import { createExpense, createSettlement, decideExpense, returnForReview, correctExpense } from '@/server/expenses';
 import { inspectFiles, storeFiles } from '@/server/files';
@@ -81,13 +81,33 @@ describe('1) الصف المرفوض يؤثر على سيارته فقط', () =>
     const id = await previewImport(o, { sourceName: S, periodStart: D, periodEnd: D, fileName: 'x.csv', buf: csv(`daily,,,${D},${b.code},9`) });
     expect(await prisma.orderImport.findUniqueOrThrow({ where: { id } })).toMatchObject({ validRows: 0, errorRows: 1 });
   });
-  it('دفعة قديمة بلا بيانات المندوب: ملاحظة لا حكم على كل الأسطول', async () => {
+  it('دفعة قديمة بلا بيانات المندوب: تبقى نقصًا حتى تُراجع وتُغلق بسبب، ثم يظهر ذلك ملاحظة', async () => {
     const D = '2025-07-01', S = 'عزل-5', a = await pair('2025-06-25', '2025-07-20');
     const im = await load(S, D, D, csv(`daily,,,${D},${a.code},10`, `daily,,,${D},,3`));
     await prisma.orderImport.update({ where: { id: im.id }, data: { errors: JSON.stringify({ errors: [{ row: 3, ar: 'قديم', en: 'old' }], conflicts: [] }) } });
+    expect((await cost(a.v.id, D, D)).orders).toMatchObject({ status: 'INCOMPLETE', rejectedRows: 1 });
+    await expectDomain(closeRejected(await ops(), im.id, ' '));
+    await expectDomain(closeRejected((await freshDriver()).ctx, im.id, 'محاولة مندوب'), 'FORBIDDEN');
+    await closeRejected(await ops(), im.id, 'روجعت مع المصدر');
+    await expectDomain(closeRejected(await ops(), im.id, 'مرة ثانية'), 'CONFLICT');
     const c = await cost(a.v.id, D, D);
-    expect(c.orders.status).toBe('OK');
-    expect(c.orders.notes).toHaveLength(1);
+    expect(c.orders).toMatchObject({ status: 'OK', matched: 10 });
+    expect(c.orders.notes[0].ar).toContain(`#${im.id}`);
+  });
+  it('صف بلا تاريخ لا يسقطه تقرير فترة أخرى، بل تقرير لاحق للفترة نفسها', async () => {
+    const S = 'عزل-6', a = await pair('2025-01-25', '2025-02-28');
+    await load(S, '2025-02-01', '2025-02-10', csv(`daily,,,2025-02-04,${a.code},10`, `daily,,,05/02/2025,${a.code},7`));
+    await load(S, '2025-02-11', '2025-02-20', csv(`daily,,,2025-02-12,${a.code},10`));
+    await load(S, '2025-02-21', '2025-02-23', csv(`daily,,,2025-02-21,${a.code},3`, `daily,,,2025-02-22,NOPE,1`));
+    expect((await cost(a.v.id, '2025-02-01', '2025-02-23')).orders).toMatchObject({ status: 'INCOMPLETE', rejectedRows: 1 });
+    await load(S, '2025-02-01', '2025-02-10', csv(`daily,,,2025-02-05,${a.code},7`));
+    expect((await cost(a.v.id, '2025-02-01', '2025-02-23')).orders).toMatchObject({ status: 'OK', matched: 30 });
+  });
+  it('طلب رُفض لأنه خارج الفترة يسقط أثره حين يصل في تقرير فترته', async () => {
+    const S = 'عزل-7', a = await pair('2025-01-01', '2025-01-24');
+    await load(S, '2025-01-05', '2025-01-10', csv(`single,OUT-1,2025-01-10 10:00,,${a.code},1`, `single,OUT-2,2025-01-11 10:00,,${a.code},1`));
+    await load(S, '2025-01-11', '2025-01-15', csv(`single,OUT-2,2025-01-11 10:00,,${a.code},1`));
+    expect((await cost(a.v.id, '2025-01-05', '2025-01-15')).orders).toMatchObject({ status: 'OK', matched: 2 });
   });
 });
 
@@ -173,6 +193,8 @@ describe('3) التحقق من التصحيح', () => {
     const f = (x: object) => fix({ docDate: day, serviceStart: day, serviceEnd: day, amount: 5000, ...x });
     await expectDomain(correctExpense(o, e.id, f({ amount: 0 })));
     await expectDomain(correctExpense(o, e.id, f({ serviceEnd: '2026-05-06' })));
+    await prisma.fuelTransaction.create({ data: { companyId: o.user.companyId, provider: 'DEMO', externalId: `reg-${v.id}`, externalVehicleId: 'x', vehicleId: v.id, at: at(day, 10), amount: 5000, expenseId: e.id } });
+    await expectDomain(correctExpense(o, e.id, f({ serviceStart: '2026-03-05', serviceEnd: '2026-03-05' })));
     await correctExpense(o, e.id, f({ amount: 5500 }));
     expect((await prisma.expense.findUniqueOrThrow({ where: { id: e.id } })).total).toBe(5500);
   });

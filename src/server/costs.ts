@@ -2,7 +2,7 @@ import { prisma } from '@/lib/db';
 import { dayShare } from '@/lib/money';
 import { addDays, dayOf, daysInclusive, dayStart, dayEndExclusive, maxDay, minDay, overlapMs, todayRiyadh } from '@/lib/time';
 import { loadSpans, matchDaily, matchSingle, vehiclesOnDay } from './matching';
-import { parseRejected, rejectedImpact } from './rejected';
+import { parseRejected, rejectedImpact, type CommittedRow } from './rejected';
 
 export type OrdersStatus = 'OK' | 'NO_ORDERS' | 'NO_REPORT' | 'INCOMPLETE';
 type Msg = { ar: string; en: string };
@@ -133,10 +133,18 @@ async function computeOrders(companyId: number, from: string, cov: Coverage, map
     if (m.vehicleId != null) matched.set(m.vehicleId, (matched.get(m.vehicleId) ?? 0) + r.count);
     else for (const vid of vehiclesOnDay(s, r.day)) ambiguous.set(vid, (ambiguous.get(vid) ?? 0) + 1);
   }
-  const batches = cov.imports.filter((i) => i.errorRows > 0).map((i) => ({ ...i, errors: parseRejected(i.errors) }));
-  const span = batches.length ? { gte: batches.map((b) => b.periodStart).sort()[0], lte: batches.map((b) => b.periodEnd).sort().at(-1)! } : null;
-  const done = span ? await prisma.orderRow.findMany({ where: { companyId, committed: true, day: span, sourceName: { in: [...new Set(batches.map((b) => b.sourceName))] } }, select: { importId: true, sourceName: true, kind: true, orderRef: true, day: true, driverCode: true, count: true } }) : [];
-  const rejected = rejectedImpact(batches, done, byCode, spans, from, to);
+  const parsed = cov.imports.filter((i) => i.errorRows > 0).map((i) => ({ ...i, ...parseRejected(i.errors) }));
+  const batches = parsed.filter((i) => !i.closed), closed = parsed.filter((i) => i.closed);
+  // البدائل: صفوف المندوب في فترة الدفعة، وفي أيام صفوفها المرفوضة خارجها، وأي صف بالمرجع نفسه
+  const done = new Map<number, CommittedRow>();
+  if (batches.length) {
+    const errs = batches.flatMap((x) => x.errors), uniq = (v: (string | null | undefined)[]) => [...new Set(v.filter((x): x is string => !!x))];
+    const base = { companyId, committed: true, sourceName: { in: uniq(batches.map((x) => x.sourceName)) } }, select = { id: true, importId: true, sourceName: true, kind: true, orderRef: true, day: true, driverCode: true, count: true };
+    const load = async (where: object) => { for (const r of await prisma.orderRow.findMany({ where: { ...base, ...where }, select })) done.set(r.id, r); };
+    for (const x of batches) await load({ sourceName: x.sourceName, day: { gte: x.periodStart, lte: x.periodEnd } });
+    for (const [field, list] of [['day', uniq(errs.map((e) => e.day))], ['orderRef', uniq(errs.map((e) => e.ref))]] as const) for (let i = 0; i < list.length; i += 500) await load({ [field]: { in: list.slice(i, i + 500) } });
+  }
+  const rejected = rejectedImpact(batches, [...done.values()], byCode, spans, from, to);
   for (const c of map.values()) {
     const o = c.orders;
     o.matched = matched.get(c.vehicleId) ?? 0;
@@ -155,6 +163,7 @@ async function computeOrders(companyId: number, from: string, cov: Coverage, map
       if (o.rejectedRows > 0) o.reasons.push({ ar: `${o.rejectedRows} صف مرفوض يخص مندوبًا استخدم هذه السيارة ولم يُستورد بديله.`, en: `${o.rejectedRows} rejected row(s) belong to a driver who used this vehicle and have not been re-imported.` });
       if (cov.tail > 0) o.notes.push({ ar: `لا يوجد تقرير بعد ${cov.last}: ${cov.tail} يوم مضى لم يدخل الحساب.`, en: `No report after ${cov.last}: ${cov.tail} past day(s) are not included.` });
       if (rejected.unattributed > 0) o.notes.push({ ar: `${rejected.unattributed} صف مرفوض لا يُعرف مندوبه، فلم يُنسب لأي سيارة. راجع الدفعة ${rejected.batchIds.map((i) => `#${i}`).join('، ')}.`, en: `${rejected.unattributed} rejected row(s) have no known driver and were not attributed to any vehicle. See batch ${rejected.batchIds.map((i) => `#${i}`).join(', ')}.` });
+      if (closed.length) o.notes.push({ ar: `صفوف مرفوضة أُغلقت يدويًا بعد مراجعتها ولم تُستورد: الدفعة ${closed.map((i) => `#${i.id}`).join('، ')}.`, en: `Rejected rows closed manually after review and not imported: batch ${closed.map((i) => `#${i.id}`).join(', ')}.` });
       o.status = o.reasons.length ? 'INCOMPLETE' : o.matched === 0 ? 'NO_ORDERS' : 'OK';
     }
     c.perOrder = o.status === 'OK' ? Math.round(o.net / o.matched) : null;

@@ -174,14 +174,21 @@ export async function previewSetup(ctx: Ctx, input: { kind: string; fileName: st
   const kind = input.kind, def = SETUP[kind], cid = ctx.user.companyId;
   requirePerm(ctx, def.perm);
   if (input.buf.length > MAX_BYTES) throw new DomainError('حجم الملف أكبر من المسموح.', 'The file is too large.', 'FILE_TOO_LARGE');
-  const table = await readTable(input.buf, input.fileName, { sheet: kind.toLowerCase(), cols: def.cols.length, timeCols: def.timeCols, maxRows: MAX_SETUP_ROWS, maxUnzipped: MAX_UNZIPPED });
+  const table = await readTable(input.buf, input.fileName, { sheet: kind.toLowerCase(), cols: def.cols.length, timeCols: def.timeCols, midnightAsDay: true, maxRows: MAX_SETUP_ROWS, maxUnzipped: MAX_UNZIPPED });
   if (!table.length) throw new DomainError('الملف فارغ.', 'The file is empty.');
   const header = table[0].map((h) => h.toLowerCase().trim());
   if (def.cols.slice(0, def.required).some((c, k) => header[k] !== c)) throw new DomainError(`عناوين الأعمدة لا تطابق القالب: ${def.cols.join(', ')}`, `Column headers do not match the template: ${def.cols.join(', ')}`);
   if (table.length < 2) throw new DomainError('لا توجد صفوف في الملف.', 'The file has no rows.');
   if (table.length > MAX_SETUP_ROWS + 1) throw new DomainError(`الحد ${MAX_SETUP_ROWS} صف في الملف. قسّمه على أكثر من ملف.`, `Max ${MAX_SETUP_ROWS} rows per file. Split it into several files.`, 'TOO_MANY_ROWS');
   const raw = table.slice(1).map((r, k) => ({ row: k + 2, v: def.cols.map((_, c) => (r[c] ?? '').trim()) }));
-  const r = await check(prisma, kind, cid, raw), good = new Set(r.ok.map((x) => x.row));
+  const r = await check(prisma, kind, cid, raw);
+  // رفض صف قد يغيّر الحكم على جاره (مثل تسلسل العداد)، فنعيد الفحص على الباقي حتى يستقر، كما سيُفحص عند الاعتماد
+  for (;;) {
+    const keep = new Set(r.ok.map((x) => x.row)), again = await check(prisma, kind, cid, raw.filter((x) => keep.has(x.row)));
+    if (!again.issues.length) break;
+    r.ok = again.ok; r.issues.push(...again.issues);
+  }
+  const good = new Set(r.ok.map((x) => x.row));
   const errorRows = new Set(r.issues.filter((i) => i.type === 'error').map((i) => i.row)).size, existingRows = r.issues.filter((i) => i.type === 'exists').length;
   return prisma.$transaction(async (tx) => {
     await tx.setupImport.updateMany({ where: { companyId: cid, createdById: ctx.user.id, kind, status: 'PREVIEW' }, data: { status: 'DISCARDED', rows: '[]' } });

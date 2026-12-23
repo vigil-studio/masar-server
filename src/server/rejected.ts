@@ -1,3 +1,4 @@
+import { maxDay, minDay } from '@/lib/time';
 import { vehiclesOnDay, type CustodySpan } from './matching';
 
 /** صف مرفوض من تقرير طلبات. الحقول الاختيارية غائبة في الدفعات القديمة التي حُفظ فيها الصف والسبب فقط. */
@@ -5,29 +6,39 @@ export type RejectedRow = { row: number; ar: string; en: string; code?: string |
 export type RejectBatch = { id: number; sourceName: string; periodStart: string; periodEnd: string; errors: RejectedRow[] };
 export type CommittedRow = { importId: number; sourceName: string; kind: string; orderRef: string | null; day: string; driverCode: string; count: number };
 
-export function parseRejected(json: string): RejectedRow[] {
-  try { const e = (JSON.parse(json) as { errors?: RejectedRow[] }).errors; return Array.isArray(e) ? e : []; } catch { return []; }
+export type ClosedInfo = { reason: string; by: string; at: string };
+export function parseRejected(json: string): { errors: RejectedRow[]; closed: ClosedInfo | null } {
+  try { const e = JSON.parse(json) as { errors?: RejectedRow[]; closed?: ClosedInfo }; return { errors: Array.isArray(e.errors) ? e.errors : [], closed: e.closed ?? null }; } catch { return { errors: [], closed: null }; }
 }
 
 /**
  * أثر الصفوف المرفوضة على كل سيارة.
  * - الصف يخص السيارات التي استخدمها مندوبه في يومه فقط. إن لم يُعرف اليوم فالسيارات التي استخدمها خلال فترة التقرير.
  * - يسقط أثر الصف إذا وصل الطلب نفسه أو إجمالي اليوم نفسه في دفعة معتمدة من المصدر نفسه.
+ * - صف من دفعة قديمة لم يُحفظ مندوبه: قد يخص أي سيارة، فيبقى نقصًا على سيارات فترة الدفعة حتى تُراجع وتُغلق صفوفها.
  * - ما لا يُعرف مندوبه لا يُحمَّل على أي سيارة، ويُرجع عدده ليظهر ملاحظةً.
  */
 export function rejectedImpact(batches: RejectBatch[], committed: CommittedRow[], idOf: Map<string, number>, spans: Map<number, CustodySpan[]>, from: string, to: string) {
-  const refs = new Set<string>(), refsAny = new Set<string>(), total = new Map<string, number>(), later = new Map<string, number>();
-  const max = (k: string, id: number) => { if ((later.get(k) ?? 0) < id) later.set(k, id); };
+  const refs = new Set<string>(), refsAny = new Set<string>(), total = new Map<string, number>(), rowsOf = new Map<string, { id: number; day: string }[]>();
+  // دفعة لاحقة فيها صفوف للمندوب نفسه داخل المدة المقصودة نفسها
+  const later = (k: string, id: number, a: string, z: string) => !!rowsOf.get(k)?.some((r) => r.id > id && r.day >= a && r.day <= z);
   for (const r of committed) {
     if (r.orderRef) { refs.add(`${r.sourceName}|${r.driverCode}|${r.orderRef}`); refsAny.add(`${r.sourceName}|${r.orderRef}`); }
     const d = `${r.sourceName}|${r.driverCode}|${r.day}`;
     total.set(d, (total.get(d) ?? 0) + r.count);
-    max(d, r.importId); max(`${r.sourceName}|${r.driverCode}`, r.importId);
+    const k = `${r.sourceName}|${r.driverCode}`;
+    (rowsOf.get(k) ?? rowsOf.set(k, []).get(k)!).push({ id: r.importId, day: r.day });
   }
   const perVehicle = new Map<number, number>(), batchIds = new Set<number>();
   let unattributed = 0;
   for (const b of batches) for (const e of b.errors) {
     if (e.day && (e.day < from || e.day > to)) continue;
+    if (e.code === undefined) {
+      const seen = new Set<number>();
+      for (const s of spans.values()) for (const vid of vehiclesOnDay(s, maxDay(b.periodStart, from), minDay(b.periodEnd, to))) seen.add(vid);
+      for (const vid of seen) perVehicle.set(vid, (perVehicle.get(vid) ?? 0) + 1);
+      continue;
+    }
     const code = e.code || null, did = code ? idOf.get(code) : undefined;
     if (did === undefined) {
       if (e.ref && refsAny.has(`${b.sourceName}|${e.ref}`)) continue;
@@ -36,10 +47,10 @@ export function rejectedImpact(batches: RejectBatch[], committed: CommittedRow[]
     }
     const key = `${b.sourceName}|${code}`;
     const solved = e.ref ? refs.has(`${key}|${e.ref}`)
-      : e.day ? (e.count != null && total.get(`${key}|${e.day}`) === e.count) || (later.get(`${key}|${e.day}`) ?? 0) > b.id
-        : (later.get(key) ?? 0) > b.id;
+      : e.day ? (e.count != null && total.get(`${key}|${e.day}`) === e.count) || later(key, b.id, e.day, e.day)
+        : later(key, b.id, b.periodStart, b.periodEnd);
     if (solved) continue;
-    const s = spans.get(did), a = e.day ?? (b.periodStart > from ? b.periodStart : from), z = e.day ?? (b.periodEnd < to ? b.periodEnd : to);
+    const s = spans.get(did), a = e.day ?? maxDay(b.periodStart, from), z = e.day ?? minDay(b.periodEnd, to);
     for (const vid of vehiclesOnDay(s, a, z)) perVehicle.set(vid, (perVehicle.get(vid) ?? 0) + 1);
   }
   return { perVehicle, unattributed, batchIds: [...batchIds] };

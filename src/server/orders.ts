@@ -8,7 +8,7 @@ import { type Ctx, requirePerm } from '@/lib/auth';
 import { DomainError, NotFoundError } from '@/lib/errors';
 import { isDay, riyadhLocalToDate, dayOf, todayRiyadh } from '@/lib/time';
 import { loadSpans, matchDaily, matchSingle } from './matching';
-import type { RejectedRow } from './rejected';
+import type { ClosedInfo, RejectedRow } from './rejected';
 import { isOnlineDemo } from '@/lib/online';
 
 export const TEMPLATE_COLUMNS = ['row_type', 'order_id', 'order_datetime', 'date', 'driver_code', 'orders_count'] as const;
@@ -29,6 +29,28 @@ function cellText(v: unknown): string {
 // نسخة العرض المستضافة ذاكرتها محدودة، فسقف فك الضغط فيها أصغر
 const XLSX_MAX_UNCOMPRESSED = (isOnlineDemo() ? 8 : 40) * 1024 * 1024;
 const XLSX_MAX_ENTRIES = 500;
+const MAX_ORDER_ROWS = 20_000, MAX_ORDER_BYTES = (isOnlineDemo() ? 1 : 5) * 1024 * 1024;
+/** لا نحتاج إلا قيم الخلايا. هذه العناصر تُوسَّع داخل المكتبة حسب مدى يكتبه الملف، فملف صغير قد يستهلك كل الذاكرة. */
+const IGNORED_NODES = ['cols', 'mergeCells', 'dataValidations', 'conditionalFormatting', 'autoFilter', 'extLst'];
+
+/** يرفض أرقام صفوف خيالية ونطاقات مسماة ضخمة قبل أن تصل للمكتبة */
+function assertPlainXml(data: Buffer, bad: () => DomainError) {
+  const xml = data.toString('latin1');
+  for (const m of xml.matchAll(/<row(?=[\s\/>])([^>]*)/g)) {
+    const at = m[1], r = [...at.matchAll(/(?:^|\s)r\s*=\s*["']\s*(\d+)\s*["']/g)];
+    const named = (at.match(/(?:^|\s)r\s*=/g) ?? []).length;
+    if (at.includes('&') || (at.match(/["']/g) ?? []).length % 2 || r.length !== named || named > 1 || (r[0] && Number(r[0][1]) > 1_048_576)) throw bad();
+  }
+  let cells = 0;
+  for (const m of xml.matchAll(/<definedName(?=[\s\/>])[^>]*>([^<]*)/g)) {
+    if (m[1].includes('&#')) throw bad();
+    for (const x of m[1].matchAll(/([A-Za-z]{1,3})\$?(\d+):\$?([A-Za-z]{1,3})\$?(\d+)/g)) {
+      const col = (s: string) => [...s.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+      cells += (Math.abs(col(x[3]) - col(x[1])) + 1) * (Math.abs(Number(x[4]) - Number(x[2])) + 1);
+      if (cells > 500_000) throw bad();
+    }
+  }
+}
 
 /**
  * يمنع «قنبلة الضغط» بفك كل ملف داخلي فعليًا مع سقف للناتج، بدل الثقة بالأحجام المعلنة في الملف.
@@ -63,12 +85,11 @@ export function assertSafeXlsx(buf: Buffer, cap = XLSX_MAX_UNCOMPRESSED) {
       if (start + csize > buf.length) throw bad();
       const data = buf.subarray(start, start + csize);
       const remaining = cap - total;
-      let out: number;
-      if (method === 0) out = csize;
-      else if (method === 8) out = inflateRawSync(data, { maxOutputLength: Math.max(1, remaining) }).length;
-      else throw bad();
-      total += out;
+      if (method !== 0 && method !== 8) throw bad();
+      const plain = method === 0 ? data : inflateRawSync(data, { maxOutputLength: Math.max(1, remaining) });
+      total += plain.length;
       if (total > cap) throw bad();
+      assertPlainXml(plain, bad);
       off += 46 + buf.readUInt16LE(off + 28) + buf.readUInt16LE(off + 30) + buf.readUInt16LE(off + 32);
     }
     if (off !== eocd || walked !== entries) throw bad();
@@ -79,7 +100,7 @@ export function assertSafeXlsx(buf: Buffer, cap = XLSX_MAX_UNCOMPRESSED) {
 }
 
 /** يقرأ ملف CSV أو Excel ويرجع صفوفًا نصية. timeCols: أعمدة التاريخ والوقت؛ بقية التواريخ تُقرأ يومًا فقط. */
-export async function readTable(buf: Buffer, fileName: string, o: { sheet: string; cols: number; timeCols: number[]; maxRows?: number; maxUnzipped?: number } = { sheet: 'orders', cols: TEMPLATE_COLUMNS.length, timeCols: [3] }): Promise<string[][]> {
+export async function readTable(buf: Buffer, fileName: string, o: { sheet: string; cols: number; timeCols: number[]; midnightAsDay?: boolean; maxRows?: number; maxUnzipped?: number } = { sheet: 'orders', cols: TEMPLATE_COLUMNS.length, timeCols: [3], maxRows: MAX_ORDER_ROWS }): Promise<string[][]> {
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.csv')) {
     let text = buf.toString('utf8');
@@ -89,7 +110,7 @@ export async function readTable(buf: Buffer, fileName: string, o: { sheet: strin
   if (lower.endsWith('.xlsx')) {
     assertSafeXlsx(buf, o.maxUnzipped);
     const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(buf as unknown as ArrayBuffer);
+    await wb.xlsx.load(buf as unknown as ArrayBuffer, { ignoreNodes: IGNORED_NODES });
     const ws = wb.worksheets.find((w) => w.name === o.sheet) ?? wb.worksheets[0];
     if (!ws) return [];
     const out: string[][] = [];
@@ -98,7 +119,7 @@ export async function readTable(buf: Buffer, fileName: string, o: { sheet: strin
       const vals: string[] = [];
       for (let c = 1; c <= o.cols; c++) {
         const v = row.getCell(c).value;
-        vals.push(v instanceof Date ? excelDate(v, o.timeCols.includes(c)) : cellText(v));
+        vals.push(v instanceof Date ? excelDate(v, o.timeCols.includes(c) && !(o.midnightAsDay && v.getTime() % 86400_000 === 0)) : cellText(v));
       }
       out.push(vals);
     });
@@ -203,7 +224,7 @@ export async function previewImport(ctx: Ctx, input: { sourceName: string; perio
   if (!sourceName || sourceName.length > 60) throw new DomainError('اكتب اسم مصدر التقرير (مثل: تطبيق التوصيل).', 'Enter the report source name.');
   if (!isDay(input.periodStart) || !isDay(input.periodEnd) || input.periodStart > input.periodEnd) throw new DomainError('فترة التقرير غير صحيحة.', 'Invalid report period.');
   if (input.periodEnd > todayRiyadh()) throw new DomainError('نهاية فترة التقرير في المستقبل. اختر آخر يوم يغطيه التقرير فعلًا.', 'The report period ends in the future. Choose the last day the report actually covers.');
-  if (input.buf.length > 5 * 1024 * 1024) throw new DomainError('الملف أكبر من 5 ميجابايت.', 'File is larger than 5 MB.');
+  if (input.buf.length > MAX_ORDER_BYTES) throw new DomainError('حجم الملف أكبر من المسموح.', 'The file is too large.');
   const hash = createHash('sha256').update(input.buf).digest('hex');
   const same = await prisma.orderImport.findMany({ where: { companyId: cid, fileHash: { startsWith: hash }, status: 'COMMITTED' }, orderBy: { id: 'asc' } });
   const dupFile = same.at(-1);
@@ -211,7 +232,7 @@ export async function previewImport(ctx: Ctx, input: { sourceName: string; perio
   const fileHash = same.length ? `${hash}:${same.length + 1}` : hash;
   if (dupFile && dupFile.errorRows === 0) throw new DomainError(`هذا الملف مستورد مسبقًا (دفعة رقم ${dupFile.id}).`, `This file was already imported (batch ${dupFile.id}).`, 'DUPLICATE');
   const table = await readTable(input.buf, input.fileName);
-  if (table.length > 20001) throw new DomainError('الحد 20,000 صف في الملف.', 'Max 20,000 rows per file.');
+  if (table.length > MAX_ORDER_ROWS + 1) throw tooManyRows(MAX_ORDER_ROWS);
   const drivers = await prisma.user.findMany({ where: { companyId: cid, driverCode: { not: null } }, select: { id: true, driverCode: true } });
   const { rows, errors } = validateRows(table, input.periodStart, input.periodEnd, new Set(drivers.map((d) => d.driverCode!)));
   // تعارض مع ما سبق استيراده
@@ -277,6 +298,25 @@ export async function commitImport(ctx: Ctx, batchId: number, acceptRejected: bo
 export async function discardImport(ctx: Ctx, batchId: number) {
   requirePerm(ctx, 'orders.import');
   await prisma.orderImport.updateMany({ where: { id: batchId, companyId: ctx.user.companyId, status: 'PREVIEW' }, data: { status: 'DISCARDED' } });
+}
+
+/**
+ * إغلاق الصفوف المرفوضة في دفعة معتمدة بعد مراجعتها (مثل إجمالي يومي رُفض لأن طلباته المفردة مستوردة، أو دفعة قديمة لا يُعرف مندوب صفوفها).
+ * يرفع أثرها عن حالة التكلفة مع بقائها ظاهرة، بسبب مكتوب واسم من أغلقها.
+ */
+export async function closeRejected(ctx: Ctx, batchId: number, reason: string) {
+  requirePerm(ctx, 'orders.import');
+  const why = reason?.trim().slice(0, 300);
+  if (!why || why.length < 3) throw new DomainError('اكتب سبب الإغلاق.', 'Enter the reason.');
+  await prisma.$transaction(async (tx) => {
+    const b = await tx.orderImport.findFirst({ where: { id: batchId, companyId: ctx.user.companyId } });
+    if (!b) throw new NotFoundError();
+    const data = JSON.parse(b.errors) as { closed?: ClosedInfo };
+    if (b.status !== 'COMMITTED' || !b.errorRows || data.closed) throw new DomainError('لا توجد صفوف مرفوضة مفتوحة في هذه الدفعة.', 'This batch has no open rejected rows.', 'CONFLICT');
+    const closed: ClosedInfo = { reason: why, by: ctx.user.name, at: new Date().toISOString() };
+    await tx.orderImport.update({ where: { id: b.id }, data: { errors: JSON.stringify({ ...data, closed }) } });
+    await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'orders.close_rejected', entity: 'order_import', entityId: b.id, after: { rows: b.errorRows }, reason: why });
+  });
 }
 
 /** قالب الاستيراد: CSV أو Excel مع ورقة تعليمات وأمثلة */

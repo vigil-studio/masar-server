@@ -7,7 +7,7 @@ import { loadSpans, matchSingle, matchDaily } from '@/server/matching';
 import { MATCH_REASON, lbl } from '@/lib/labels';
 import { Badge, Head, VCode } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
-import { commitImportAction, discardImportAction } from '@/app/actions/admin';
+import { closeRejectedAction, commitImportAction, discardImportAction } from '@/app/actions/admin';
 
 export default async function Batch({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await staffCtx();
@@ -17,7 +17,7 @@ export default async function Batch({ params }: { params: Promise<{ id: string }
   const b = await prisma.orderImport.findFirst({ where: { id: Number((await params).id) || -1, companyId: cid } });
   if (!b) notFound();
   const rows = await prisma.orderRow.findMany({ where: { importId: b.id }, orderBy: [{ day: 'asc' }, { id: 'asc' }] });
-  const { errors, conflicts } = JSON.parse(b.errors) as { errors: { row: number; ar: string; en: string }[]; conflicts: { row: number; ar: string; en: string }[] };
+  const { errors, conflicts, closed } = JSON.parse(b.errors) as { closed?: { reason: string; by: string; at: string }; errors: { row: number; ar: string; en: string }[]; conflicts: { row: number; ar: string; en: string }[] };
   const drivers = await prisma.user.findMany({ where: { companyId: cid, driverCode: { not: null } } });
   const byCode = new Map(drivers.map((d) => [d.driverCode!, d]));
   const vehicles = new Map((await prisma.vehicle.findMany({ where: { companyId: cid } })).map((v) => [v.id, v]));
@@ -53,6 +53,17 @@ export default async function Batch({ params }: { params: Promise<{ id: string }
               <input type="hidden" name="id" value={b.id} />
             </ActionForm>
           </div>
+        </section>
+      )}
+      {b.status === 'COMMITTED' && errors.length > 0 && (closed || ctx.perms.has('orders.import')) && (
+        <section className="card mt" data-testid="close-rejected">
+          <h2>{t('أثر الصفوف المرفوضة', 'Effect of rejected rows')}</h2>
+          {closed ? <p className="small">{t('أُغلقت', 'Closed')} · {closed.by} · {fmtTime(new Date(closed.at), locale)} · {closed.reason}</p> : <>
+            <p className="small">{t('الأفضل استيراد البديل، فيزول الأثر وحده. إن راجعتها ولا بديل لها، أغلقها بسبب. لن تُضاف طلباتها، ويظهر ذلك بجانب التكلفة.', 'Best to import the replacement; the effect then clears itself. If you reviewed them and there is none, close them with a reason. Their orders are not added, and this is shown next to the cost.')}</p>
+            <ActionForm action={closeRejectedAction} submit={t('إغلاق الصفوف المرفوضة', 'Close rejected rows')} submitClass="btn">
+              <input type="hidden" name="id" value={b.id} />
+              <label className="field"><span>{t('السبب', 'Reason')}</span><input name="reason" required minLength={3} maxLength={300} /></label>
+            </ActionForm></>}
         </section>
       )}
       {issues.length > 0 && (
