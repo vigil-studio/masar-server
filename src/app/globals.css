@@ -1080,7 +1080,7 @@ html[dir='rtl'] .notif-list .unread .notif-btn { box-shadow: inset -3px 0 0 var(
   .phead-tools, .phead-tools .period { inline-size: 100%; }
   .toolbar form, .toolbar select { flex: 1 1 140px; min-inline-size: 0; }
   .f-end { inline-size: 100%; }
-  .f-end .sort { flex: 1 1 150px; } .f-end .sort > span { display: none; } .f-end .sort select { inline-size: 100%; min-inline-size: 0; }
+  .f-end .sort { flex: 1 1 150px; } .f-end .sort:not(:has(input[type='date'])) > span { display: none; } .f-end .sort select { inline-size: 100%; min-inline-size: 0; }
   .item .decide { inline-size: 100%; } .item .decide form { flex: 1 1 100%; } .item .decide form input[name] { flex: 1; }
   .pin-list { padding-inline: 16px; }
   .btn.small { block-size: 42px; }
@@ -1220,6 +1220,7 @@ html[dir='rtl'] .notif-list .unread .notif-btn { box-shadow: inset -3px 0 0 var(
 .files { display: flex; flex-wrap: wrap; gap: 4px 14px; min-inline-size: 0; } .files a { overflow-wrap: anywhere; }
 .date-cal { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .date-cal select { inline-size: auto; min-inline-size: 104px; }
+.f-end .sort > span { white-space: nowrap; }
 .f-end .sort input[type='date'] { inline-size: auto; min-block-size: 42px; }
 .card .item.conflict { padding-inline: 0; } .conflict > :last-child { flex: 0 1 300px; }
 .notice .chip { block-size: auto; padding: 3px 10px; margin: 4px 0 0; background: var(--sheet); }

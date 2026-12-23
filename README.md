@@ -9,6 +9,7 @@
 - [STATUS.md](STATUS.md): ما يعمل محليًا، وما هو تجريبي، وما يحتاج تأكيدًا.
 - [QA.md](QA.md): الاختبارات ونتائجها وحدودها.
 - [SCENARIO.md](SCENARIO.md): سيناريو تجربة قصير.
+- [docs/fleet-200/](docs/fleet-200/README.md): **آخر تحديث** (الحوادث، والوثائق، والربط، والأداء، والنواقص). عند التعارض مع الملفات الأقدم اعتمده.
 - [samples/](samples/README.md): قالب استيراد الطلبات وأمثلة.
 
 ---
@@ -31,6 +32,9 @@ Copy-Item .env.example .env
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 ثم جهّز قاعدة البيانات والبيانات التجريبية:
+```powershell
+npx prisma generate
+```
 ```powershell
 npm run setup
 ```

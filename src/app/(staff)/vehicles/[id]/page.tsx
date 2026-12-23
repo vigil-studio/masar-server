@@ -355,7 +355,7 @@ function DocumentsTab({ docs, id, manage, locale, t }: { docs: Awaited<ReturnTyp
               {d.issuer && <><dt>{t('الجهة', 'Issuer')}</dt><dd>{d.issuer}</dd></>}
               {d.notes && <><dt>{t('ملاحظات', 'Notes')}</dt><dd>{d.notes}</dd></>}
               <dt>{t('الملف', 'File')}</dt><dd className="files">{files(d)}</dd>
-              <dt>{t('رفعها', 'Uploaded by')}</dt><dd>{d.uploader} · {fmtTime(d.createdAt, locale)}</dd>
+              <dt>{t('رفعها', 'Uploaded by')}</dt><dd><bdi>{d.uploader}</bdi> · {fmtTime(d.createdAt, locale)}</dd>
             </dl>
           ) : <p className="small muted">{t('لم تُرفع بعد.', 'Not uploaded yet.')}</p>}
           {history.length > 0 && <details className="mt-s"><summary className="link small">{t(`النسخ السابقة (${history.length})`, `Previous versions (${history.length})`)}</summary><ul className="timeline mt-s">{history.map((h) => <li key={h.id}><div>{t(`نسخة ${h.version}`, `Version ${h.version}`)} · {t('الانتهاء', 'Expiry')}: <DocDate day={h.expiryDate} calendar={h.expiryCalendar} input={h.expiryInput} locale={locale} t={t} /></div><div className="small files">{files(h)}</div><div className="when">{h.uploader} · {fmtTime(h.createdAt, locale)}</div></li>)}</ul></details>}

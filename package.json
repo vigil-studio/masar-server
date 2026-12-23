@@ -18,8 +18,10 @@
     "test": "vitest run",
     "test:fast": "node scripts/test-parallel.mjs",
     "scale:seed": "tsx --conditions=react-server scripts/scale-seed.ts",
+    "test:restore": "tsx --conditions=react-server tests/restore-drill.ts",
     "test:load": "tsx scripts/load-test.ts",
     "test:e2e": "tsx tests/e2e/run.ts",
+    "test:e2e:fleet": "tsx --conditions=react-server tests/e2e/fleet.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

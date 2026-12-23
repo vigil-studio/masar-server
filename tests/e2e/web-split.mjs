@@ -187,6 +187,21 @@ try {
     const st = await d.evaluate(async (base) => (await fetch(base + '/api/v1/dashboard', { headers: { Authorization: 'Bearer ' + sessionStorage.getItem('masar-token') } })).status, `http://localhost:${API_PORT}`);
     assert(st === 403, 'dashboard ' + st);
   });
+  await step('api driver → ops: accident with a photo reaches ops, file opens with the token only, status and document upload saved', async () => {
+    const png = { name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') };
+    const d = await page(b, { mobile: true }); await login(d, '0500000011', 'Test-D-1012-1234'); await d.waitForURL(/#\/driver/);
+    await d.goto(WEB + '/#/driver/accidents/new'); await d.locator('#na-pl').fill('مواقف تجريبية'); await d.locator('#na-de').fill('احتكاك خفيف، اختبار آلي'); await d.setInputFiles('#na-f', png);
+    await d.locator('.report-form button[type=submit]').click(); await d.waitForURL(/#\/driver\/accidents\/\d+/); const id = d.url().split('/').pop();
+    await d.locator('.files .link').waitFor(); const [dl] = await Promise.all([d.waitForEvent('download'), d.locator('.files .link').click()]); assert(dl.suggestedFilename() === 'a.png', 'download');
+    const o = await page(b, { lang: 'en' }); await login(o, '0500000002', 'Test-ops-1234'); await o.waitForURL(/#\/dashboard/);
+    await o.goto(WEB + '/#/accidents/' + id); await o.locator('#ac-st').selectOption('REVIEW'); await o.locator('#ac-note').fill('internal note'); await o.locator('.fo-form button').first().click(); await o.locator('.phead .state', { hasText: 'Under review' }).waitFor();
+    await d.reload(); await d.locator('.tl li').nth(1).waitFor(); assert(!(await d.locator('main').innerText()).includes('internal note'), 'driver sees the internal note');
+    const v = await o.evaluate(async (base) => (await (await fetch(base + '/api/v1/documents?status=MISSING', { headers: { Authorization: 'Bearer ' + sessionStorage.getItem('masar-token') } })).json()).items[0], `http://localhost:${API_PORT}`);
+    await o.goto(`${WEB}/#/vehicles/${v.vehicleId}?tab=documents`); const card = o.locator(`[data-doc=${v.type}]`); await card.locator('summary').last().click(); await card.locator('input[type=file]').setInputFiles(png); await card.locator('input[name=expiryDate]').fill('1449-05-20'); await card.locator('select[name=expiryCalendar]').selectOption('HIJRI'); await card.locator('.fo-form button').click();
+    await o.locator(`[data-doc=${v.type}]`, { hasText: '1449-05-20' }).waitFor();
+    const calls = []; o.on('request', (r) => { if (/api\/v1\/vehicles/.test(r.url()) && r.method() === 'GET') calls.push(r.url()); }); await o.reload(); await o.goto(WEB + '/#/contracts'); await o.locator('.row.ct').first().waitFor(); assert(calls.filter((u) => /vehicles\/\d+\?/.test(u)).length <= 1, 'one request per car: ' + calls.length);
+    return `accident ${id}`;
+  });
   await step('api: CORS blocks a page from another origin', async () => {
     const st = await fetch(`http://localhost:${API_PORT}/api/v1/auth/login`, { method: 'OPTIONS', headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'POST' } });
     assert(st.status === 403, 'preflight ' + st.status);

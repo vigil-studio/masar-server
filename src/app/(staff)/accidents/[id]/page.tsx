@@ -60,11 +60,11 @@ export default async function AccidentPage({ params }: { params: Promise<{ id: s
             <dl className="dl small">
               <dt>{t('وقت الحادث', 'Accident time')}</dt><dd>{fmtTime(a.occurredAt, locale)}</dd>
               <dt>{t('المكان', 'Place')}</dt><dd><bdi>{a.place}</bdi></dd>
-              <dt>{t('المندوب وقت الحادث', 'Driver at the time')}</dt><dd>{a.driver ? <>{a.driver.name} <span className="muted ltr">{a.driver.driverCode}</span></> : t('لا عهدة موثقة في هذا الوقت', 'No documented custody at that time')}</dd>
+              <dt>{t('المندوب وقت الحادث', 'Driver at the time')}</dt><dd>{a.driver ? <><bdi>{a.driver.name}</bdi> <span className="muted ltr">{a.driver.driverCode}</span></> : t('لا عهدة موثقة في هذا الوقت', 'No documented custody at that time')}</dd>
               {a.custody && <><dt>{t('العهدة', 'Custody')}</dt><dd>{t('من', 'From')} {fmtTime(a.custody.startAt, locale)}{a.custody.endAt ? <> {t('إلى', 'to')} {fmtTime(a.custody.endAt, locale)}</> : ` (${t('مفتوحة', 'open')})`}</dd></>}
-              <dt>{t('المرجع الخارجي', 'External reference')}</dt><dd>{a.externalRef || a.externalBy ? <><bdi>{a.externalRef ?? '—'}</bdi>{a.externalBy && <> · {a.externalBy}</>}</> : t('غير مسجّل', 'Not recorded')}</dd>
-              <dt>{t('المبلّغ', 'Reported by')}</dt><dd>{a.reporter.name} · {fmtTime(a.createdAt, locale)}</dd>
-              {closed && <><dt>{t('سبب الإغلاق', 'Closing reason')}</dt><dd>{a.closeReason} · {fmtTime(a.closedAt, locale)}</dd></>}
+              <dt>{t('المرجع الخارجي', 'External reference')}</dt><dd>{a.externalRef || a.externalBy ? <><bdi>{a.externalRef ?? '—'}</bdi>{a.externalBy && <> · <bdi>{a.externalBy}</bdi></>}</> : t('غير مسجّل', 'Not recorded')}</dd>
+              <dt>{t('المبلّغ', 'Reported by')}</dt><dd><bdi>{a.reporter.name}</bdi> · {fmtTime(a.createdAt, locale)}</dd>
+              {closed && <><dt>{t('سبب الإغلاق', 'Closing reason')}</dt><dd><bdi>{a.closeReason}</bdi> · {fmtTime(a.closedAt, locale)}</dd></>}
             </dl>
             {manage && !closed && (
               <details className="mt-s"><summary className="btn small">{t('تعديل البيانات', 'Edit details')}</summary>
@@ -93,9 +93,9 @@ export default async function AccidentPage({ params }: { params: Promise<{ id: s
             <section className="card" id="costs">
               <h2>{t('التكاليف المرتبطة', 'Linked costs')}</h2>
               {expenses.length === 0 ? <p className="muted small">{t('لا مصاريف مرتبطة. الحادث لا يضيف تكلفة بنفسه.', 'No linked expenses. The accident itself adds no cost.')}</p> : (<>
-                <div className="table-wrap"><table><thead><tr><th>{t('المصروف', 'Expense')}</th><th>{t('المصدر', 'Via')}</th><th>{t('الحالة', 'Status')}</th><th className="num">{t('المبلغ', 'Amount')}</th></tr></thead>
-                  <tbody>{expenses.map((e) => <tr key={e.id}><td><Link className="link" href={`/expenses/${e.id}`}>{e.description}</Link></td><td className="small">{e.issue ? <Link href={`/issues/${e.issue.id}`}>{t('بلاغ الإصلاح', 'Repair issue')} #{e.issue.number}</Link> : t('الحادث مباشرة', 'Accident directly')}</td><td><Badge tone={EXP_STATUS[e.status].tone}>{lbl(EXP_STATUS, e.status, locale)}</Badge></td><td className="num">{fmtSar(e.total, locale)}</td></tr>)}</tbody>
-                  <tfoot><tr><td colSpan={3} className="strong">{t('المعتمد', 'Approved')}</td><td className="num strong" data-testid="accident-cost">{fmtSar(sum.approved, locale)}</td></tr>{sum.pending > 0 && <tr><td colSpan={3}>{t('بانتظار الاعتماد (غير محسوب)', 'Pending (not counted)')}</td><td className="num">{fmtSar(sum.pending, locale)}</td></tr>}</tfoot></table></div>
+                <div className="table-wrap"><table><thead><tr><th>{t('المصروف', 'Expense')}</th><th>{t('الحالة', 'Status')}</th><th className="num">{t('المبلغ', 'Amount')}</th></tr></thead>
+                  <tbody>{expenses.map((e) => <tr key={e.id}><td><Link className="link" href={`/expenses/${e.id}`}>{e.description}</Link><div className="tiny muted">{e.issue ? <Link href={`/issues/${e.issue.id}`}>{t('بلاغ الإصلاح', 'Repair issue')} #{e.issue.number}</Link> : t('الحادث مباشرة', 'Accident directly')}</div></td><td><Badge tone={EXP_STATUS[e.status].tone}>{lbl(EXP_STATUS, e.status, locale)}</Badge></td><td className="num">{fmtSar(e.total, locale)}</td></tr>)}</tbody>
+                  <tfoot><tr><td colSpan={2} className="strong">{t('المعتمد', 'Approved')}</td><td className="num strong" data-testid="accident-cost">{fmtSar(sum.approved, locale)}</td></tr>{sum.pending > 0 && <tr><td colSpan={2}>{t('بانتظار الاعتماد (غير محسوب)', 'Pending (not counted)')}</td><td className="num">{fmtSar(sum.pending, locale)}</td></tr>}</tfoot></table></div>
                 <p className="tiny muted">{t('كل مصروف يُحسب مرة واحدة في تكلفة السيارة، وهذا المجموع عرض له من زاوية الحادث.', 'Each expense counts once in the vehicle cost; this total only shows it from the accident side.')}</p>
               </>)}
               {ctx.perms.has('expenses.create') && !closed && <Link className="btn small mt-s" href={`/expenses/new?accident=${id}`}>{t('تسجيل مصروف على الحادث', 'Record an expense for this accident')}</Link>}
@@ -108,7 +108,7 @@ export default async function AccidentPage({ params }: { params: Promise<{ id: s
               <ActionForm action={accidentStatusAction} submit={t('تحديث', 'Update')} submitClass="btn small primary" key={a.status}>
                 <input type="hidden" name="id" value={id} />
                 <div className="stack">
-                  <select name="status" defaultValue={next[0]} aria-label={t('الحالة الجديدة', 'New status')}>{next.map((s) => <option key={s} value={s}>{closed ? `${t('إعادة فتح:', 'Reopen:')} ` : ''}{lbl(ACCIDENT_STATUS, s, locale)}</option>)}</select>
+                  <select name="status" defaultValue={ACCIDENT_STATUSES[ACCIDENT_STATUSES.indexOf(a.status as (typeof ACCIDENT_STATUSES)[number]) + 1] ?? next[0]} aria-label={t('الحالة الجديدة', 'New status')}>{next.map((s) => <option key={s} value={s}>{closed ? `${t('إعادة فتح:', 'Reopen:')} ` : ''}{lbl(ACCIDENT_STATUS, s, locale)}</option>)}</select>
                   <textarea name="note" placeholder={closed ? t('سبب إعادة الفتح (مطلوب)', 'Reason for reopening (required)') : t('ملاحظة (مطلوبة عند الإغلاق)', 'Note (required to close)')} aria-label={t('السبب أو الملاحظة', 'Reason or note')} />
                 </div>
               </ActionForm></section>

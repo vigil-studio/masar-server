@@ -243,6 +243,14 @@ export function sumExpenses(rows: { status: string; total: number }[]) {
   return { approved, pending };
 }
 
+/** سجل الحادث حسب الدور: المندوب يرى تغيّر الحالة بلا ملاحظات الإدارة، وما أضافه هو فقط. */
+export async function accidentEvents(ctx: Ctx, a: { id: number }) {
+  const driver = ctx.kind === 'DRIVER';
+  const rows = await prisma.accidentEvent.findMany({ where: { accidentId: a.id, ...(driver ? { OR: [{ kind: { in: ['CREATED', 'STATUS'] } }, { kind: { in: ['NOTE', 'FILES'] }, byId: ctx.user.id }] } : {}) }, orderBy: [{ at: 'asc' }, { id: 'asc' }] });
+  const names = driver ? null : new Map((await prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.byId))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
+  return rows.map((r) => ({ kind: r.kind, from: r.fromVal, to: r.toVal, at: r.at.toISOString(), by: names?.get(r.byId) ?? null, note: driver && r.kind !== 'NOTE' ? null : r.note }));
+}
+
 export type AccidentFilter = { q?: string; vehicleId?: number; status?: string; from?: string; to?: string; assigneeId?: number };
 export function accidentWhere(ctx: Ctx, f: AccidentFilter): Prisma.AccidentWhereInput {
   const w: Prisma.AccidentWhereInput = { companyId: ctx.user.companyId };

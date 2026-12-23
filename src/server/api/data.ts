@@ -2,11 +2,13 @@ import 'server-only';
 import { prisma } from '@/lib/db';
 import { requireOwner, requirePerm, type Ctx } from '@/lib/auth';
 import { NotFoundError, ForbiddenError, DomainError } from '@/lib/errors';
-import { isDay, parsePeriod } from '@/lib/time';
+import { isDay, parsePeriod, todayRiyadh } from '@/lib/time';
+import type { Prisma } from '@prisma/client';
 import { computeCosts, type VehicleCost } from '@/server/costs';
 import { computeAlerts } from '@/server/alerts';
 import { vehiclesWithCustody, fleetCounts } from '@/server/views';
-import { latestReading } from '@/server/odometer';
+import { fleetReadings, latestReading } from '@/server/odometer';
+import { documentCounts } from '@/server/documents';
 import { decideExpense } from '@/server/expenses';
 
 /** تحويلات JSON للواجهة المنفصلة. المبالغ بالهللات (أعداد صحيحة) كما في الخادم. */
@@ -39,9 +41,15 @@ export async function dashboard(ctx: Ctx, url: URL) {
   const costs = canCost ? await computeCosts(ctx.user.companyId, from, to) : null;
   let net = 0, pendingCount = 0, pendingAmount = 0;
   if (costs) for (const c of costs.values()) { net += c.net; pendingCount += c.pending.count; pendingAmount += c.pending.amount; }
-  const alerts = await computeAlerts(ctx.user.companyId);
+  const cid = ctx.user.companyId;
+  const [alerts, accidents, docs] = await Promise.all([
+    computeAlerts(cid),
+    ctx.perms.has('accidents.view') ? prisma.accident.count({ where: { companyId: cid, status: { not: 'CLOSED' } } }) : null,
+    ctx.perms.has('documents.view') ? documentCounts(cid) : null,
+  ]);
   return {
     from, to,
+    attention: { accidents, documents: docs ? { expired: docs.EXPIRED, expiring: docs.EXPIRING } : null },
     fleet: fleetCounts(vs),
     totals: costs ? { net, pending: { count: pendingCount, amount: pendingAmount } } : null,
     alerts: alerts.map((a) => ({ kind: a.kind, vehicleId: a.vehicleId, severity: a.severity, ar: a.ar, en: a.en })),
@@ -62,26 +70,18 @@ export async function vehicle(ctx: Ctx, id: number, url: URL) {
   const cost = ctx.perms.has('costs.view') ? (await computeCosts(ctx.user.companyId, from, to, [v.id])).get(v.id) : undefined;
   const c = v.custodies[0];
   // إضافات لملف السيارة (حقول جديدة فقط؛ الحقول السابقة كما هي). كل جزء يظهر حسب صلاحيته في الخادم.
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayRiyadh();
   let contract = null;
   if (ctx.perms.has('contracts.view')) {
     const link = await prisma.contractVehicle.findFirst({
       where: { vehicleId: v.id, contract: { archived: false, startDate: { lte: to }, endDate: { gte: from } } },
       include: { contract: { include: { office: true, services: true } } }, orderBy: { contract: { startDate: 'desc' } },
     });
-    if (link) {
-      const k = link.contract;
-      contract = {
-        number: k.number, office: k.office.name, startDate: k.startDate, endDate: k.endDate, pricingBasis: k.pricingBasis,
-        rentAmount: link.rentAmount, kmLimit: k.kmLimit, kmLimitScope: k.kmLimitScope, startOdometer: link.startOdometer,
-        active: k.startDate <= today && k.endDate >= today,
-        services: k.services.map((s) => ({ type: s.type, label: s.label, terms: s.terms })),
-      };
-    }
+    if (link) contract = contractJson(link, today);
   }
   const issues = ctx.perms.has('issues.view')
     ? (await prisma.issue.findMany({ where: { vehicleId: v.id, companyId: ctx.user.companyId }, include: { stage: true }, orderBy: { createdAt: 'desc' }, take: 6 }))
-        .map((i) => ({ id: i.id, number: i.number, type: i.type, description: i.description, unusable: i.unusable, stage: { ar: i.stage.nameAr, en: i.stage.nameEn, kind: i.stage.kind }, createdAt: i.createdAt.toISOString() }))
+        .map(issueJson)
     : null;
   const custodyHistory = (await prisma.custody.findMany({ where: { vehicleId: v.id }, include: { driver: true }, orderBy: { assignedAt: 'desc' }, take: 6 }))
     .map((h) => ({ status: h.status, driver: h.driver.name, driverCode: h.driver.driverCode, startAt: h.startAt?.toISOString() ?? null, endAt: h.endAt?.toISOString() ?? null, assignedAt: h.assignedAt.toISOString() }));
@@ -94,6 +94,54 @@ export async function vehicle(ctx: Ctx, id: number, url: URL) {
     contract, issues, custodyHistory,
   };
 }
+
+/**
+ * ملفات كل السيارات للفترة في طلب واحد. الواجهة المنفصلة كانت تطلب ملف كل سيارة وحدها، أي 300 طلب لأسطول من 300 سيارة.
+ * الشكل نفسه كما في vehicle() بلا سجل العهد (يُطلب مع ملف السيارة). البلاغات: المفتوحة كلها، والمغلقة لآخر 180 يومًا.
+ */
+export async function vehicles(ctx: Ctx, url: URL) {
+  requirePerm(ctx, 'vehicles.view');
+  const { from, to } = period(url), cid = ctx.user.companyId, today = todayRiyadh();
+  const since = new Date(Date.now() - 180 * 86_400_000);
+  const [vs, costs, readings, links, issues] = await Promise.all([
+    vehiclesWithCustody(ctx),
+    ctx.perms.has('costs.view') ? computeCosts(cid, from, to) : null,
+    fleetReadings(cid),
+    ctx.perms.has('contracts.view') ? prisma.contractVehicle.findMany({ where: { contract: { companyId: cid, archived: false, startDate: { lte: to }, endDate: { gte: from } } }, include: { contract: { include: { office: true, services: true } } }, orderBy: { contract: { startDate: 'desc' } } }) : null,
+    ctx.perms.has('issues.view') ? prisma.issue.findMany({ where: { companyId: cid, OR: [{ stage: { kind: { in: ['OPEN', 'WORKING'] } } }, { createdAt: { gte: since } }] }, include: { stage: true }, orderBy: { createdAt: 'desc' } }) : null,
+  ]);
+  const linkOf = new Map<number, NonNullable<typeof links>[number]>();
+  for (const l of links ?? []) if (!linkOf.has(l.vehicleId)) linkOf.set(l.vehicleId, l);
+  const issuesOf = new Map<number, NonNullable<typeof issues>>();
+  for (const i of issues ?? []) (issuesOf.get(i.vehicleId) ?? issuesOf.set(i.vehicleId, []).get(i.vehicleId)!).push(i);
+  return {
+    from, to,
+    items: vs.map((v) => {
+      const l = linkOf.get(v.id), r = readings.get(v.id)?.last;
+      return {
+        from, to,
+        vehicle: { id: v.id, code: v.code, plate: v.plate, make: v.make, model: v.model, year: v.year, ownership: v.ownership, opStatus: v.opStatus },
+        custody: v.custody ? { status: v.custody.status, driver: v.custody.driver.name, driverCode: v.custody.driver.driverCode } : null,
+        odometer: r ? { value: r.value, at: r.at.toISOString() } : null,
+        cost: costs ? costJson(costs.get(v.id)) : null,
+        contract: l ? contractJson(l, today) : null,
+        issues: issues ? (issuesOf.get(v.id) ?? []).map(issueJson) : null,
+      };
+    }),
+  };
+}
+
+type Link = Prisma.ContractVehicleGetPayload<{ include: { contract: { include: { office: true; services: true } } } }>;
+function contractJson(link: Link, today: string) {
+  const k = link.contract;
+  return {
+    number: k.number, office: k.office.name, startDate: k.startDate, endDate: k.endDate, pricingBasis: k.pricingBasis,
+    rentAmount: link.rentAmount, kmLimit: k.kmLimit, kmLimitScope: k.kmLimitScope, startOdometer: link.startOdometer,
+    active: k.startDate <= today && k.endDate >= today,
+    services: k.services.map((s) => ({ type: s.type, label: s.label, terms: s.terms })),
+  };
+}
+const issueJson = (i: Prisma.IssueGetPayload<{ include: { stage: true } }>) => ({ id: i.id, number: i.number, type: i.type, description: i.description, unusable: i.unusable, stage: { ar: i.stage.nameAr, en: i.stage.nameEn, kind: i.stage.kind }, createdAt: i.createdAt.toISOString() });
 
 export async function approvals(ctx: Ctx) {
   requireOwner(ctx);

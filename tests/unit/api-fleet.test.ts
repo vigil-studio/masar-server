@@ -7,6 +7,9 @@ import * as accStatus from '@/app/api/v1/accidents/[id]/status/route';
 import * as docs from '@/app/api/v1/documents/route';
 import * as vdocs from '@/app/api/v1/vehicles/[id]/documents/route';
 import * as files from '@/app/api/v1/files/[id]/route';
+import * as vlist from '@/app/api/v1/vehicles/route';
+import * as vone from '@/app/api/v1/vehicles/[id]/route';
+import * as dash from '@/app/api/v1/dashboard/route';
 import * as integ from '@/app/api/v1/integrations/route';
 import { toRiyadhLocalInput } from '@/lib/time';
 import { pdfFile, pngFile, vehicle } from './helpers';
@@ -86,5 +89,32 @@ describe('API: الحوادث والوثائق مباشرة على الخادم'
     expect((await vdocs.GET(get(`/vehicles/${v.id}/documents`, t), P(v.id))).status).toBe(404);
     expect((await files.GET(get(`/files/${f.id}`, t), P(f.id))).status).toBe(404);
     expect((await (await docs.GET(get('/documents', t), P())).json()).total).toBe(0);
+  });
+});
+
+describe('ملفات كل السيارات في طلب واحد', () => {
+  it('تطابق ملف كل سيارة وحدها، وتُمنع عن المندوب، والأعداد صحيحة', async () => {
+    const o = await token('owner'), q = '?from=2026-11-01&to=2026-11-30';
+    const all = await (await vlist.GET(get('/vehicles' + q, o), P())).json();
+    expect(all.items.length).toBe(await prisma.vehicle.count({ where: { archived: false, companyId: 1 } }));
+    for (const v of all.items) {
+      const { custodyHistory, issues, ...one } = await (await vone.GET(get(`/vehicles/${v.vehicle.id}${q}`, o), P(v.vehicle.id))).json();
+      const { issues: mine, ...rest } = v;
+      expect(rest).toEqual(one); expect(Array.isArray(custodyHistory)).toBe(true);
+      expect(mine.slice(0, 6)).toEqual(issues);
+    }
+    expect((await vlist.GET(get('/vehicles', await token('D-1012')), P())).status).toBe(403);
+    const d = await (await dash.GET(get('/dashboard', o), P())).json();
+    expect(d.attention.accidents).toBe(await prisma.accident.count({ where: { companyId: 1, status: { not: 'CLOSED' } } }));
+    const list = await (await docs.GET(get('/documents?status=EXPIRED', o), P())).json();
+    expect(list.total).toBe(list.counts.EXPIRED); expect(d.attention.documents.expired).toBe(list.counts.EXPIRED);
+  });
+  it('سجل الحادث: المندوب لا يرى ملاحظات الإدارة ولا أسماءها', async () => {
+    const a = await prisma.accident.findFirstOrThrow({ where: { driver: { driverCode: 'D-1012' } }, orderBy: { id: 'desc' } });
+    const s = await (await acc.GET(get(`/accidents/${a.id}`, await token('ops')), P(a.id))).json();
+    const d = await (await acc.GET(get(`/accidents/${a.id}`, await token('D-1012')), P(a.id))).json();
+    expect(s.events.some((e: { by: string | null }) => e.by)).toBe(true);
+    expect(d.events.length).toBeGreaterThan(0);
+    expect(d.events.every((e: { by: string | null; note: string | null; kind: string }) => e.by === null && (e.note === null || e.kind === 'NOTE'))).toBe(true);
   });
 });

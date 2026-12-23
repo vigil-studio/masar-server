@@ -86,7 +86,7 @@ describe('العهدة', () => {
 describe('تزامن العهدة بحجم أكبر', () => {
   it('25 دورة استلام وطلب تسليم واعتماد معًا، مع ضغط مزدوج على كل خطوة', async () => {
     const o = await ops();
-    const set = [];
+    const set: { v: Awaited<ReturnType<typeof freshVehicle>>; d: Awaited<ReturnType<typeof freshDriver>> }[] = [];
     for (let i = 0; i < 25; i++) set.push({ v: await freshVehicle(), d: await freshDriver() });
     const twice = async (fn: () => Promise<unknown>) => (await Promise.allSettled([fn(), fn()])).filter((r) => r.status === 'fulfilled').length;
     const cs = await Promise.all(set.map((s) => assignVehicle(o, { vehicleId: s.v.id, driverId: s.d.user.id })));
