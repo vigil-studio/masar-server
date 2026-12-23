@@ -13,6 +13,7 @@
     "demo:reset": "tsx scripts/reset-demo.ts",
     "online:build": "prisma generate && tsx --conditions=react-server scripts/online-build.ts && next build",
     "online:start": "node --max-old-space-size=400 scripts/online-start.mjs",
+    "online:check": "tsx scripts/online-check.ts",
     "film": "tsx --conditions=react-server scripts/film.ts",
     "backup": "tsx scripts/backup.ts",
     "restore": "tsx scripts/restore.ts",

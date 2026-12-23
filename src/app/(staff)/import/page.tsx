@@ -58,7 +58,7 @@ export default async function SetupImports() {
           {kinds.map((k) => (
             <section className="card" key={k}>
               <h2>{t('قالب', 'Template')}: {lbl(SETUP_KIND, k, locale)}</h2>
-              <div className="stack">
+              <div className="row">
                 <a className="btn" href={`/api/import/template?kind=${k}&format=xlsx&example=1`} download>{t('Excel مع مثال', 'Excel with example')}</a>
                 <a className="btn small" href={`/api/import/template?kind=${k}&format=xlsx`} download>{t('Excel فارغ', 'Empty Excel')}</a>
                 <a className="btn small" href={`/api/import/template?kind=${k}&format=csv`} download>{t('CSV فارغ', 'Empty CSV')}</a>

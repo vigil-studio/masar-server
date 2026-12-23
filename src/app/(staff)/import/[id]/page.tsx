@@ -55,7 +55,7 @@ export default async function SetupBatch({ params }: { params: Promise<{ id: str
         <section className="card flush mt">
           <h2>{t('ستُضاف', 'To be added')} <span className="muted small">({rows.length})</span></h2>
           <div className="table-wrap"><table>
-            <thead><tr><th className="num">{t('الصف', 'Row')}</th>{SETUP[kind].cols.map((c) => <th key={c} className="ltr">{c}</th>)}</tr></thead>
+            <thead><tr><th className="num">{t('الصف', 'Row')}</th>{SETUP[kind].cols.map((c) => <th key={c}><bdi>{c}</bdi></th>)}</tr></thead>
             <tbody>{rows.slice(0, SHOW).map((r) => <tr key={r.row}><td className="num">{r.row}</td>{r.v.map((c, i) => <td key={i} className="small"><bdi>{c}</bdi></td>)}</tr>)}</tbody>
           </table></div>
           {rows.length > SHOW && <p className="small muted" style={{ padding: '0 18px' }}>{t(`تظهر أول ${SHOW}، وتُضاف كلها.`, `Showing the first ${SHOW}; all will be added.`)}</p>}

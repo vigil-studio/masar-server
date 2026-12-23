@@ -1,20 +1,86 @@
 /**
  * اختبار حمل متدرّج على نسخة الإنتاج المبنية، وعلى نسخة منسوخة من قاعدة الاختبار الكبيرة.
  * التشغيل: npm run build ثم npm run scale:seed ثم npm run test:load
+ * اختبار متصل يخلط القراءة بالكتابة والرفع: npm run test:load -- --soak=30 (بالدقائق)، ومع --heap=400 يحدّ ذاكرة Node كالاستضافة.
  * الأرقام تصف هذا الجهاز وهذا السيناريو فقط، والمحمّل والخادم على الجهاز نفسه.
  */
-import { spawn, execSync } from 'node:child_process';
+import { spawn, exec, execSync } from 'node:child_process';
 import { copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { sealData } from 'iron-session';
 import { PrismaClient } from '@prisma/client';
 
-const PORT = 3102, BASE = `http://127.0.0.1:${PORT}`, SECRET = 'load-test-only-secret-load-test-only-secret';
+const PORT = Number(process.argv.find((a) => a.startsWith('--port='))?.slice(7) ?? 3102), BASE = `http://127.0.0.1:${PORT}`, SECRET = 'load-test-only-secret-load-test-only-secret';
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split('=')[1] ?? d;
+const SOAK = Number(arg('soak', '0')), HEAP = Number(arg('heap', '0')), USERS = Number(arg('users', '20'));
 const LEVELS = arg('levels', '1,5,10,20,40').split(',').map(Number), SECONDS = Number(arg('seconds', '6'));
 const pct = (a: number[], p: number) => (a.length ? [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor((a.length * p) / 100))] : 0);
 const ms = (n: number) => Math.round(n);
+
+type Soak = { db: PrismaClient; server: ReturnType<typeof spawn>; users: { id: number; sessionVersion: number; role: { kind: string } }[]; own: string; staff: string[]; drv: string[]; vid: number[]; aid: number[]; file: number[]; dir: string; want: string; src: string; log: () => string };
+/**
+ * استخدام متصل: مستخدمون يعملون معًا مع توقف قصير بين الطلبات (0.3 إلى 1.2 ثانية)، ونحو طلب من كل ستة كتابة أو رفع ملف 1MB.
+ * يسجل لكل دقيقة: الأزمنة والأخطاء وذاكرة الخادم. وفي النهاية يطابق ما قبله الخادم مع ما في القاعدة وعلى القرص.
+ */
+async function soak({ db, server, users, own, staff, drv, vid, aid, file, dir, want, src, log }: Soak) {
+  const any = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)], start = Date.now(), end = start + SOAK * 60_000;
+  const token = new Map<number, string>();
+  const bearer = async (id: number) => { if (!token.has(id)) token.set(id, await sealData({ uid: id, sv: users.find((u) => u.id === id)!.sessionVersion }, { password: SECRET, ttl: 28800 })); return { authorization: `Bearer ${token.get(id)}` }; };
+  const holders = (await db.custody.findMany({ where: { status: 'ACTIVE' }, select: { driverId: true } })).map((c) => c.driverId), staffIds = users.filter((u) => u.role.kind === 'STAFF').map((u) => u.id), ownerId = users.find((u) => u.role.kind === 'OWNER')!.id;
+  const pending = (await db.expense.findMany({ where: { status: 'PENDING', source: { not: 'FUEL_PROVIDER' } }, select: { id: true } })).map((e) => e.id);
+  const count = async () => ({ accidents: await db.accident.count(), documents: await db.vehicleDocument.count(), files: await db.attachment.count(), decided: await db.expense.count({ where: { status: { in: ['APPROVED', 'REJECTED'] } } }) });
+  const before = await count(), MB = 1024 * 1024, pad = Buffer.alloc(MB);
+  const png = new Uint8Array(Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'), pad]));
+  type Hit = { op: string; at: number; ms: number; ok: boolean; status: string };
+  const hits: Hit[] = [], accepted = { accidents: 0, documents: 0, files: 0, decided: 0 }, created: number[] = [];
+  let seq = 0;
+  const go = async (op: string, url: string, init: RequestInit, done?: (r: Response) => Promise<void> | void) => {
+    const t = performance.now(), at = Date.now();
+    try {
+      const r = await fetch(BASE + url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(30_000) });
+      if (r.ok && done) await done(r); const text = r.ok ? null : (await r.text()).slice(0, 160); if (r.ok && !r.bodyUsed) await r.arrayBuffer();
+      hits.push({ op, at, ms: performance.now() - t, ok: r.status === 200, status: r.status === 200 ? '200' : `${r.status} ${text ?? ''}` });
+    } catch (e) { hits.push({ op, at, ms: performance.now() - t, ok: false, status: `network ${e instanceof Error ? e.name : ''}` }); }
+  };
+  const form = (o: Record<string, string>, name: string) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) f.set(k, v); f.append('files', new File([png], name)); return f; };
+  const local = (msAgo: number) => new Date(Date.now() + 3 * 3600_000 - msAgo).toISOString().slice(0, 16);
+  const page = (op: string, p: string, cookie: string) => go(op, p, { headers: { cookie } });
+  const driverTurn = async () => {
+    if (Math.random() < 0.12) return go('كتابة: حادث وصورة 1MB', '/api/v1/accidents', { method: 'POST', headers: await bearer(any(holders)), body: form({ occurredAt: local(60_000), place: 'مكان اختبار', description: 'اختبار متصل', clientKey: `soak-${start}-${seq++}` }, 'p.png') }, async (r) => { accepted.accidents++; accepted.files++; created.push(((await r.json()) as { id: number }).id); });
+    return Math.random() < 0.85 ? page('قراءة: شاشة المندوب', '/driver', any(drv)) : page('قراءة: حوادث المندوب', '/driver/accidents', any(drv));
+  };
+  const staffTurn = async (owner: boolean) => {
+    const c = owner ? own : any(staff), r = Math.random();
+    if (!owner && r < 0.12) return go('كتابة: وثيقة 1MB', '/api/v1/documents', { method: 'POST', headers: await bearer(any(staffIds)), body: form({ vehicleId: String(any(vid)), type: any(['INSURANCE', 'OPERATION_CARD', 'VEHICLE_LICENSE']), expiryDate: '2027-06-30', expiryCalendar: 'GREGORIAN' }, 'd.png') }, () => { accepted.documents++; accepted.files++; });
+    if (!owner && r < 0.2 && created.length) return go('كتابة: حالة حادث', `/api/v1/accidents/${created.shift()}/status`, { method: 'POST', headers: { ...(await bearer(any(staffIds))), 'content-type': 'application/json' }, body: JSON.stringify({ status: 'REVIEW' }) });
+    if (owner && r < 0.2 && pending.length) return go('كتابة: قرار مصروف', `/api/v1/approvals/expenses/${pending.shift()}`, { method: 'POST', headers: { ...(await bearer(ownerId)), 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'approve', acknowledgeOverrun: true }) }, () => { accepted.decided++; });
+    if (r > 0.985) return page('قراءة: تصدير Excel', '/api/export?type=costs&format=xlsx', own);
+    const [op, p] = any<[string, string]>([['قراءة: قوائم', '/custody'], ['قراءة: قوائم', '/issues'], ['قراءة: قوائم', '/accidents'], ['قراءة: قوائم', '/documents'], ['قراءة: السيارات', '/vehicles'], ['قراءة: السيارات', `/vehicles?q=${1 + Math.floor(Math.random() * 300)}`], ['قراءة: ملف سيارة', `/vehicles/${any(vid)}`], ['قراءة: ملف سيارة', `/vehicles/${any(vid)}?tab=documents`], ['قراءة: حادث', `/accidents/${any(aid)}`], ['قراءة: الرئيسية', '/dashboard'], ['قراءة: مرفق', `/api/files/${any(file)}`]]);
+    return page(op, p, c);
+  };
+  // قياس الذاكرة بلا إيقاف مولّد الحمل
+  const memory: { minute: number; mb: number }[] = [];
+  const sample = () => new Promise<void>((ok) => exec(`powershell -NoProfile -Command "(Get-Process -Id ${server.pid}).WorkingSet64"`, (e, out) => { if (!e) memory.push({ minute: +((Date.now() - start) / 60_000).toFixed(2), mb: ms(Number(out.trim()) / MB) }); ok(); }));
+  const watch = (async () => { while (Date.now() < end) { await sample(); await new Promise((r) => setTimeout(r, 15_000)); } })();
+  // 70% مناديب، والبقية تشغيل ومالك واحد
+  await Promise.all(Array.from({ length: USERS }, async (_, i) => { await new Promise((r) => setTimeout(r, i * 100)); while (Date.now() < end) { await (i === 0 ? staffTurn(true) : i <= Math.floor(USERS * 0.3) ? staffTurn(false) : driverTurn()); await new Promise((r) => setTimeout(r, 300 + Math.random() * 900)); } }));
+  await watch; await sample();
+  const stat = (xs: Hit[]) => ({ requests: xs.length, p50: ms(pct(xs.map((x) => x.ms), 50)), p95: ms(pct(xs.map((x) => x.ms), 95)), p99: ms(pct(xs.map((x) => x.ms), 99)), max: ms(pct(xs.map((x) => x.ms), 100)), errors: xs.filter((x) => !x.ok).length });
+  const ops = [...new Set(hits.map((h) => h.op))].sort().map((op) => ({ op, ...stat(hits.filter((h) => h.op === op)) }));
+  const minutes = Array.from({ length: Math.ceil(SOAK) }, (_, m) => { const xs = hits.filter((h) => Math.floor((h.at - start) / 60_000) === m), w = memory.filter((x) => Math.floor(x.minute) === m).map((x) => x.mb); return { minute: m + 1, ...stat(xs), serverMB: w.length ? Math.max(...w) : null }; });
+  const errors: Record<string, number> = {}; for (const h of hits) if (!h.ok) errors[`${h.op}: ${h.status}`] = (errors[`${h.op}: ${h.status}`] ?? 0) + 1;
+  const after = await count(), delta = Object.fromEntries(Object.entries(after).map(([k, v]) => [k, v - before[k as keyof typeof before]]));
+  const added = await db.attachment.findMany({ orderBy: { id: 'desc' }, take: accepted.files, select: { storageKey: true, size: true } }), numbers = await db.accident.findMany({ select: { number: true } });
+  const missing = added.filter((f) => { try { return statSync(path.join(dir, 'storage', f.storageKey)).size !== f.size; } catch { return true; } }).length;
+  const current = await db.vehicleDocument.groupBy({ by: ['vehicleId', 'type'], where: { isCurrent: true, type: { in: ['INSURANCE', 'OPERATION_CARD', 'VEHICLE_LICENSE'] } }, _count: true });
+  const integrity = { accepted, saved: delta, match: JSON.stringify(accepted) === JSON.stringify(delta), filesMissingOnDisk: missing, uniqueAccidentNumbers: new Set(numbers.map((x) => x.number)).size === numbers.length, oneCurrentDocumentPerType: current.every((c) => c._count === 1), dbCheck: (await db.$queryRawUnsafe<{ integrity_check: string }[]>('PRAGMA integrity_check'))[0].integrity_check };
+  const serverErrors = log().split('\n').filter((l) => /error|⨯/i.test(l)).slice(0, 20), writes = hits.filter((h) => h.op.startsWith('كتابة'));
+  const out = { at: new Date(start).toISOString(), synthetic: true, dataset: JSON.parse(readFileSync(path.join(src, 'info.json'), 'utf8')).counts, machine: { cpu: os.cpus()[0].model, memoryGB: Math.round(os.totalmem() / 1073741824), os: `${os.type()} ${os.release()}`, node: process.version }, minutesRun: SOAK, virtualUsers: USERS, heapLimitMB: HEAP || null, total: stat(hits), perSecond: +(hits.length / (SOAK * 60)).toFixed(1), writes: writes.length, uploadsMB: accepted.files, errors, serverErrors, serverExited: server.exitCode, ops, minutes, memory, integrity, dbMB: +(statSync(path.join(dir, 'scale.db')).size / MB).toFixed(1) };
+  mkdirSync('test-results', { recursive: true });
+  writeFileSync(`test-results/soak-${want}${HEAP ? `-heap${HEAP}` : ''}.json`, JSON.stringify(out, null, 2));
+  console.table(ops); console.table(minutes); console.log({ total: out.total, perSecond: out.perSecond, writes: out.writes, errors, serverErrors, integrity });
+}
 
 (async () => {
   const root = '.tmp/scale', want = arg('cars', '300');
@@ -25,9 +91,10 @@ const ms = (n: number) => Math.round(n);
   copyFileSync(path.join(root, src, 'scale.db'), path.join(dir, 'scale.db'));
   cpSync(path.join(root, src, 'storage'), path.join(dir, 'storage'), { recursive: true });
   const url = `file:${path.join(dir, 'scale.db').replace(/\\/g, '/')}`;
+  execSync('npx prisma migrate deploy', { stdio: 'pipe', env: { ...process.env, DATABASE_URL: url } });
   const db = new PrismaClient({ datasources: { db: { url } } });
   const env = { ...process.env, DATABASE_URL: url, STORAGE_DIR: path.join(dir, 'storage'), SESSION_SECRET: SECRET, NODE_ENV: 'production' as const };
-  const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', String(PORT)], { env });
+  const server = spawn(process.execPath, [...(HEAP ? [`--max-old-space-size=${HEAP}`] : []), 'node_modules/next/dist/bin/next', 'start', '-p', String(PORT)], { env });
   let log = ''; server.stdout.on('data', (d) => (log += d)); server.stderr.on('data', (d) => (log += d));
   const rss = () => { try { return Number(execSync(`powershell -NoProfile -Command "(Get-Process -Id ${server.pid}).WorkingSet64"`).toString().trim()) / 1048576; } catch { return 0; } };
   try {
@@ -38,6 +105,8 @@ const ms = (n: number) => Math.round(n);
     const vid = (await db.vehicle.findMany({ select: { id: true } })).map((v) => v.id), aid = (await db.accident.findMany({ select: { id: true } })).map((a) => a.id), file = (await db.attachment.findMany({ select: { id: true }, take: 200 })).map((a) => a.id);
     const any = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
     const hit = async (p: string, c: string) => { const t = performance.now(); const r = await fetch(BASE + p, { headers: { cookie: c }, redirect: 'manual' }); const b = await r.arrayBuffer(); return { ms: performance.now() - t, ok: r.status === 200, status: r.status, kb: b.byteLength / 1024 }; };
+
+    if (SOAK) { await soak({ db, server, users, own, staff, drv, vid, aid, file, dir, want, src: path.join(root, src), log: () => log }); return; }
 
     // 1) كل صفحة وحدها، مستخدم واحد
     const pages: [string, string, string][] = [['الرئيسية', '/dashboard', own], ['المهام', '/tasks', own], ['السيارات', '/vehicles', own], ['السيارات: بحث', '/vehicles?q=25', own], ['ملف سيارة', `/vehicles/${vid[10]}`, own], ['وثائق سيارة', `/vehicles/${vid[10]}?tab=documents`, own], ['العهد', '/custody', own], ['البلاغات', '/issues', own], ['الحوادث', '/accidents', own], ['حادث', `/accidents/${aid[3]}`, own], ['الوثائق', '/documents', own], ['الوثائق: منتهية', '/documents?status=EXPIRED', own], ['العقود', '/contracts', own], ['المصاريف', '/expenses', own], ['الاعتماد', '/approvals', own], ['الوقود', '/fuel', own], ['المستخدمون', '/users', own], ['تقرير التكاليف', '/reports?type=costs', own], ['تقرير الحوادث', '/reports?type=accidents', own], ['الربط', '/integrations', own], ['المندوب: سيارتي', '/driver', drv[20]], ['تنزيل مرفق', `/api/files/${file[0]}`, own], ['Excel الوثائق', '/api/export?type=documents&format=xlsx', own], ['Excel التكاليف', '/api/export?type=costs&format=xlsx', own]];

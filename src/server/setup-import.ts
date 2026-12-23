@@ -5,6 +5,7 @@ import { prisma, type Tx } from '@/lib/db';
 import { audit } from '@/lib/audit';
 import { type Ctx, hashPassword, normalizePhone, requirePerm, tempPassword } from '@/lib/auth';
 import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
+import { isOnlineDemo } from '@/lib/online';
 import type { Perm } from '@/lib/perms';
 import { dayEndExclusive, dayStart, isDay, riyadhLocalToDate } from '@/lib/time';
 import { readTable } from './orders';
@@ -23,7 +24,8 @@ export const SETUP: Record<SetupKind, { perm: Perm; cols: readonly string[]; req
 };
 export const isSetupKind = (k: unknown): k is SetupKind => typeof k === 'string' && k in SETUP;
 export const setupKinds = (ctx: Ctx) => (Object.keys(SETUP) as SetupKind[]).filter((k) => ctx.kind !== 'DRIVER' && ctx.perms.has(SETUP[k].perm));
-export const MAX_SETUP_ROWS = 2000;
+/** نسخة العرض المستضافة موارد محدودة وزوار مشتركون، فحدّها أصغر */
+export const MAX_SETUP_ROWS = isOnlineDemo() ? 50 : 2000;
 const MAX_BYTES = 3 * 1024 * 1024;
 /** حساب مستورد لم تصدر له كلمة مرور بعد: قيمة لا تطابق أي كلمة، فلا يمكن الدخول به */
 const NO_PASSWORD = '!';
@@ -239,7 +241,7 @@ export async function discardSetup(ctx: Ctx, id: number) {
 /** حسابات مناديب مستوردة لم تصدر لها كلمة مرور */
 const waiting = (cid: number) => ({ companyId: cid, active: true, passwordHash: NO_PASSWORD, role: { kind: 'DRIVER' } });
 export const countWaiting = (ctx: Ctx) => prisma.user.count({ where: waiting(ctx.user.companyId) });
-export const PASSWORD_BATCH = 50;
+export const PASSWORD_BATCH = isOnlineDemo() ? 10 : 50;
 /**
  * يصدر كلمات مرور مؤقتة لأول دفعة من الحسابات المستوردة. تُرجع مرة واحدة ولا تُحفظ إلا بصمتها.
  * على دفعات لأن حساب البصمة مقصود أن يكون بطيئًا، ولأن الأفضل إصدارها وقت التسليم.

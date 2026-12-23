@@ -7,7 +7,7 @@
 | [01-inspection.md](01-inspection.md) | حالة المشروع قبل التعديل: الموجود، والفجوات، والمخاطر |
 | [02-changes.md](02-changes.md) | ما تغيّر، والترحيلات، وبيانات التجربة، وأوامر التشغيل |
 | [03-tests-and-load.md](03-tests-and-load.md) | نتائج الاختبارات والحمل وحدودها |
-| [04-integrations.md](04-integrations.md) | بحث المصادر الرسمية: AWL، وإدريس واعي، وبتروآب |
+| [04-integrations.md](04-integrations.md) | بحث المصادر الرسمية: AWTL، وإدريس واعي، وبتروآب |
 | [05-hosting-plan.md](05-hosting-plan.md) | ملاءمة SQLite والاستضافة، وخطة ترحيل وتراجع للمراجعة (لم تُنفّذ) |
 | [06-gaps.md](06-gaps.md) | النواقص قبل أي تجربة ببيانات فعلية |
 
