@@ -679,6 +679,18 @@ model VehicleDocument {
 
 // ---------------- الربط مع المزوّدين ----------------
 
+/// مفاتيح المزوّد مشفّرة. لا تُقرأ إلا داخل الخادم.
+model ProviderCredential {
+  id          Int      @id @default(autoincrement())
+  companyId   Int
+  provider    String
+  sealed      String
+  updatedById Int
+  updatedAt   DateTime @updatedAt
+
+  @@unique([companyId, provider])
+}
+
 model ProviderLink {
   id            Int       @id @default(autoincrement())
   companyId     Int

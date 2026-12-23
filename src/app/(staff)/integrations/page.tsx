@@ -7,10 +7,11 @@ import { fmtSar } from '@/lib/money';
 import { paging, type SP } from '@/lib/paging';
 import { EXP_STATUS, PROVIDER, SYNC_ERROR, SYNC_RESULT, lbl } from '@/lib/labels';
 import { integrationOverview, type LinkState } from '@/server/integrations/runner';
+import { credentialViews } from '@/server/integrations/credentials';
 import { Badge, Empty, Head, VCode } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
 import { Pager } from '@/components/Pager';
-import { mapVehicleAction, resolveConflictAction, syncIntegrationAction, toggleIntegrationAction, unmapVehicleAction } from '@/app/actions/fleet';
+import { clearCredentialsAction, mapVehicleAction, resolveConflictAction, saveCredentialsAction, syncIntegrationAction, toggleIntegrationAction, unmapVehicleAction } from '@/app/actions/fleet';
 
 export default async function Integrations({ searchParams }: { searchParams: Promise<SP> }) {
   const ctx = await staffCtx();
@@ -19,6 +20,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const cid = ctx.user.companyId, manage = ctx.perms.has('integrations.manage'), owner = ctx.kind === 'OWNER', canCost = ctx.perms.has('costs.view');
   const { providers, runs } = await integrationOverview(ctx);
+  const keys = owner ? await credentialViews(ctx) : null;
   const real = providers.filter((p) => !p.simulated);
   const [mapCount, unmatched, openConflicts, resolved] = await Promise.all([
     prisma.providerVehicle.count({ where: { companyId: cid } }),
@@ -56,6 +58,21 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
               {p.enabled && ctx.perms.has(p.kind === 'FUEL' ? 'fuel.sync' : 'integrations.manage') && <ActionForm action={syncIntegrationAction} submit={t('مزامنة الآن', 'Sync now')} submitClass="btn small primary" pending={t('جارٍ…', 'Running…')}><input type="hidden" name="provider" value={p.provider} /></ActionForm>}
               {manage && <ActionForm action={toggleIntegrationAction} submit={p.enabled ? t('إيقاف المزامنة', 'Stop sync') : t('تشغيل المزامنة', 'Start sync')} submitClass="btn small"><input type="hidden" name="provider" value={p.provider} /><input type="hidden" name="on" value={p.enabled ? '0' : '1'} /></ActionForm>}
             </div>}
+            {keys?.items.filter((k) => k.provider === p.provider).map((k) => { const saved = k.fields.some((f) => f.secret && f.saved); return (
+              <details className="mt-s keys" key={k.provider}>
+                <summary className="btn small">{t('مفاتيح الربط', 'API keys')} · {saved ? t('محفوظة', 'saved') : t('غير مدخلة', 'not entered')}</summary>
+                {keys.locked && <p className="notice small mt-s">{t('الحفظ مقفل في نسخة العرض لأن دخولها متاح لأكثر من شخص. يعمل في مساحة الشركة الفعلية.', 'Saving is locked in the demo because several people can sign in. It works in the real company workspace.')}</p>}
+                {k.unreadable && <p className="notice warn small mt-s">{t('تعذّرت قراءة المفاتيح المحفوظة. أدخلها من جديد.', 'Saved keys could not be read. Enter them again.')}</p>}
+                <ActionForm action={saveCredentialsAction} submit={keys.locked ? undefined : t('حفظ المفاتيح', 'Save keys')} submitClass="btn small primary" className="mt-s">
+                  <input type="hidden" name="provider" value={k.provider} />
+                  <fieldset className="stack" disabled={keys.locked}>
+                    {k.fields.map((f) => <label className="field" key={f.key}><span className="small">{locale === 'ar' ? f.ar : f.en}</span>
+                      <input key={`${f.key}-${k.updatedAt?.getTime() ?? 0}`} name={f.key} dir="ltr" type={f.secret ? 'password' : f.url ? 'url' : 'text'} autoComplete={f.secret ? 'new-password' : 'off'} spellCheck={false} maxLength={2000} defaultValue={f.value} required={f.required && !(f.secret && f.saved)} placeholder={f.secret && f.saved ? t('محفوظ. اتركه فارغًا لإبقائه', 'Saved. Leave blank to keep') : f.url ? 'https://' : undefined} /></label>)}
+                  </fieldset>
+                </ActionForm>
+                <p className="small muted mt-s">{p.state === 'NOT_READY' && saved ? t('المفاتيح محفوظة. لا يبدأ الربط حتى يكتمل المطلوب أعلاه.', 'Keys are saved. The connection starts only after the items above are complete.') : t('تُحفظ مشفّرة ولا تُعرض بعد الحفظ.', 'Stored encrypted and never shown after saving.')}</p>
+                {(saved || k.unreadable) && !keys.locked && <ActionForm action={clearCredentialsAction} submit={t('إزالة المفاتيح', 'Remove keys')} submitClass="btn small" confirm={t('إزالة المفاتيح المحفوظة وإيقاف المزامنة؟', 'Remove the saved keys and stop sync?')}><input type="hidden" name="provider" value={k.provider} /></ActionForm>}
+              </details>); })}
           </section>
         ))}
       </div>

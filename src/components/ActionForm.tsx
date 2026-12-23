@@ -21,7 +21,7 @@ export function SubmitButton({ label, pending, className = 'btn primary' }: { la
   const { pending: p } = useFormStatus();
   return (
     <button type="submit" className={className} disabled={p} aria-busy={p}>
-      {p ? pending ?? '…' : label}
+      <span className={p ? 'swap' : undefined} key={p ? 'p' : 'l'}>{p ? pending ?? '…' : label}</span>
     </button>
   );
 }

@@ -57,9 +57,10 @@ export async function updateUser(ctx: Ctx, id: number, input: { name: string; ro
     throw new DomainError('لا يمكن إزالة آخر مالك.', 'You cannot remove the last owner.');
   }
   const name = String(input.name ?? '').trim();
-  if (name.length < 2) throw new DomainError('اكتب الاسم.', 'Enter the name.');
+  if (name.length < 2 || name.length > 80) throw new DomainError('اكتب الاسم.', 'Enter the name.');
   const driverCode = input.driverCode?.trim() || null;
   if (role.kind === 'DRIVER' && !driverCode) throw new DomainError('رقم المندوب مطلوب.', 'Driver ID is required.');
+  if (driverCode && driverCode !== u.driverCode && !/^[A-Za-z0-9-]{2,20}$/.test(driverCode)) throw new DomainError('رقم المندوب: حروف إنجليزية وأرقام فقط.', 'Driver ID: letters, digits and dashes only.');
   if (driverCode && driverCode !== u.driverCode && (await prisma.user.findFirst({ where: { companyId: ctx.user.companyId, driverCode } }))) throw new DomainError('رقم المندوب مستخدم.', 'Driver ID already in use.');
   await prisma.$transaction(async (tx) => {
     await tx.user.update({ where: { id }, data: { name, roleId: role.id, driverCode, sessionVersion: u.roleId !== role.id ? { increment: 1 } : undefined } });

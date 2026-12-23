@@ -2,6 +2,7 @@ import { prisma, type Tx } from '@/lib/db';
 import { audit } from '@/lib/audit';
 import { type Ctx, requirePerm, requireOwner } from '@/lib/auth';
 import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
+import { isDay } from '@/lib/time';
 import { effectivePerms } from '@/lib/perms';
 import { notifyByPerm, notifyUsers } from './notify';
 
@@ -71,10 +72,10 @@ export async function changeStage(ctx: Ctx, id: number, stageId: number, note?: 
   if (!to) throw new NotFoundError();
   if (to.id === issue.stageId) return;
   if (to.kind === 'CANCELLED' && !note?.trim()) throw new DomainError('اكتب سبب الإلغاء.', 'Enter the cancellation reason.');
-  if (to.kind === 'CLOSED') {
+  if (to.kind === 'CLOSED' || to.kind === 'CANCELLED') {
     const pendingEst = await prisma.repairEstimate.count({ where: { issueId: id, status: 'PENDING' } });
     const pendingExp = await prisma.expense.count({ where: { issueId: id, status: { in: ['PENDING', 'RETURNED'] } } });
-    if (pendingEst || pendingExp) throw new DomainError('يوجد تقدير أو فاتورة بانتظار قرار المالك. لا يُغلق البلاغ قبلها.', 'An estimate or invoice is awaiting the owner. Close after the decision.');
+    if (pendingEst || pendingExp) throw new DomainError('يوجد تقدير أو فاتورة بانتظار قرار المالك. لا يُغلق البلاغ أو يُلغى قبلها.', 'An estimate or invoice is awaiting the owner. Close or cancel after the decision.');
   }
   await prisma.$transaction(async (tx) => {
     await tx.issue.update({ where: { id }, data: { stageId: to.id, cancelReason: to.kind === 'CANCELLED' ? note!.trim() : undefined } });
@@ -109,7 +110,7 @@ export async function updateIssueDetails(ctx: Ctx, id: number, input: { coverage
     throw new DomainError('يوجد مصروف إصلاح مسجّل على البلاغ. ارفضه أو أعده للمراجعة قبل اعتباره مشمولًا.', 'A repair expense exists on this issue. Reject it before marking as covered.');
   }
   const expectedAt = input.expectedAt?.trim() || null;
-  if (expectedAt && !/^\d{4}-\d{2}-\d{2}$/.test(expectedAt)) throw new DomainError('تاريخ غير صحيح.', 'Invalid date.');
+  if (expectedAt && !isDay(expectedAt)) throw new DomainError('تاريخ غير صحيح.', 'Invalid date.');
   await prisma.$transaction(async (tx) => {
     await tx.issue.update({ where: { id }, data: { coverage: input.coverage, repairParty: input.repairParty?.trim() || null, expectedAt } });
     if (issue.coverage !== input.coverage) await tx.issueEvent.create({ data: { issueId: id, kind: 'COVERAGE', fromVal: issue.coverage, toVal: input.coverage, byId: ctx.user.id } });
@@ -130,6 +131,7 @@ export async function addIssueNote(ctx: Ctx, id: number, note: string) {
 export async function addEstimate(ctx: Ctx, issueId: number, amount: number, note?: string) {
   requirePerm(ctx, 'expenses.create', 'issues.manage');
   const issue = await getIssueForCtx(ctx, issueId);
+  if (['CLOSED', 'CANCELLED'].includes(issue.stage.kind)) throw new DomainError('البلاغ مغلق.', 'Issue is closed.');
   if (issue.coverage === 'COVERED') throw new DomainError('الإصلاح مشمول بالعقد: يُتابع كخدمة مستحقة من مكتب التأجير بلا تكلفة إضافية.', 'Covered by the contract: no extra cost.');
   if (!Number.isInteger(amount) || amount <= 0) throw new DomainError('المبلغ مطلوب.', 'Amount is required.');
   if (await prisma.repairEstimate.count({ where: { issueId, status: 'PENDING' } })) throw new DomainError('يوجد تقدير بانتظار القرار.', 'An estimate is already pending.');

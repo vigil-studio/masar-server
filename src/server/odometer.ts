@@ -69,7 +69,7 @@ export async function correctReading(ctx: Ctx, readingId: number, value: number,
   const old = await prisma.odometerReading.findFirst({ where: { id: readingId, vehicle: { companyId: ctx.user.companyId } } });
   if (!old) throw new NotFoundError();
   if (old.supersededById) throw new DomainError('هذه القراءة مصححة مسبقًا.', 'Already corrected.');
-  if (!Number.isInteger(value) || value < 0) throw new DomainError('قراءة غير صحيحة.', 'Invalid reading.');
+  if (!Number.isInteger(value) || value < 0 || value > 2_000_000) throw new DomainError('قراءة غير صحيحة.', 'Invalid reading.');
   return prisma.$transaction(async (tx) => {
     const prev = await tx.odometerReading.findFirst({ where: { vehicleId: old.vehicleId, supersededById: null, id: { not: old.id }, at: { lte: old.at } }, orderBy: [{ at: 'desc' }, { id: 'desc' }] });
     const next = await tx.odometerReading.findFirst({ where: { vehicleId: old.vehicleId, supersededById: null, id: { not: old.id }, at: { gt: old.at } }, orderBy: [{ at: 'asc' }, { id: 'asc' }] });

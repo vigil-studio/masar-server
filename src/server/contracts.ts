@@ -67,15 +67,18 @@ export async function saveContract(ctx: Ctx, i: ContractInput) {
   };
   return prisma.$transaction(async (tx) => {
     let id = i.id;
+    if (await tx.contract.findFirst({ where: { companyId: cid, number, id: id ? { not: id } : undefined } })) throw new DomainError('رقم العقد مستخدم.', 'Contract number already exists.');
     if (id) {
       const old = await tx.contract.findFirst({ where: { id, companyId: cid }, include: { vehicles: true, services: true } });
       if (!old) throw new NotFoundError();
+      // إيجار مسجّل سابقًا يجب أن يبقى داخل مدة العقد وعلى سياراته
+      const rent = await tx.expense.findFirst({ where: { contractId: id, source: 'CONTRACT', status: { not: 'REJECTED' }, OR: [{ vehicleId: { notIn: ids } }, { serviceStart: { lt: i.startDate } }, { serviceEnd: { gt: i.endDate } }] }, include: { vehicle: true } });
+      if (rent) throw new DomainError(`يوجد إيجار مسجّل للسيارة ${rent.vehicle?.code ?? ''} يخرج عن العقد بعد هذا التعديل.`, `Recorded rent for vehicle ${rent.vehicle?.code ?? ''} would fall outside the contract after this change.`);
       await tx.contract.update({ where: { id }, data });
       await tx.contractVehicle.deleteMany({ where: { contractId: id } });
       await tx.contractService.deleteMany({ where: { contractId: id } });
       await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'contract.update', entity: 'contract', entityId: id, before: old, after: { ...data, vehicles: i.vehicles, services } });
     } else {
-      if (await tx.contract.findFirst({ where: { companyId: cid, number } })) throw new DomainError('رقم العقد مستخدم.', 'Contract number already exists.');
       const c = await tx.contract.create({ data: { ...data, companyId: cid } });
       id = c.id;
       await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'contract.create', entity: 'contract', entityId: id, after: { ...data, vehicles: i.vehicles, services } });

@@ -1,0 +1,122 @@
+import { sealData, unsealData } from 'iron-session';
+import { prisma } from '@/lib/db';
+import { audit } from '@/lib/audit';
+import { type Ctx, requireOwner } from '@/lib/auth';
+import { DomainError, NotFoundError } from '@/lib/errors';
+import type { ProviderKey } from './types';
+
+/**
+ * مفاتيح المزوّدين يدخلها المالك من صفحة الربط.
+ * - تُحفظ مشفّرة وموقّعة (iron) بمفتاح مشتق من SESSION_SECRET، ومقيّدة بالشركة والمزوّد. تغيير السر يعني إدخالها من جديد.
+ * - السر لا يعود للمتصفح أبدًا ولا يُكتب في سجل التدقيق؛ تظهر فقط حالة «محفوظ».
+ * - مغلقة في مساحة العرض: دخولها متاح لأكثر من شخص، فلا يصح أن تحمل مفتاحًا حقيقيًا.
+ */
+export type Field = { key: string; ar: string; en: string; secret?: boolean; required?: boolean; url?: boolean };
+export const CREDENTIAL_FIELDS: Partial<Record<ProviderKey, Field[]>> = {
+  PETROAPP: [
+    { key: 'baseUrl', ar: 'عنوان الخدمة الرسمي', en: 'Official service URL', required: true, url: true },
+    { key: 'username', ar: 'اسم مستخدم خدمة الويب', en: 'Web-service username', required: true },
+    { key: 'password', ar: 'كلمة مرور خدمة الويب', en: 'Web-service password', required: true, secret: true },
+    { key: 'statuses', ar: 'حالات الفاتورة المقبولة (بفواصل)', en: 'Accepted bill statuses (comma separated)' },
+  ],
+  WAIE: [
+    { key: 'apiKey', ar: 'مفتاح API', en: 'API key', required: true, secret: true },
+    { key: 'baseUrl', ar: 'عنوان الخدمة، إن وُجد', en: 'Service URL, if given', url: true },
+  ],
+  AWTL: [
+    { key: 'apiKey', ar: 'مفتاح API', en: 'API key', required: true, secret: true },
+    { key: 'username', ar: 'اسم المستخدم، إن وُجد', en: 'Username, if given' },
+    { key: 'baseUrl', ar: 'عنوان الخدمة، إن وُجد', en: 'Service URL, if given', url: true },
+  ],
+};
+export type Credentials = Record<string, string>;
+type Payload = { c: number; p: string; v: Credentials };
+
+function password() {
+  const s = process.env.SESSION_SECRET;
+  if (!s || s.length < 32) throw new Error('SESSION_SECRET must be set (32+ chars). See .env.example');
+  return `${s}:provider-credentials`;
+}
+/** عنوان عام عبر https فقط: لا عناوين داخلية ولا أرقام IP، حتى لا يُستخدم الخادم للوصول لشبكته */
+export function publicHttps(raw: string): string | null {
+  let u: URL;
+  try { u = new URL(raw); } catch { return null; }
+  const h = u.hostname.toLowerCase().replace(/\.$/, '');
+  if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) return null;
+  if (!h.includes('.') || h.includes(':') || /^[\d.]+$/.test(h) || /(^|\.)(localhost|local|internal|lan|home|arpa)$/.test(h)) return null;
+  return `${u.origin}${u.pathname}`.replace(/\/+$/, '');
+}
+
+async function open(companyId: number, provider: string, sealed: string): Promise<Credentials | null> {
+  try {
+    const d = await unsealData<Partial<Payload>>(sealed, { password: password(), ttl: 0 });
+    return d.c === companyId && d.p === provider && d.v ? d.v : null;
+  } catch { return null; }
+}
+/** للخادم فقط: يستخدمها محوّل المزوّد. version يتغير مع كل حفظ. */
+export async function loadCredentials(companyId: number, provider: ProviderKey): Promise<{ values: Credentials; version: string } | null> {
+  const row = await prisma.providerCredential.findUnique({ where: { companyId_provider: { companyId, provider } } });
+  const values = row && (await open(companyId, provider, row.sealed));
+  return values ? { values, version: `${row!.id}:${row!.updatedAt.getTime()}` } : null;
+}
+
+export type CredentialView = { provider: ProviderKey; fields: (Field & { value: string; saved: boolean })[]; updatedAt: Date | null; unreadable: boolean };
+/** ما تعرضه الصفحة للمالك: القيم غير السرية، ومن السر حالته فقط */
+export async function credentialViews(ctx: Ctx): Promise<{ locked: boolean; items: CredentialView[] }> {
+  requireOwner(ctx);
+  const companyId = ctx.user.companyId;
+  const [company, rows] = await Promise.all([prisma.company.findUniqueOrThrow({ where: { id: companyId }, select: { isDemo: true } }), prisma.providerCredential.findMany({ where: { companyId } })]);
+  const items = await Promise.all((Object.entries(CREDENTIAL_FIELDS) as [ProviderKey, Field[]][]).map(async ([provider, fields]) => {
+    const row = rows.find((r) => r.provider === provider), v = row ? await open(companyId, provider, row.sealed) : null;
+    return { provider, updatedAt: row?.updatedAt ?? null, unreadable: !!row && !v, fields: fields.map((f) => ({ ...f, value: f.secret ? '' : v?.[f.key] ?? '', saved: !!v?.[f.key] })) };
+  }));
+  return { locked: company.isDemo, items };
+}
+
+async function editable(ctx: Ctx, provider: string) {
+  requireOwner(ctx);
+  const fields = Object.hasOwn(CREDENTIAL_FIELDS, provider) ? CREDENTIAL_FIELDS[provider as ProviderKey] : undefined;
+  if (!fields) throw new NotFoundError();
+  const { isDemo } = await prisma.company.findUniqueOrThrow({ where: { id: ctx.user.companyId }, select: { isDemo: true } });
+  if (isDemo) throw new DomainError('الحفظ مقفل في نسخة العرض لأن دخولها متاح لأكثر من شخص. أدخل المفاتيح في مساحة الشركة الفعلية.', 'Saving is locked in the demo because several people can sign in. Enter keys in the real company workspace.', 'DEMO');
+  return { provider: provider as ProviderKey, fields };
+}
+
+export async function saveCredentials(ctx: Ctx, providerRaw: string, input: Record<string, unknown>) {
+  const { provider, fields } = await editable(ctx, providerRaw), companyId = ctx.user.companyId;
+  const old = (await loadCredentials(companyId, provider))?.values ?? {}, next: Credentials = {};
+  for (const f of fields) {
+    let v = String(input[f.key] ?? '').trim();
+    if (/[\u0000-\u001f\u007f]/.test(v) || v.length > 2000) throw new DomainError(`قيمة غير صحيحة: ${f.ar}.`, `Invalid value: ${f.en}.`, 'INVALID');
+    if (f.url && v) {
+      const u = publicHttps(v);
+      if (!u) throw new DomainError('العنوان يجب أن يكون رابطًا عامًا يبدأ بـ https.', 'The URL must be a public https address.', 'BAD_URL');
+      v = u;
+    }
+    if (!v && f.secret) v = old[f.key] ?? ''; // خانة السر الفارغة تعني: أبقِ المحفوظ
+    if (!v && f.required) throw new DomainError(`مطلوب: ${f.ar}.`, `Required: ${f.en}.`, 'REQUIRED');
+    if (v) next[f.key] = v;
+  }
+  // تغيير العنوان مع إبقاء السر القديم يرسله لجهة جديدة، فنطلبه من جديد
+  if (old.baseUrl && next.baseUrl !== old.baseUrl && fields.some((f) => f.secret && old[f.key] && !String(input[f.key] ?? '').trim())) {
+    throw new DomainError('تغيّر عنوان الخدمة. أدخل المفتاح من جديد.', 'The service URL changed. Enter the key again.', 'SECRET_AGAIN');
+  }
+  const changed = fields.filter((f) => old[f.key] !== next[f.key]).map((f) => f.key);
+  if (!changed.length) return;
+  const sealed = await sealData({ c: companyId, p: provider, v: next } satisfies Payload, { password: password(), ttl: 0 });
+  await prisma.$transaction(async (tx) => {
+    const row = await tx.providerCredential.upsert({ where: { companyId_provider: { companyId, provider } }, create: { companyId, provider, sealed, updatedById: ctx.user.id }, update: { sealed, updatedById: ctx.user.id } });
+    await tx.providerLink.updateMany({ where: { companyId, provider }, data: { failures: 0, nextRetryAt: null, lastErrorCode: null } });
+    await audit(tx, { companyId, actorId: ctx.user.id, action: 'integration.credentials', entity: 'integration', entityId: row.id, after: { provider, changed } });
+  });
+}
+
+export async function clearCredentials(ctx: Ctx, providerRaw: string) {
+  const { provider } = await editable(ctx, providerRaw), companyId = ctx.user.companyId;
+  await prisma.$transaction(async (tx) => {
+    const r = await tx.providerCredential.deleteMany({ where: { companyId, provider } });
+    if (!r.count) return;
+    await tx.providerLink.updateMany({ where: { companyId, provider }, data: { enabled: false } });
+    await audit(tx, { companyId, actorId: ctx.user.id, action: 'integration.credentials.clear', entity: 'integration', after: { provider } });
+  });
+}

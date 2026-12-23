@@ -8,7 +8,7 @@ process.env.MASAR_TEST_DB = TEST_DB;
 export default defineConfig({
   resolve: { alias: { '@': path.resolve(__dirname, 'src'), 'server-only': path.resolve(__dirname, 'tests/unit/empty.ts') } },
   test: {
-    include: ['tests/unit/**/*.test.ts'],
+    include: ['tests/unit/**/*.test.ts', 'tests/scenarios/**/*.test.ts'],
     globalSetup: ['tests/unit/global-setup.ts'],
     env: { DATABASE_URL: TEST_DB, STORAGE_DIR: './.tmp/test-storage', SESSION_SECRET: 'test-secret-test-secret-test-secret-123', CORS_ORIGINS: 'https://web.example.test' },
     fileParallelism: false,

@@ -14,7 +14,7 @@ const PORT = 3103, BASE = `http://localhost:${PORT}`, OUT = path.resolve('test-r
 const DB = `file:${path.resolve('.tmp/e2e', `fleet-${stamp}.db`).replace(/\\/g, '/')}`;
 let pass = 0, fail = 0;
 async function step(name: string, fn: () => Promise<string | void>) {
-  try { const d = await fn(); pass++; console.log(`✓ ${name}${d ? ` — ${d}` : ''}`); } catch (e) { fail++; console.log(`✗ ${name} — ${e instanceof Error ? e.message.slice(0, 400) : e}`); }
+  try { const d = await fn(); pass++; console.log(`✓ ${name}${d ? ` — ${d}` : ''}`); } catch (e) { fail++; console.log(`✗ ${name} — ${e instanceof Error ? e.message.slice(0, 2500) : e}`); }
 }
 function assert(c: unknown, m: string): asserts c { if (!c) throw new Error(m); }
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -123,6 +123,16 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     });
 
     const w = await open('0500000001', 'owner', 'ar');
+    await step('الجوال: أزرار بحجم الإصبع، ورد كل صفحة دون 400 جزء من الثانية، ومفاتيح API مقفلة في العرض', async () => {
+      const { page: m } = await open('0500000001', 'owner', 'ar', true), small: string[] = [], slow: string[] = [], car = await db.vehicle.findFirstOrThrow({ where: { code: '25' } });
+      for (const u of ['/', '/vehicles', `/vehicles/${car.id}`, '/expenses', '/approvals', '/issues', '/accidents', '/documents', '/custody', '/reports', '/integrations']) {
+        const r = await m.goto(BASE + u); await m.waitForLoadState('networkidle'); assert(r!.status() === 200, `${u} ${r!.status()}`);
+        const ms = await m.evaluate(() => { const n = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming; return Math.round(n.responseEnd - n.requestStart); }); if (ms > 400) slow.push(`${u} ${ms}ms`);
+        for (const x of await m.evaluate(() => [...document.querySelectorAll<HTMLElement>('main .btn, main button, main .seg a, main .tabs a, main summary, main select, .pager a')].filter((e) => e.offsetParent && e.getBoundingClientRect().height < 43.5).map((e) => `${e.className || e.tagName}:${Math.round(e.getBoundingClientRect().height)}:${e.innerText.trim().slice(0, 18)}`))) small.push(`${u} ${x}`);
+      }
+      const card = m.locator('[data-provider=PETROAPP]'); await m.goto(`${BASE}/integrations`); await card.locator('.keys > summary').click(); const lock = [await card.locator('.keys button.primary').count(), await card.locator('fieldset').evaluate((f) => (f as HTMLFieldSetElement).disabled)]; assert(lock[0] === 0 && lock[1] === true, `keys open in demo ${lock}`);
+      assert(!small.length, `small ${small.length}: ${[...new Set(small)].slice(0, 45).join(' | ')}`); assert(!slow.length, `slow: ${slow.join(', ')}`);
+    });
     await step('المالك: الوثائق والمرشحات والعدد يطابق الصفوف', async () => {
       await w.page.goto(`${BASE}/documents`); await fits(w.page, 'documents'); await shot(w.page, 'fleet-documents-ar');
       const link = w.page.locator('.flt', { hasText: 'منتهية' }), n = Number((await link.locator('b').innerText()).trim()); await link.click(); await w.page.waitForURL(/status=EXPIRED/);

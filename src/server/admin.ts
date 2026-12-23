@@ -17,7 +17,7 @@ export async function saveSetting(ctx: Ctx, key: SettingKey, value: unknown) {
   const def = SETTING_DEFAULTS[key] as unknown;
   let v: unknown;
   if (typeof def === 'number') {
-    const n = Number(value), lim = NUM_LIMITS[key];
+    const n = value == null || String(value).trim() === '' ? NaN : Number(value), lim = NUM_LIMITS[key];
     if (!Number.isInteger(n) || (lim && (n < lim[0] || n > lim[1]))) throw new DomainError(`قيمة غير مقبولة${lim ? ` (المسموح ${lim[0]}–${lim[1]})` : ''}.`, `Invalid value${lim ? ` (allowed ${lim[0]}–${lim[1]})` : ''}.`);
     v = n;
   } else {

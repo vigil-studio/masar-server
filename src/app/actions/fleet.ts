@@ -5,6 +5,7 @@ import { addAccidentFiles, addAccidentNote, assignAccident, changeAccidentStatus
 import { uploadDocument } from '@/server/documents';
 import { inspectFiles } from '@/server/files';
 import { mapVehicle, resolveConflict, runSync, setIntegrationEnabled, unmapVehicle } from '@/server/integrations/runner';
+import { CREDENTIAL_FIELDS, clearCredentials, saveCredentials } from '@/server/integrations/credentials';
 import { SYNC_ERROR } from '@/lib/labels';
 import { DomainError } from '@/lib/errors';
 import { riyadhLocalToDate } from '@/lib/time';
@@ -67,6 +68,16 @@ export async function uploadDocumentAction(_: ActionState, f: FormData): Promise
 // ---------------- الربط ----------------
 export async function toggleIntegrationAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => { const on = fd.str(f, 'on') === '1'; await setIntegrationEnabled(ctx, fd.str(f, 'provider'), on); return { message: on ? t('شُغّلت المزامنة.', 'Sync enabled.') : t('أُوقفت المزامنة. البيانات السابقة باقية.', 'Sync stopped. Existing data stays.') }; });
+}
+export async function saveCredentialsAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => {
+    const provider = fd.str(f, 'provider'), keys = new Set(Object.values(CREDENTIAL_FIELDS).flat().map((x) => x.key));
+    await saveCredentials(ctx, provider, Object.fromEntries([...keys].map((k) => [k, fd.str(f, k)])));
+    return { message: t('حُفظت المفاتيح مشفّرة.', 'Keys saved, encrypted.') };
+  });
+}
+export async function clearCredentialsAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => { await clearCredentials(ctx, fd.str(f, 'provider')); return { message: t('أُزيلت المفاتيح وأُوقفت المزامنة.', 'Keys removed and sync stopped.') }; });
 }
 export async function syncIntegrationAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => {

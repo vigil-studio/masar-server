@@ -7,7 +7,7 @@ import { computeVat } from '@/lib/money';
 import { getSetting } from '@/lib/settings';
 import { addDays, dayOf } from '@/lib/time';
 import { notifyByPerm } from '../notify';
-import { getAdapter, providersFor, windowsOf } from './registry';
+import { adapterFor, providersFor, windowsOf } from './registry';
 import { ProviderError, type Adapter, type FuelAdapter, type FuelItem, type MappedVehicle, type PositionItem, type ProviderKey, type SyncErrorCode } from './types';
 
 /**
@@ -39,7 +39,7 @@ export async function setIntegrationEnabled(ctx: Ctx, providerRaw: string, on: b
   requirePerm(ctx, 'integrations.manage');
   const cid = ctx.user.companyId, provider = await assertProvider(cid, providerRaw);
   if (on) {
-    const r = (adapter ?? getAdapter(provider)).readiness();
+    const r = (adapter ?? (await adapterFor(cid, provider))).readiness();
     if (!r.ready) throw new DomainError(`لا يمكن التشغيل قبل اكتمال: ${r.missing.map((m) => m.ar).join('، ')}.`, `Cannot start before: ${r.missing.map((m) => m.en).join(', ')}.`, 'NOT_CONNECTED');
   }
   const link = await linkOf(cid, provider);
@@ -67,7 +67,7 @@ export type SyncResult = { runId: number; result: 'OK' | 'PARTIAL' | 'FAILED'; e
 
 export async function runSync(ctx: Ctx, providerRaw: string, o: SyncOptions = {}): Promise<SyncResult> {
   const cid = ctx.user.companyId, provider = await assertProvider(cid, providerRaw);
-  const adapter = o.adapter ?? getAdapter(provider), sleep = o.sleep ?? defaultSleep;
+  const adapter = o.adapter ?? (await adapterFor(cid, provider)), sleep = o.sleep ?? defaultSleep;
   if (adapter.kind === 'FUEL') requirePerm(ctx, 'fuel.sync'); else requirePerm(ctx, 'integrations.manage');
   const link = await linkOf(cid, provider), clock = new Date();
   if (!link.enabled) throw new DomainError('المزامنة موقوفة لهذا المزوّد.', 'Sync is stopped for this provider.', 'PAUSED');
@@ -310,12 +310,12 @@ export async function integrationOverview(ctx: Ctx) {
   ]);
   return {
     runs: lastRuns,
-    providers: keys.map((provider) => {
-      const a = getAdapter(provider), ready = a.readiness(), l = links.find((x) => x.provider === provider);
+    providers: await Promise.all(keys.map(async (provider) => {
+      const a = await adapterFor(cid, provider), ready = a.readiness(), l = links.find((x) => x.provider === provider);
       const enabled = l?.enabled ?? isDemo(provider);
       const state: LinkState = !ready.ready ? 'NOT_READY' : !enabled ? 'STOPPED' : l?.lastErrorCode ? 'FAILING' : l?.lastSuccessAt ? 'OK' : 'NEVER';
       return { provider, kind: a.kind, simulated: a.simulated, state, enabled: ready.ready && enabled, missing: ready.missing, lastSuccessAt: l?.lastSuccessAt ?? null, lastErrorAt: l?.lastErrorAt ?? null, lastErrorCode: l?.lastErrorCode ?? null, nextRetryAt: l?.nextRetryAt ?? null, mapped: maps.find((m) => m.provider === provider)?._count ?? 0 };
-    }),
+    })),
   };
 }
 

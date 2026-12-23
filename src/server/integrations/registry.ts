@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db';
 import { addDays } from '@/lib/time';
 import { demoFuelAdapter } from '../fuel';
+import { loadCredentials } from './credentials';
 import { petroappAdapter } from './petroapp';
 import { ProviderError, type Adapter, type FuelAdapter, type ProviderKey, type TrackingAdapter } from './types';
 
@@ -50,6 +51,19 @@ export function getAdapter(p: ProviderKey): Adapter {
   if (p === 'DEMO' || p === 'DEMO2') return demo(p);
   if (p === 'PETROAPP') return (petro.a ??= petroappAdapter());
   return p === 'WAIE' ? waie : awtl;
+}
+const own = new Map<number, { version: string; adapter: FuelAdapter }>();
+/** محوّل المزوّد بمفاتيح الشركة المحفوظة من صفحة الربط، وإن لم توجد فمن متغيرات البيئة */
+export async function adapterFor(companyId: number, p: ProviderKey): Promise<Adapter> {
+  if (p !== 'PETROAPP') return getAdapter(p);
+  const saved = await loadCredentials(companyId, p);
+  if (!saved) return getAdapter(p);
+  const hit = own.get(companyId);
+  if (hit?.version === saved.version) return hit.adapter;
+  const { baseUrl = '', username = '', password = '', statuses = '' } = saved.values;
+  const adapter = petroappAdapter({ baseUrl, username, password, statuses: statuses.split(',').map((s) => s.trim()).filter(Boolean) });
+  own.set(companyId, { version: saved.version, adapter });
+  return adapter;
 }
 export const REAL_PROVIDERS: ProviderKey[] = ['WAIE', 'PETROAPP', 'AWTL'];
 export const DEMO_PROVIDERS: ProviderKey[] = ['DEMO', 'DEMO2'];

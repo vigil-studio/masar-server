@@ -68,8 +68,9 @@ async function validateInput(ctx: Ctx, i: ExpenseInput, existingId?: number) {
   let issueId: number | null = null, estimateId: number | null = null, overrun = false;
   if (cat.key === 'repair') {
     if (!i.issueId) throw new DomainError('فاتورة الإصلاح ترتبط ببلاغ.', 'A repair invoice must be linked to an issue.');
-    const issue = await prisma.issue.findFirst({ where: { id: i.issueId, companyId: cid } });
+    const issue = await prisma.issue.findFirst({ where: { id: i.issueId, companyId: cid }, include: { stage: true } });
     if (!issue) throw new NotFoundError();
+    if (issue.stage.kind === 'CANCELLED') throw new DomainError('البلاغ ملغى، فلا تُسجّل عليه فاتورة.', 'The issue is cancelled: no invoice can be recorded on it.');
     if (issue.coverage === 'COVERED') throw new DomainError('الإصلاح مشمول بالعقد، فلا يُسجّل تكلفة إضافية على الشركة.', 'Covered by the contract: not recorded as extra cost.');
     if (vehicleId !== issue.vehicleId) throw new DomainError('السيارة لا تطابق البلاغ.', 'Vehicle does not match the issue.');
     const est = await prisma.repairEstimate.findFirst({ where: { issueId: issue.id, status: 'APPROVED' }, orderBy: { id: 'desc' } });

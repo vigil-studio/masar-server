@@ -2,6 +2,7 @@ import { prisma, type Tx } from '@/lib/db';
 import { audit } from '@/lib/audit';
 import { type Ctx, requirePerm } from '@/lib/auth';
 import { DomainError, NotFoundError } from '@/lib/errors';
+import { todayRiyadh } from '@/lib/time';
 
 export const OP_STATUSES = ['ACTIVE', 'STOPPED', 'IN_REPAIR', 'OUT_OF_SERVICE'] as const;
 export type OpStatus = (typeof OP_STATUSES)[number];
@@ -45,6 +46,9 @@ export async function updateVehicle(ctx: Ctx, id: number, input: VehicleInput) {
   const d = validateVehicle(input);
   const dup = await prisma.vehicle.findFirst({ where: { companyId: ctx.user.companyId, id: { not: id }, OR: [{ code: d.code }, { plate: d.plate }] } });
   if (dup) throw new DomainError('الرقم الداخلي أو اللوحة مستخدمة لسيارة أخرى.', 'Internal number or plate already used.');
+  if (d.ownership === 'OWNED' && v.ownership !== 'OWNED' && (await prisma.contractVehicle.count({ where: { vehicleId: id, contract: { archived: false, endDate: { gte: todayRiyadh() } } } }))) {
+    throw new DomainError('السيارة على عقد إيجار سارٍ. أنهِ العقد أو أخرجها منه قبل تحويلها إلى مملوكة.', 'The vehicle is on a live rental contract. End it or remove the vehicle first.');
+  }
   await prisma.$transaction(async (tx) => {
     await tx.vehicle.update({ where: { id }, data: d });
     await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'vehicle.update', entity: 'vehicle', entityId: id, before: { code: v.code, plate: v.plate, make: v.make, model: v.model, year: v.year, ownership: v.ownership, notes: v.notes }, after: d });

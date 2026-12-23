@@ -119,6 +119,21 @@ function assert(c: unknown, m: string): asserts c { if (!c) throw new Error(m); 
       for (const u of ['/import', `/import/${id}`]) { await m.goto(BASE + u); await fits(m, u); assert(!/[\u0600-\u06ff]/.test((await m.locator('main h1, main h2, main th, main button').allInnerTexts()).join(' ')), `${u}: Arabic left in EN`); }
       await m.goto(`${BASE}/import`); await m.screenshot({ path: path.join(OUT, 'clean-m-import-en.png'), fullPage: true });
     });
+    await step('مفاتيح API من الجوال: تُحفظ مشفّرة، ولا تظهر بعد الحفظ، ثم تُزال', async () => {
+      const m = await open('ar', true), KEY = 'Demo-Key-Not-Real-77', card = m.locator('[data-provider=PETROAPP]');
+      await signIn(m, '0500000900', NEW_PASS); await m.goto(`${BASE}/integrations`);
+      await card.locator('.keys > summary').click(); await card.locator('input[name=baseUrl]').fill('http://localhost');
+      for (const [k, v] of [['username', 'svc'], ['password', KEY], ['statuses', '1']]) await card.locator(`input[name=${k}]`).fill(v);
+      await card.locator('.keys button.primary').click(); await card.locator('[role=alert]').waitFor(); assert((await db.providerCredential.count()) === 0, 'bad url saved');
+      await card.locator('input[name=baseUrl]').fill('https://api.provider.example'); await card.locator('input[name=password]').fill(KEY);
+      for (const [k, v] of [['username', 'svc'], ['statuses', '1']]) await card.locator(`input[name=${k}]`).fill(v);
+      await fits(m, 'integrations'); await m.screenshot({ path: path.join(OUT, 'clean-m-keys.png'), fullPage: true });
+      await card.locator('.keys button.primary').click(); await m.getByTestId('toast').waitFor();
+      await m.goto(`${BASE}/integrations`); const html = await m.content(), row = await db.providerCredential.findFirstOrThrow();
+      assert(!html.includes(KEY) && !row.sealed.includes(KEY), 'key leaked'); assert((await card.innerText()).includes('متوقف'), 'not ready after save');
+      m.on('dialog', (d) => d.accept()); await card.locator('.keys > summary').click(); await card.getByText('إزالة المفاتيح').click(); await m.getByTestId('toast').waitFor();
+      assert((await db.providerCredential.count()) === 0, 'not removed');
+    });
     await step('لا أخطاء في وحدة التحكم ولا في سجل الخادم', async () => {
       assert(!errors.length, errors.slice(0, 4).join(' | ')); const s = log.split('\n').filter((l) => /⨯|Error:/.test(l)); assert(!s.length, s.slice(0, 3).join(' | '));
     });
