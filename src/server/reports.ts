@@ -54,10 +54,12 @@ export async function buildReport(ctx: Ctx, type: ReportType, from: string, to: 
     ];
     const list = vehicles.map((v) => costs.get(v.id)!).filter(Boolean);
     const st = (s: string) => ({ OK: t('مكتمل', 'Complete'), NO_ORDERS: t('لا توجد طلبات', 'No orders'), NO_REPORT: t('لا يوجد تقرير طلبات', 'No order report'), INCOMPLETE: t('بيانات الطلبات ناقصة', 'Orders data incomplete') } as Record<string, string>)[s] ?? s;
-    const rows = list.map((c) => { const v = vMap.get(c.vehicleId)!; return [v.code, v.plate, lbl(OWNERSHIP, v.ownership, locale), c.rent, c.fuel, c.repair, c.other, c.settlements ? -c.settlements : 0, c.net, c.pending.amount, Math.round(c.downtimeMs / 3600_000), c.orders.matched, c.perOrder, st(c.orders.status)]; });
+    const rows = list.map((c) => { const v = vMap.get(c.vehicleId)!; return [v.code, v.plate, lbl(OWNERSHIP, v.ownership, locale), c.rent, c.fuel, c.repair, c.other, c.settlements ? -c.settlements : 0, c.net, c.pending.amount, Math.round(c.downtimeMs / 3600_000), c.orders.matched, c.perOrder, st(c.orders.status) + (c.orders.through && c.perOrder != null ? t(` حتى ${fmtDay(c.orders.through, 'ar')}`, ` to ${fmtDay(c.orders.through, 'en')}`) : '')]; });
     const s = sumCosts(list);
     return { ...base, columns: cols, rows, totals: [t('الإجمالي', 'Total'), '', '', s.rent, s.fuel, s.repair, s.other, s.settlements ? -s.settlements : 0, s.net, s.pending, Math.round(s.downtimeMs / 3600_000), list.reduce((a, c) => a + c.orders.matched, 0), null, ''], notes: [
       t('المعتمد فقط يدخل التكلفة. المصاريف تُنسب لفترة الخدمة وتوزّع على أيامها.', 'Only approved items count. Expenses are attributed to their service period and spread over its days.'),
+      ...(list.some((c) => c.orders.through) ? [t('الفترة لم تنتهِ: التكلفة لكل طلب محسوبة من التكلفة والطلبات حتى آخر يوم في تقارير الطلبات، وبقية الأعمدة للفترة كلها.', 'The period is still open: cost per order uses costs and orders up to the last reported day; the other columns cover the whole period.')] : []),
+      ...[...new Set(list.flatMap((c) => c.orders.notes.map((n) => (locale === 'ar' ? n.ar : n.en))))],
       t('المبالغ بالريال السعودي شاملة ضريبة القيمة المضافة. المؤشر ليس ربحًا ولا تكلفة تشغيل الشركة الكاملة.', 'Amounts in SAR including VAT. The indicator is not profit nor total company operating cost.'),
     ] };
   }

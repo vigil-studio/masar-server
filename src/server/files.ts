@@ -42,7 +42,7 @@ export type CheckedFile = Awaited<ReturnType<typeof inspectFiles>>[number];
  * يكتب الملفات بأسماء عشوائية ثم يشغّل fn داخل معاملة واحدة تحفظ السجل ومرفقاته معًا.
  * إذا فشلت المعاملة تُحذف الملفات التي كُتبت للتو، فلا يبقى سجل بلا ملف ولا ملف بلا سجل.
  */
-export async function withStoredFiles<T>(ctx: Ctx, entity: Entity, files: CheckedFile[], fn: (tx: Tx, attach: (entityId: number) => Promise<void>) => Promise<T>): Promise<T> {
+export async function withStoredFiles<T>(ctx: Ctx, entity: Entity, files: CheckedFile[], fn: (tx: Tx, attach: (entityId: number) => Promise<number | null>) => Promise<T>): Promise<T> {
   const dir = storageDir();
   if (files.length) await mkdir(dir, { recursive: true });
   const written: { key: string; f: CheckedFile }[] = [];
@@ -53,7 +53,13 @@ export async function withStoredFiles<T>(ctx: Ctx, entity: Entity, files: Checke
       written.push({ key, f });
     }
     return await prisma.$transaction((tx) => fn(tx, async (entityId) => {
-      if (written.length) await tx.attachment.createMany({ data: written.map(({ key, f }) => ({ companyId: ctx.user.companyId, entity, entityId, fileName: f.name, mime: f.mime, size: f.buf.length, storageKey: key, uploadedById: ctx.user.id })) });
+      if (!written.length) return null;
+      const made = await tx.attachment.createManyAndReturn({ data: written.map(({ key, f }) => ({ companyId: ctx.user.companyId, entity, entityId, fileName: f.name, mime: f.mime, size: f.buf.length, storageKey: key, uploadedById: ctx.user.id })), select: { id: true } });
+      const first = Math.min(...made.map((a) => a.id));
+      // مستند المصروف والتسوية يُربط بالسجل نفسه، فتعرضه القوائم وصفحة الاعتماد
+      if (entity === 'expense') await tx.expense.updateMany({ where: { id: entityId, docAttachmentId: null }, data: { docAttachmentId: first } });
+      if (entity === 'settlement') await tx.settlement.updateMany({ where: { id: entityId, docAttachmentId: null }, data: { docAttachmentId: first } });
+      return first;
     }));
   } catch (e) {
     await Promise.all(written.map(({ key }) => unlink(path.join(dir, key)).catch(() => {})));
@@ -61,18 +67,9 @@ export async function withStoredFiles<T>(ctx: Ctx, entity: Entity, files: Checke
   }
 }
 
-export async function storeFiles(ctx: Ctx, entity: Entity, entityId: number, files: Awaited<ReturnType<typeof inspectFiles>>) {
-  if (!files.length) return [];
-  const dir = storageDir();
-  await mkdir(dir, { recursive: true });
-  const ids: number[] = [];
-  for (const f of files) {
-    const key = `${randomUUID()}.${f.ext}`;
-    await writeFile(path.join(dir, key), f.buf, { flag: 'wx' });
-    const a = await prisma.attachment.create({ data: { companyId: ctx.user.companyId, entity, entityId, fileName: f.name, mime: f.mime, size: f.buf.length, storageKey: key, uploadedById: ctx.user.id } });
-    ids.push(a.id);
-  }
-  return ids;
+/** إضافة ملفات لسجل موجود */
+export async function storeFiles(ctx: Ctx, entity: Entity, entityId: number, files: CheckedFile[]) {
+  if (files.length) await withStoredFiles(ctx, entity, files, (_tx, attach) => attach(entityId));
 }
 
 /** هل يملك المستخدم الوصول للكيان المرتبط بالمرفق؟ */

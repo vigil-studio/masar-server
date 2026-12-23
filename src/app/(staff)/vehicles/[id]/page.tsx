@@ -123,11 +123,16 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
                   <span className="sr-only">{t('تكلفة السيارة لكل طلب، قبل أجور المناديب، شامل الضريبة', 'Vehicle cost per order, before driver wages, incl. VAT')}</span>
                   <div><span>{t('صافي التكلفة', 'Net cost')}</span><b><Num>{fmtSar(cost.net, locale, false)}</Num><small>{t('ر.س', 'SAR')}</small></b></div>
                   <div><span>{t('الطلبات المطابقة', 'Matched orders')}</span><b>{N.format(cost.orders.matched)}</b></div>
-                  <div><span>{t('التكلفة لكل طلب', 'Cost per order')}</span>{cost.orders.status === 'OK' && cost.perOrder != null ? <b><Num>{fmtSar(cost.perOrder, locale, false)}</Num><small>{t('ر.س', 'SAR')}</small></b> : <em>{t('غير متاحة', 'Not available')}</em>}</div>
+                  <div><span>{t('التكلفة لكل طلب', 'Cost per order')}{cost.perOrder != null && cost.orders.through && <>{' '}{t(`حتى ${fmtDay(cost.orders.through, 'ar')}`, `to ${fmtDay(cost.orders.through, 'en')}`)}</>}</span>{cost.orders.status === 'OK' && cost.perOrder != null ? <b><Num>{fmtSar(cost.perOrder, locale, false)}</Num><small>{t('ر.س', 'SAR')}</small></b> : <em>{t('غير متاحة', 'Not available')}</em>}</div>
                 </div>
                 {cost.perOrder == null && (
                   <div className="fin-why"><Info size={15} strokeWidth={1.75} className="ic" aria-hidden="true" /><div><b>{lbl(ORDERS_STATUS, cost.orders.status, locale)}</b>
                     {cost.orders.reasons.length > 0 && <ul>{cost.orders.reasons.map((r, i) => <li key={i}>{locale === 'ar' ? r.ar : r.en}</li>)}</ul>}</div></div>
+                )}
+                {cost.perOrder != null && (cost.orders.through || cost.orders.notes.length > 0) && (
+                  <div className="fin-why" data-testid="order-notes"><Info size={15} strokeWidth={1.75} className="ic" aria-hidden="true" /><div>
+                    {cost.orders.through && <span>{t(`الفترة لم تنتهِ. حُسبت التكلفة لكل طلب من ${fmtSar(cost.orders.net, 'ar')} حتى ${fmtDay(cost.orders.through, 'ar')}، وهو آخر يوم في التقارير.`, `The period is still open. Cost per order uses ${fmtSar(cost.orders.net, 'en')} up to ${fmtDay(cost.orders.through, 'en')}, the last reported day.`)}</span>}
+                    {cost.orders.notes.length > 0 && <ul>{cost.orders.notes.map((r, i) => <li key={i}>{locale === 'ar' ? r.ar : r.en}</li>)}</ul>}</div></div>
                 )}
                 <CostChart s={cost} net={cost.net} locale={locale} t={t} href={tabHref('expenses')} />
                 <p className="px-note">{t(`المصاريف المعتمدة في ${periodLabel(from, to, 'ar')}، شامل الضريبة، قبل أجور المناديب. ليست ربحًا ولا وفرًا.`, `Approved expenses in ${periodLabel(from, to, 'en')}, VAT included, before driver pay. Not profit or savings.`)}</p>

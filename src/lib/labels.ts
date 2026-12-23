@@ -50,7 +50,7 @@ export const DOC_STATUS: Record<string, L> = {
   NO_EXPIRY: m('تاريخ الانتهاء غير مسجّل', 'Expiry date not recorded', 'info'), MISSING: m('غير مرفوعة', 'Not uploaded', 'info'),
 };
 export const PROVIDER: Record<string, L> = {
-  WAIE: m('إدريس — نظام واعي', 'Aldrees — WAIE'), PETROAPP: m('بتروآب', 'PetroApp'), AWL: m('AWL — التتبّع', 'AWL — tracking'),
+  WAIE: m('إدريس — نظام واعي', 'Aldrees — WAIE'), PETROAPP: m('بتروآب', 'PetroApp'), AWTL: m('AWTL — التتبّع', 'AWTL — tracking'),
   DEMO: m('مزوّد وقود تجريبي (أ)', 'Demo fuel provider (A)'), DEMO2: m('مزوّد وقود تجريبي (ب)', 'Demo fuel provider (B)'), DEMO_TRACK: m('تتبّع تجريبي', 'Demo tracking'),
 };
 export const SYNC_RESULT: Record<string, L> = { RUNNING: m('جارية', 'Running', 'info'), OK: m('نجحت', 'Succeeded', 'ok'), PARTIAL: m('نجحت مع ملاحظات', 'Succeeded with notes', 'warn'), FAILED: m('فشلت', 'Failed', 'bad') };

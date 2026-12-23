@@ -317,7 +317,7 @@ export async function seedDemo(db: PrismaClient, opts: { fixedPasswords?: boolea
   await db.settlement.create({ data: { companyId: cid, vehicleId: v25.id, kind: 'REFUND', source: 'مكتب تأجير تجريبي (ب)', reason: 'استرداد جزء من الإيجار عن فترة الحادث', serviceStart: '2026-12-16', serviceEnd: '2026-12-20', amount: SAR(200), status: 'PENDING', createdById: uOps.id, createdAt: T('2026-12-20 10:00') } });
 
   // ---- تقارير الطلبات
-  const imp = async (sourceName: string, fileName: string, start: string, end: string, rows: { kind: 'SINGLE' | 'DAILY'; orderRef?: string; at?: string; day?: string; code: string; count: number }[], errors: { row: number; ar: string; en: string }[] = []) => {
+  const imp = async (sourceName: string, fileName: string, start: string, end: string, rows: { kind: 'SINGLE' | 'DAILY'; orderRef?: string; at?: string; day?: string; code: string; count: number }[], errors: { row: number; ar: string; en: string; code: string | null; day: string | null }[] = []) => {
     const b = await db.orderImport.create({ data: { companyId: cid, sourceName, fileName, fileHash: 'seed-' + fileName, periodStart: start, periodEnd: end, status: 'COMMITTED', totalRows: rows.length + errors.length, validRows: rows.length, errorRows: errors.length, conflictRows: 0, errors: JSON.stringify({ errors, conflicts: [] }), createdById: uOps.id, createdAt: T(`${end} 23:00`), committedAt: T(`${end} 23:05`) } });
     await db.orderRow.createMany({ data: rows.map((r) => ({ companyId: cid, importId: b.id, kind: r.kind, sourceName, orderRef: r.orderRef ?? null, orderAt: r.at ? T(r.at) : null, day: r.day ?? r.at!.slice(0, 10), driverCode: r.code, count: r.count, committed: true })) });
   };
@@ -343,7 +343,7 @@ export async function seedDemo(db: PrismaClient, opts: { fixedPasswords?: boolea
     if (k <= 2) dec.push({ kind: 'DAILY', day, code: 'D-1021', count: 8 });
     if (k >= 2 && k <= 16) dec.push({ kind: 'DAILY', day, code: 'D-1023', count: 10 });
   }
-  await imp('تطبيق التوصيل (تجريبي)', 'orders-2026-12-01-20.csv', '2026-12-01', '2026-12-20', dec, [{ row: 999, ar: 'رقم المندوب D-9999 غير مسجل في المنصة.', en: 'driver_code D-9999 is not registered.' }]);
+  await imp('تطبيق التوصيل (تجريبي)', 'orders-2026-12-01-20.csv', '2026-12-01', '2026-12-20', dec, [{ row: 999, ar: 'رقم المندوب D-9999 غير مسجل في المنصة.', en: 'driver_code D-9999 is not registered.', code: 'D-9999', day: '2026-12-18' }]);
   await db.dataSource.updateMany({ where: { companyId: cid, key: 'orders' }, data: { lastSyncAt: T('2026-12-20 23:05'), note: 'تطبيق التوصيل (تجريبي)' } });
 
   // ---- تنبيهات داخلية

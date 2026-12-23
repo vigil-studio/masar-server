@@ -68,8 +68,9 @@ describe('المطابقة واكتمال البيانات', () => {
     expect(c.orders.status).toBe('NO_REPORT');
     expect(c.perOrder).toBeNull();
   });
-  it('فترة يغطيها التقرير جزئيًا أو فيها صفوف مرفوضة = بيانات غير كافية', async () => {
-    const c = await cost('12', '2026-12-01', '2026-12-31');
+  it('شهر انتهى ويغطيه التقرير جزئيًا = بيانات غير كافية', async () => {
+    const v = await vehicle('12');
+    const c = (await computeCosts(await cid(), '2026-12-01', '2026-12-31', [v.id], new Date('2027-01-05T09:00:00Z'))).get(v.id)!;
     expect(c.orders.status).toBe('INCOMPLETE');
     expect(c.perOrder).toBeNull();
   });

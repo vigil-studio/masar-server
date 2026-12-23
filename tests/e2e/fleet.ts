@@ -131,7 +131,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     });
     await step('المالك: الربط يوضح أن المزوّدين غير مربوطين، والمحاكاة موسومة', async () => {
       await w.page.goto(`${BASE}/integrations`); await fits(w.page, 'integrations'); await shot(w.page, 'fleet-integrations-ar');
-      for (const p of ['WAIE', 'PETROAPP', 'AWL']) { const c = w.page.locator(`[data-provider=${p}]`); assert((await c.innerText()).includes('غير مربوط') && (await c.locator('button').count()) === 0, p); }
+      for (const p of ['WAIE', 'PETROAPP', 'AWTL']) { const c = w.page.locator(`[data-provider=${p}]`); assert((await c.innerText()).includes('غير مربوط') && (await c.locator('button').count()) === 0, p); }
       assert((await w.page.locator('[data-provider=DEMO]').innerText()).includes('محاكاة'), 'label');
     });
     await step('المالك: تعارض وقود بين مصدرين تجريبيين يُحسم يدويًا ولا يُعتمد قبله', async () => {

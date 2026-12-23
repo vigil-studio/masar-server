@@ -30,7 +30,7 @@ export async function me(ctx: Ctx) {
 
 function costJson(c: VehicleCost | undefined) {
   if (!c) return null;
-  return { rent: c.rent, fuel: c.fuel, repair: c.repair, other: c.other, settlements: c.settlements, net: c.net, pending: c.pending, perOrder: c.perOrder, orders: { status: c.orders.status, matched: c.orders.matched, reasons: c.orders.reasons } };
+  return { rent: c.rent, fuel: c.fuel, repair: c.repair, other: c.other, settlements: c.settlements, net: c.net, pending: c.pending, perOrder: c.perOrder, orders: { status: c.orders.status, matched: c.orders.matched, reasons: c.orders.reasons, notes: c.orders.notes, through: c.orders.through, net: c.orders.net } };
 }
 
 export async function dashboard(ctx: Ctx, url: URL) {

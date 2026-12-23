@@ -1,9 +1,11 @@
 import { prisma } from '@/lib/db';
 import { dayShare } from '@/lib/money';
-import { addDays, daysInclusive, dayStart, dayEndExclusive, maxDay, minDay, overlapMs } from '@/lib/time';
+import { addDays, dayOf, daysInclusive, dayStart, dayEndExclusive, maxDay, minDay, overlapMs, todayRiyadh } from '@/lib/time';
 import { loadSpans, matchDaily, matchSingle, vehiclesOnDay } from './matching';
+import { parseRejected, rejectedImpact } from './rejected';
 
 export type OrdersStatus = 'OK' | 'NO_ORDERS' | 'NO_REPORT' | 'INCOMPLETE';
+type Msg = { ar: string; en: string };
 export type VehicleCost = {
   vehicleId: number;
   rent: number; fuel: number; repair: number; other: number;
@@ -12,7 +14,15 @@ export type VehicleCost = {
   pending: { count: number; amount: number };
   returned: { count: number; amount: number };
   downtimeMs: number;
-  orders: { status: OrdersStatus; matched: number; reasons: { ar: string; en: string }[]; uncoveredDays: number; ambiguousRows: number };
+  orders: {
+    status: OrdersStatus; matched: number; reasons: Msg[]; uncoveredDays: number; ambiguousRows: number; rejectedRows: number;
+    /** ملاحظات لا تمنع الحساب، مثل صف مرفوض لا يُعرف مندوبه */
+    notes: Msg[];
+    /** فترة لم تنتهِ بعد: آخر يوم دخل حساب التكلفة لكل طلب. وnull إذا حُسبت الفترة كاملة */
+    through: string | null;
+    /** صافي التكلفة المقابل للطلبات المحسوبة (حتى through إن وُجد) */
+    net: number;
+  };
   perOrder: number | null; // هللة لكل طلب
 };
 
@@ -30,17 +40,18 @@ function shareInPeriod(total: number, sStart: string, sEnd: string, from: string
  * يحسب تكلفة السيارات في فترة. المعتمد فقط يدخل الحساب.
  * المصاريف تُنسب لفترة الخدمة وتوزّع على أيامها؛ التسويات المعتمدة تُخصم.
  */
-export async function computeCosts(companyId: number, from: string, to: string, vehicleIds?: number[]): Promise<Map<number, VehicleCost>> {
+export async function computeCosts(companyId: number, from: string, to: string, vehicleIds?: number[], now = new Date()): Promise<Map<number, VehicleCost>> {
   const vehicles = await prisma.vehicle.findMany({ where: { companyId, ...(vehicleIds ? { id: { in: vehicleIds } } : {}) }, select: { id: true } });
   const map = new Map<number, VehicleCost>();
   for (const v of vehicles) {
     map.set(v.id, {
       vehicleId: v.id, rent: 0, fuel: 0, repair: 0, other: 0, expenses: 0, settlements: 0, net: 0, byCategory: {},
       pending: { count: 0, amount: 0 }, returned: { count: 0, amount: 0 }, downtimeMs: 0,
-      orders: { status: 'NO_REPORT', matched: 0, reasons: [], uncoveredDays: 0, ambiguousRows: 0 }, perOrder: null,
+      orders: { status: 'NO_REPORT', matched: 0, reasons: [], uncoveredDays: 0, ambiguousRows: 0, rejectedRows: 0, notes: [], through: null, net: 0 }, perOrder: null,
     });
   }
   const ids = [...map.keys()];
+  const cov = await loadCoverage(companyId, from, to, now);
   const overlapWhere = { serviceStart: { lte: to }, serviceEnd: { gte: from } };
   // الأعمدة المطلوبة فقط: الأسطول الكبير فيه آلاف المصاريف في الشهر. المشترك وحده يحتاج توزيعه.
   const cols = { id: true, vehicleId: true, total: true, serviceStart: true, serviceEnd: true, status: true, categoryId: true } as const;
@@ -62,6 +73,7 @@ export async function computeCosts(companyId: number, from: string, to: string, 
         c.byCategory[key] = (c.byCategory[key] ?? 0) + amt;
         if (key === 'rent') c.rent += amt; else if (key === 'fuel') c.fuel += amt; else if (key === 'repair') c.repair += amt; else c.other += amt;
         c.expenses += amt;
+        c.orders.net += cov.end === to ? amt : shareInPeriod(p.total, e.serviceStart, e.serviceEnd, from, cov.end);
       } else if (e.status === 'PENDING') {
         c.pending.count++; c.pending.amount += amt;
       } else if (e.status === 'RETURNED') {
@@ -73,29 +85,39 @@ export async function computeCosts(companyId: number, from: string, to: string, 
   for (const s of settlements) {
     const c = map.get(s.vehicleId)!;
     c.settlements += shareInPeriod(s.amount, s.serviceStart, s.serviceEnd, from, to);
+    c.orders.net -= shareInPeriod(s.amount, s.serviceStart, s.serviceEnd, from, cov.end);
   }
   const pStart = dayStart(from), pEnd = dayEndExclusive(to);
   const downs = await prisma.downtime.findMany({ where: { vehicleId: { in: ids }, startAt: { lt: pEnd }, OR: [{ endAt: null }, { endAt: { gt: pStart } }] } });
-  const now = new Date();
   for (const d of downs) map.get(d.vehicleId)!.downtimeMs += overlapMs(d.startAt, d.endAt ?? now, pStart, pEnd < now ? pEnd : now);
   for (const c of map.values()) c.net = c.expenses - c.settlements;
 
-  await computeOrders(companyId, from, to, map);
+  await computeOrders(companyId, from, cov, map);
   return map;
 }
 
-/** حالة تقارير الطلبات ومؤشر التكلفة لكل طلب */
-async function computeOrders(companyId: number, from: string, to: string, map: Map<number, VehicleCost>) {
-  const imports = await prisma.orderImport.findMany({ where: { companyId, status: 'COMMITTED', periodStart: { lte: to }, periodEnd: { gte: from } } });
-  // الأيام المغطاة بتقارير مستوردة
+type Coverage = Awaited<ReturnType<typeof loadCoverage>>;
+/**
+ * الأيام التي تغطيها التقارير المعتمدة. الفترة التي لم تنتهِ (مثل الشهر الجاري) تُحسب حتى آخر يوم مغطى،
+ * فلا توصف بالنقص لمجرد أن أيامها القادمة لم تأتِ بعد. أما يوم ناقص في وسطها فنقص حقيقي.
+ */
+async function loadCoverage(companyId: number, from: string, to: string, now: Date) {
+  const imports = await prisma.orderImport.findMany({ where: { companyId, status: 'COMMITTED', periodStart: { lte: to }, periodEnd: { gte: from } }, select: { id: true, sourceName: true, periodStart: true, periodEnd: true, createdAt: true, errorRows: true, errors: true } });
+  const today = todayRiyadh(now), open = to >= today, lastPast = minDay(to, addDays(today, -1));
   const covered = new Set<string>();
-  let rejectedInPeriod = 0;
   for (const im of imports) {
-    for (let d = maxDay(im.periodStart, from); d <= minDay(im.periodEnd, to); d = addDays(d, 1)) covered.add(d);
-    rejectedInPeriod += im.errorRows;
+    // التقرير لا يغطي أيامًا بعد يوم رفعه، حتى لو كُتبت له فترة أطول
+    for (let d = maxDay(im.periodStart, from), e = minDay(minDay(im.periodEnd, dayOf(im.createdAt)), to); d <= e; d = addDays(d, 1)) covered.add(d);
   }
-  const totalDays = daysInclusive(from, to);
-  const uncovered = totalDays - covered.size;
+  const last = [...covered].sort().at(-1) ?? null;
+  const end = open && last ? last : to;
+  const uncovered = last ? daysInclusive(from, end) - covered.size : 0;
+  return { imports, open, last, end, uncovered, tail: open && last && last < lastPast ? daysInclusive(last, lastPast) - 1 : 0 };
+}
+
+/** حالة تقارير الطلبات ومؤشر التكلفة لكل طلب */
+async function computeOrders(companyId: number, from: string, cov: Coverage, map: Map<number, VehicleCost>) {
+  const to = cov.end;
   const drivers = await prisma.user.findMany({ where: { companyId, driverCode: { not: null } }, select: { id: true, driverCode: true } });
   const byCode = new Map(drivers.map((d) => [d.driverCode!, d.id]));
   const spans = await loadSpans(companyId);
@@ -111,21 +133,31 @@ async function computeOrders(companyId: number, from: string, to: string, map: M
     if (m.vehicleId != null) matched.set(m.vehicleId, (matched.get(m.vehicleId) ?? 0) + r.count);
     else for (const vid of vehiclesOnDay(s, r.day)) ambiguous.set(vid, (ambiguous.get(vid) ?? 0) + 1);
   }
+  const batches = cov.imports.filter((i) => i.errorRows > 0).map((i) => ({ ...i, errors: parseRejected(i.errors) }));
+  const span = batches.length ? { gte: batches.map((b) => b.periodStart).sort()[0], lte: batches.map((b) => b.periodEnd).sort().at(-1)! } : null;
+  const done = span ? await prisma.orderRow.findMany({ where: { companyId, committed: true, day: span, sourceName: { in: [...new Set(batches.map((b) => b.sourceName))] } }, select: { importId: true, sourceName: true, kind: true, orderRef: true, day: true, driverCode: true, count: true } }) : [];
+  const rejected = rejectedImpact(batches, done, byCode, spans, from, to);
   for (const c of map.values()) {
     const o = c.orders;
     o.matched = matched.get(c.vehicleId) ?? 0;
-    o.uncoveredDays = uncovered;
+    o.uncoveredDays = cov.uncovered;
     o.ambiguousRows = ambiguous.get(c.vehicleId) ?? 0;
-    if (covered.size === 0) {
+    o.rejectedRows = rejected.perVehicle.get(c.vehicleId) ?? 0;
+    if (!cov.last) {
       o.status = 'NO_REPORT';
       o.reasons.push({ ar: 'لا يوجد تقرير طلبات مستورد لهذه الفترة.', en: 'No order report imported for this period.' });
     } else {
-      if (uncovered > 0) o.reasons.push({ ar: `تقارير الطلبات لا تغطي ${uncovered} يوم من الفترة.`, en: `Order reports do not cover ${uncovered} day(s) of the period.` });
+      o.through = cov.open ? cov.last : null;
+      if (cov.uncovered > 0) o.reasons.push(cov.open
+        ? { ar: `تقارير الطلبات حتى ${cov.last} ينقصها ${cov.uncovered} يوم.`, en: `Order reports up to ${cov.last} are missing ${cov.uncovered} day(s).` }
+        : { ar: `تقارير الطلبات لا تغطي ${cov.uncovered} يوم من الفترة.`, en: `Order reports do not cover ${cov.uncovered} day(s) of the period.` });
       if (o.ambiguousRows > 0) o.reasons.push({ ar: `${o.ambiguousRows} صف طلبات لم يُطابق لمندوب استخدم هذه السيارة (مثل استخدام سيارتين في اليوم).`, en: `${o.ambiguousRows} order row(s) could not be matched for a driver who used this vehicle (e.g. two vehicles in a day).` });
-      if (rejectedInPeriod > 0) o.reasons.push({ ar: `${rejectedInPeriod} صف مرفوض في تقارير الفترة لم يُستورد.`, en: `${rejectedInPeriod} rejected row(s) in this period's reports were not imported.` });
+      if (o.rejectedRows > 0) o.reasons.push({ ar: `${o.rejectedRows} صف مرفوض يخص مندوبًا استخدم هذه السيارة ولم يُستورد بديله.`, en: `${o.rejectedRows} rejected row(s) belong to a driver who used this vehicle and have not been re-imported.` });
+      if (cov.tail > 0) o.notes.push({ ar: `لا يوجد تقرير بعد ${cov.last}: ${cov.tail} يوم مضى لم يدخل الحساب.`, en: `No report after ${cov.last}: ${cov.tail} past day(s) are not included.` });
+      if (rejected.unattributed > 0) o.notes.push({ ar: `${rejected.unattributed} صف مرفوض لا يُعرف مندوبه، فلم يُنسب لأي سيارة. راجع الدفعة ${rejected.batchIds.map((i) => `#${i}`).join('، ')}.`, en: `${rejected.unattributed} rejected row(s) have no known driver and were not attributed to any vehicle. See batch ${rejected.batchIds.map((i) => `#${i}`).join(', ')}.` });
       o.status = o.reasons.length ? 'INCOMPLETE' : o.matched === 0 ? 'NO_ORDERS' : 'OK';
     }
-    c.perOrder = o.status === 'OK' ? Math.round(c.net / o.matched) : null;
+    c.perOrder = o.status === 'OK' ? Math.round(o.net / o.matched) : null;
   }
 }
 

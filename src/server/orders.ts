@@ -6,8 +6,9 @@ import { prisma } from '@/lib/db';
 import { audit } from '@/lib/audit';
 import { type Ctx, requirePerm } from '@/lib/auth';
 import { DomainError, NotFoundError } from '@/lib/errors';
-import { isDay, riyadhLocalToDate, dayOf } from '@/lib/time';
+import { isDay, riyadhLocalToDate, dayOf, todayRiyadh } from '@/lib/time';
 import { loadSpans, matchDaily, matchSingle } from './matching';
+import type { RejectedRow } from './rejected';
 
 export const TEMPLATE_COLUMNS = ['row_type', 'order_id', 'order_datetime', 'date', 'driver_code', 'orders_count'] as const;
 export type RowError = { row: number; ar: string; en: string };
@@ -128,18 +129,23 @@ export function parseCsv(text: string): string[][] {
 
 /** التحقق من الصفوف: الأنواع والأرقام والتواريخ والتكرار داخل الملف */
 export function validateRows(table: string[][], periodStart: string, periodEnd: string, knownCodes: Set<string>) {
-  const errors: RowError[] = [];
+  const errors: RejectedRow[] = [];
   const rows: Parsed[] = [];
   if (!table.length) throw new DomainError('الملف فارغ.', 'The file is empty.');
   const header = table[0].map((h) => h.toLowerCase().replace(/^﻿/, ''));
   if (TEMPLATE_COLUMNS.some((c, k) => header[k] !== c)) throw new DomainError(`عناوين الأعمدة لا تطابق القالب: ${TEMPLATE_COLUMNS.join(', ')}`, `Column headers do not match the template: ${TEMPLATE_COLUMNS.join(', ')}`);
   const seen = new Set<string>();
+  const daily = new Map<string, Parsed>();
   for (let k = 1; k < table.length; k++) {
     const r = table[k];
     const n = k + 1;
     const [typeRaw, orderId, dt, dateRaw, code, countRaw] = r.map((x) => (x ?? '').trim());
     const type = typeRaw.toLowerCase();
-    const err = (ar: string, en: string) => errors.push({ row: n, ar, en });
+    const kind = type === 'single' ? 'SINGLE' as const : type === 'daily' ? 'DAILY' as const : null;
+    const atRaw = kind !== 'DAILY' ? riyadhLocalToDate(dt ?? '') : null;
+    // نحفظ مندوب الصف ويومه مع سبب الرفض، حتى يقتصر أثره على السيارات المعنية
+    const meta = { code: code || null, day: atRaw ? dayOf(atRaw) : kind !== 'SINGLE' && isDay(dateRaw) ? dateRaw : null, kind, ref: kind !== 'DAILY' && orderId ? orderId : null, count: kind === 'DAILY' && /^\d+$/.test(countRaw ?? '') ? Number(countRaw) : null };
+    const err = (ar: string, en: string) => errors.push({ row: n, ar, en, ...meta });
     if (!code) { err('رقم المندوب فارغ.', 'driver_code is empty.'); continue; }
     if (!knownCodes.has(code)) { err(`رقم المندوب ${code} غير مسجل في المنصة.`, `driver_code ${code} is not registered.`); continue; }
     if (type === 'single') {
@@ -157,9 +163,16 @@ export function validateRows(table: string[][], periodStart: string, periodEnd: 
       if (dateRaw < periodStart || dateRaw > periodEnd) { err('التاريخ خارج فترة التقرير.', 'Date is outside the report period.'); continue; }
       if (!/^\d+$/.test(countRaw) || Number(countRaw) > 2000) { err('عدد الطلبات يجب أن يكون رقمًا صحيحًا (0 أو أكثر).', 'orders_count must be a whole number (0 or more).'); continue; }
       const key = `D:${dateRaw}:${code}`;
-      if (seen.has(key)) { err(`إجمالي يومي مكرر للمندوب ${code} في ${dateRaw}.`, `Duplicate daily total for ${code} on ${dateRaw}.`); continue; }
-      seen.add(key);
-      rows.push({ row: n, kind: 'DAILY', orderRef: null, orderAt: null, day: dateRaw, driverCode: code, count: Number(countRaw) });
+      const first = daily.get(key);
+      if (first) {
+        err(`إجمالي يومي مكرر للمندوب ${code} في ${dateRaw}.`, `Duplicate daily total for ${code} on ${dateRaw}.`);
+        // رقمان مختلفان لليوم نفسه: لا نختار أحدهما، فيُرفض الاثنان حتى يُصحّح الملف
+        if (first.count !== Number(countRaw) && !errors.some((e) => e.row === first.row)) errors.push({ row: first.row, ar: `للمندوب ${code} إجماليان مختلفان في ${dateRaw}.`, en: `Two different daily totals for ${code} on ${dateRaw}.`, ...meta, count: first.count });
+        continue;
+      }
+      const p: Parsed = { row: n, kind: 'DAILY', orderRef: null, orderAt: null, day: dateRaw, driverCode: code, count: Number(countRaw) };
+      daily.set(key, p);
+      rows.push(p);
     } else {
       err('نوع الصف يجب أن يكون single أو daily.', 'row_type must be single or daily.');
     }
@@ -167,7 +180,7 @@ export function validateRows(table: string[][], periodStart: string, periodEnd: 
   // لا نخلط النوعين لنفس المندوب في نفس اليوم (يسبب ازدواجًا)
   const singleDays = new Set(rows.filter((r) => r.kind === 'SINGLE').map((r) => `${r.driverCode}:${r.day}`));
   for (const r of rows.filter((x) => x.kind === 'DAILY')) {
-    if (singleDays.has(`${r.driverCode}:${r.day}`)) errors.push({ row: r.row, ar: 'يوجد إجمالي يومي وطلبات مفردة لنفس المندوب واليوم.', en: 'Daily total and single orders for the same driver and day.' });
+    if (singleDays.has(`${r.driverCode}:${r.day}`)) errors.push({ row: r.row, ar: 'يوجد إجمالي يومي وطلبات مفردة لنفس المندوب واليوم.', en: 'Daily total and single orders for the same driver and day.', code: r.driverCode, day: r.day, kind: 'DAILY', ref: null, count: r.count });
   }
   const bad = new Set(errors.map((e) => e.row));
   return { rows: rows.filter((r) => !bad.has(r.row)), errors };
@@ -180,10 +193,14 @@ export async function previewImport(ctx: Ctx, input: { sourceName: string; perio
   const sourceName = input.sourceName?.trim();
   if (!sourceName || sourceName.length > 60) throw new DomainError('اكتب اسم مصدر التقرير (مثل: تطبيق التوصيل).', 'Enter the report source name.');
   if (!isDay(input.periodStart) || !isDay(input.periodEnd) || input.periodStart > input.periodEnd) throw new DomainError('فترة التقرير غير صحيحة.', 'Invalid report period.');
+  if (input.periodEnd > todayRiyadh()) throw new DomainError('نهاية فترة التقرير في المستقبل. اختر آخر يوم يغطيه التقرير فعلًا.', 'The report period ends in the future. Choose the last day the report actually covers.');
   if (input.buf.length > 5 * 1024 * 1024) throw new DomainError('الملف أكبر من 5 ميجابايت.', 'File is larger than 5 MB.');
-  const fileHash = createHash('sha256').update(input.buf).digest('hex');
-  const dupFile = await prisma.orderImport.findFirst({ where: { companyId: cid, fileHash, status: 'COMMITTED' } });
-  if (dupFile) throw new DomainError(`هذا الملف مستورد مسبقًا (دفعة رقم ${dupFile.id}).`, `This file was already imported (batch ${dupFile.id}).`, 'DUPLICATE');
+  const hash = createHash('sha256').update(input.buf).digest('hex');
+  const same = await prisma.orderImport.findMany({ where: { companyId: cid, fileHash: { startsWith: hash }, status: 'COMMITTED' }, orderBy: { id: 'asc' } });
+  const dupFile = same.at(-1);
+  // ملف سبق وفيه صفوف مرفوضة يُقبل ثانية (مثلًا بعد تسجيل مندوب كان ناقصًا)؛ صفوفه المستوردة سابقًا تُعلَّم مكررة ولا تُضاف
+  const fileHash = same.length ? `${hash}:${same.length + 1}` : hash;
+  if (dupFile && dupFile.errorRows === 0) throw new DomainError(`هذا الملف مستورد مسبقًا (دفعة رقم ${dupFile.id}).`, `This file was already imported (batch ${dupFile.id}).`, 'DUPLICATE');
   const table = await readTable(input.buf, input.fileName);
   if (table.length > 20001) throw new DomainError('الحد 20,000 صف في الملف.', 'Max 20,000 rows per file.');
   const drivers = await prisma.user.findMany({ where: { companyId: cid, driverCode: { not: null } }, select: { id: true, driverCode: true } });
@@ -192,10 +209,14 @@ export async function previewImport(ctx: Ctx, input: { sourceName: string; perio
   const conflicts: RowError[] = [];
   const singles = rows.filter((r) => r.kind === 'SINGLE').map((r) => r.orderRef!);
   const existingSingles = new Set((await prisma.orderRow.findMany({ where: { companyId: cid, committed: true, sourceName, kind: 'SINGLE', orderRef: { in: singles } }, select: { orderRef: true } })).map((x) => x.orderRef));
-  const existingDaily = new Set((await prisma.orderRow.findMany({ where: { companyId: cid, committed: true, sourceName, kind: 'DAILY', day: { gte: input.periodStart, lte: input.periodEnd } }, select: { day: true, driverCode: true } })).map((x) => `${x.day}:${x.driverCode}`));
+  const inPeriod = await prisma.orderRow.findMany({ where: { companyId: cid, committed: true, sourceName, day: { gte: input.periodStart, lte: input.periodEnd } }, select: { kind: true, day: true, driverCode: true } });
+  const daysOf = (kind: string) => new Set(inPeriod.filter((x) => x.kind === kind).map((x) => `${x.day}:${x.driverCode}`));
+  const existingDaily = daysOf('DAILY'), singleDays = daysOf('SINGLE');
   const ok: Parsed[] = [];
   for (const r of rows) {
     if (r.kind === 'SINGLE' && existingSingles.has(r.orderRef)) conflicts.push({ row: r.row, ar: `الطلب ${r.orderRef} مستورد مسبقًا من نفس المصدر.`, en: `Order ${r.orderRef} already imported from this source.` });
+    else if (r.kind === 'SINGLE' && existingDaily.has(`${r.day}:${r.driverCode}`)) conflicts.push({ row: r.row, ar: `الطلب ${r.orderRef} في يوم له إجمالي يومي مستورد للمندوب ${r.driverCode}.`, en: `Order ${r.orderRef} falls on a day that already has a daily total for ${r.driverCode}.` });
+    else if (r.kind === 'DAILY' && singleDays.has(`${r.day}:${r.driverCode}`)) errors.push({ row: r.row, ar: `للمندوب ${r.driverCode} طلبات مفردة مستوردة في ${r.day}، فلا يُضاف إجمالي يومي فوقها.`, en: `${r.driverCode} already has single orders on ${r.day}; a daily total cannot be added on top.`, code: r.driverCode, day: r.day, kind: 'DAILY', ref: null, count: r.count });
     else if (r.kind === 'DAILY' && existingDaily.has(`${r.day}:${r.driverCode}`)) conflicts.push({ row: r.row, ar: `إجمالي ${r.driverCode} ليوم ${r.day} مستورد مسبقًا من نفس المصدر.`, en: `Daily total for ${r.driverCode} on ${r.day} already imported.` });
     else ok.push(r);
   }

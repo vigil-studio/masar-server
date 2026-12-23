@@ -516,6 +516,27 @@ model OrderImport {
   rows         OrderRow[]
 }
 
+/// استيراد بيانات البداية: سيارات أو مناديب أو عهد سابقة. معاينة ثم اعتماد.
+model SetupImport {
+  id           Int       @id @default(autoincrement())
+  companyId    Int
+  kind         String // VEHICLES | DRIVERS | CUSTODY
+  fileName     String
+  fileHash     String
+  status       String // PREVIEW | COMMITTED | DISCARDED
+  totalRows    Int
+  validRows    Int
+  errorRows    Int
+  existingRows Int // مسجلة مسبقًا بالقيم نفسها فتُتجاوز
+  rows         String // JSON، يُفرغ بعد الاعتماد أو الإلغاء
+  issues       String // JSON
+  createdById  Int
+  createdAt    DateTime  @default(now())
+  committedAt  DateTime?
+
+  @@index([companyId, status])
+}
+
 model OrderRow {
   id         Int         @id @default(autoincrement())
   companyId  Int
@@ -661,7 +682,7 @@ model VehicleDocument {
 model ProviderLink {
   id            Int       @id @default(autoincrement())
   companyId     Int
-  provider      String // WAIE | PETROAPP | AWL | DEMO | DEMO2
+  provider      String // WAIE | PETROAPP | AWTL | DEMO | DEMO2
   kind          String // FUEL | TRACKING
   enabled       Boolean   @default(false)
   lastAttemptAt DateTime?

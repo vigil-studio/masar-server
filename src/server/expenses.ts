@@ -3,8 +3,10 @@ import { audit } from '@/lib/audit';
 import { type Ctx, requirePerm, requireOwner } from '@/lib/auth';
 import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
 import { computeVat, splitByWeights, type VatMode } from '@/lib/money';
-import { isDay } from '@/lib/time';
+import { daysInclusive, isDay, overlapDays } from '@/lib/time';
 import { notifyByPerm } from './notify';
+import { assertNoRentOverlap } from './contracts';
+import { withStoredFiles, type CheckedFile } from './files';
 
 export type ExpenseInput = {
   vehicleId?: number | null;
@@ -23,6 +25,16 @@ export type ExpenseInput = {
   hasDocument: boolean;
 };
 
+/** تحقق مشترك من التواريخ والمبلغ والضريبة لكل إدخال أو تصحيح */
+function checkAmounts(i: { docDate: string; serviceStart: string; serviceEnd: string; vatMode: VatMode; vatRateBp: number; amount: number }) {
+  if (!isDay(i.docDate)) throw new DomainError('تاريخ المستند غير صحيح.', 'Invalid document date.');
+  if (!isDay(i.serviceStart) || !isDay(i.serviceEnd) || i.serviceStart > i.serviceEnd) throw new DomainError('فترة الخدمة غير صحيحة.', 'Invalid service period.');
+  if (!['INCLUSIVE', 'EXCLUSIVE', 'EXEMPT'].includes(i.vatMode)) throw new DomainError('اختر أساس الضريبة.', 'Choose the VAT basis.');
+  if (!Number.isInteger(i.vatRateBp) || i.vatRateBp < 0 || i.vatRateBp > 5000) throw new DomainError('نسبة الضريبة غير صحيحة.', 'Invalid VAT rate.');
+  if (!Number.isInteger(i.amount) || i.amount <= 0) throw new DomainError('المبلغ مطلوب.', 'Amount is required.');
+  return computeVat(i.amount, i.vatMode, i.vatMode === 'EXEMPT' ? 0 : i.vatRateBp);
+}
+
 async function validateInput(ctx: Ctx, i: ExpenseInput, existingId?: number) {
   const cid = ctx.user.companyId;
   const cat = await prisma.expenseCategory.findFirst({ where: { id: i.categoryId, companyId: cid, archived: false } });
@@ -31,13 +43,8 @@ async function validateInput(ctx: Ctx, i: ExpenseInput, existingId?: number) {
   if (cat.key === 'fuel') throw new DomainError('الوقود يأتي من مزوّد الوقود فقط في هذه النسخة.', 'Fuel comes from the fuel provider only in this version.');
   const description = String(i.description ?? '').trim();
   if (description.length < 3) throw new DomainError('اكتب وصف المصروف.', 'Enter a description.');
-  if (!isDay(i.docDate)) throw new DomainError('تاريخ المستند غير صحيح.', 'Invalid document date.');
-  if (!isDay(i.serviceStart) || !isDay(i.serviceEnd) || i.serviceStart > i.serviceEnd) throw new DomainError('فترة الخدمة غير صحيحة.', 'Invalid service period.');
-  if (!['INCLUSIVE', 'EXCLUSIVE', 'EXEMPT'].includes(i.vatMode)) throw new DomainError('اختر أساس الضريبة.', 'Choose the VAT basis.');
-  if (!Number.isInteger(i.vatRateBp) || i.vatRateBp < 0 || i.vatRateBp > 5000) throw new DomainError('نسبة الضريبة غير صحيحة.', 'Invalid VAT rate.');
-  if (!Number.isInteger(i.amount) || i.amount <= 0) throw new DomainError('المبلغ مطلوب.', 'Amount is required.');
+  const v = checkAmounts(i);
   if (!i.hasDocument && !(i.docException ?? '').trim()) throw new DomainError('أرفق المستند أو اكتب سبب عدم توفره.', 'Attach the document or explain why it is missing.');
-  const v = computeVat(i.amount, i.vatMode, i.vatMode === 'EXEMPT' ? 0 : i.vatRateBp);
 
   let vehicleId: number | null = null;
   let allocations: { vehicleId: number; net: number; vat: number; total: number }[] = [];
@@ -86,11 +93,12 @@ async function validateInput(ctx: Ctx, i: ExpenseInput, existingId?: number) {
   return { cat, description, v, vehicleId, allocations, issueId, estimateId, overrun, accidentId };
 }
 
-export async function createExpense(ctx: Ctx, i: ExpenseInput) {
+/** المصروف ومستنده يُحفظان معًا أو لا يُحفظ شيء */
+export async function createExpense(ctx: Ctx, i: ExpenseInput, files: CheckedFile[] = []) {
   requirePerm(ctx, 'expenses.create');
   const d = await validateInput(ctx, i);
   const cid = ctx.user.companyId;
-  return prisma.$transaction(async (tx) => {
+  return withStoredFiles(ctx, 'expense', files, async (tx, attach) => {
     const e = await tx.expense.create({
       data: {
         companyId: cid, vehicleId: d.vehicleId, categoryId: d.cat.id, description: d.description, source: d.issueId && d.cat.key === 'repair' ? 'ISSUE' : 'MANUAL',
@@ -99,6 +107,7 @@ export async function createExpense(ctx: Ctx, i: ExpenseInput) {
         allocations: d.allocations.length ? { create: d.allocations } : undefined,
       },
     });
+    await attach(e.id);
     if (d.issueId && d.cat.key === 'repair') await tx.issueEvent.create({ data: { issueId: d.issueId, kind: 'INVOICE', toVal: String(d.v.total), note: d.overrun ? 'أعلى من التقدير المعتمد' : null, byId: ctx.user.id } });
     if (d.accidentId) await tx.accidentEvent.create({ data: { accidentId: d.accidentId, kind: 'EXPENSE', toVal: String(e.id), byId: ctx.user.id } });
     await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'expense.create', entity: 'expense', entityId: e.id, after: { ...d.v, category: d.cat.key, vehicleId: d.vehicleId, allocations: d.allocations, overrun: d.overrun } });
@@ -139,9 +148,9 @@ export async function decideExpense(ctx: Ctx, id: number, approve: boolean, note
   });
 }
 
-/** إعادة مصروف معتمد للمراجعة: يخرج من الحساب حتى يُعتمد تصحيحه */
+/** إعادة مصروف معتمد للمراجعة: يخرج من الحساب حتى يُعتمد تصحيحه. للمالك افتراضيًا، ولمن منحه المالك الصلاحية. */
 export async function returnForReview(ctx: Ctx, id: number, reason: string) {
-  if (ctx.kind !== 'OWNER') requirePerm(ctx, 'expenses.create');
+  requirePerm(ctx, 'expenses.return');
   const e = await getExpense(ctx, id);
   if (e.status !== 'APPROVED') throw new DomainError('يمكن إعادة المصروف المعتمد فقط.', 'Only approved expenses can be returned.');
   if (!reason?.trim() || reason.trim().length < 3) throw new DomainError('اكتب سبب الإعادة.', 'Enter the reason.');
@@ -157,20 +166,30 @@ function snapshot(e: Awaited<ReturnType<typeof getExpense>>) {
   return JSON.stringify({ status: e.status, vehicleId: e.vehicleId, description: e.description, docDate: e.docDate, serviceStart: e.serviceStart, serviceEnd: e.serviceEnd, vatMode: e.vatMode, vatRateBp: e.vatRateBp, net: e.net, vat: e.vat, total: e.total, allocations: e.allocations.map((a) => ({ vehicleId: a.vehicleId, total: a.total })) });
 }
 
+/** الإيجار والوقود: النوع والسيارة ثابتان، والمبلغ والفترة يُتحقق منهما كأي مصروف، مع حدود العقد أو يوم التعبئة */
+async function validateLocked(e: Awaited<ReturnType<typeof getExpense>>, i: { docDate: string; serviceStart: string; serviceEnd: string; vatMode: VatMode; vatRateBp: number; amount: number }) {
+  const v = checkAmounts(i);
+  if (e.source === 'FUEL_PROVIDER' && i.serviceStart !== i.serviceEnd) throw new DomainError('عملية الوقود ليوم واحد. اكتب اليوم نفسه في البداية والنهاية.', 'A fuel transaction is for one day. Use the same start and end day.');
+  if (e.source === 'CONTRACT' && e.contractId) {
+    const c = await prisma.contract.findUniqueOrThrow({ where: { id: e.contractId } });
+    if (overlapDays(i.serviceStart, i.serviceEnd, c.startDate, c.endDate) !== daysInclusive(i.serviceStart, i.serviceEnd)) throw new DomainError('فترة الخدمة خارج مدة العقد.', 'Service period is outside the contract term.');
+  }
+  return v;
+}
+
 /** تصحيح مصروف معلّق أو مُعاد للمراجعة. يعود للاعتماد ويحفظ القيمة السابقة. */
 export async function correctExpense(ctx: Ctx, id: number, i: Omit<ExpenseInput, 'categoryId' | 'hasDocument'> & { reason: string }) {
   requirePerm(ctx, 'expenses.create');
   const e = await getExpense(ctx, id);
   if (!['PENDING', 'RETURNED'].includes(e.status)) throw new DomainError('أعد المصروف للمراجعة أولًا.', 'Return the expense for review first.');
-  if (e.source === 'FUEL_PROVIDER' || e.source === 'CONTRACT') {
-    // المصدر الخارجي/العقد: يسمح بتصحيح المبلغ والفترة مع سبب، دون تغيير النوع
-  }
   if (!i.reason?.trim() || i.reason.trim().length < 3) throw new DomainError('اكتب سبب التعديل.', 'Enter the reason for the change.');
   const isLocked = e.category.key === 'rent' || e.category.key === 'fuel';
   const d = isLocked
-    ? { v: computeVat(i.amount, i.vatMode, i.vatMode === 'EXEMPT' ? 0 : i.vatRateBp), vehicleId: e.vehicleId, allocations: [], overrun: false, description: i.description?.trim() || e.description }
+    ? { v: await validateLocked(e, i), vehicleId: e.vehicleId, allocations: [], overrun: false, description: i.description?.trim() || e.description }
     : await validateInput(ctx, { ...i, categoryId: e.categoryId, hasDocument: !!e.docAttachmentId || !!(await prisma.attachment.count({ where: { entity: 'expense', entityId: id } })) || !!e.docException || !!i.docException, issueId: e.issueId, accidentId: e.accidentId }, id);
   await prisma.$transaction(async (tx) => {
+    if (e.source === 'CONTRACT') await assertNoRentOverlap(tx, ctx.user.companyId, e.vehicleId!, i.serviceStart, i.serviceEnd, id);
+    if (!(await tx.expense.count({ where: { id, status: e.status } }))) throw new DomainError('تغيّرت الحالة.', 'State changed.', 'CONFLICT');
     await tx.expenseRevision.create({ data: { expenseId: id, before: snapshot(e), reason: i.reason.trim(), byId: ctx.user.id } });
     await tx.expenseAllocation.deleteMany({ where: { expenseId: id } });
     await tx.expense.update({
@@ -186,7 +205,7 @@ export async function correctExpense(ctx: Ctx, id: number, i: Omit<ExpenseInput,
   });
 }
 
-export async function createSettlement(ctx: Ctx, i: { vehicleId: number; kind: string; source: string; reason: string; serviceStart: string; serviceEnd: string; amount: number }) {
+export async function createSettlement(ctx: Ctx, i: { vehicleId: number; kind: string; source: string; reason: string; serviceStart: string; serviceEnd: string; amount: number }, files: CheckedFile[] = []) {
   requirePerm(ctx, 'expenses.create');
   const v = await prisma.vehicle.findFirst({ where: { id: i.vehicleId, companyId: ctx.user.companyId } });
   if (!v) throw new NotFoundError();
@@ -194,8 +213,9 @@ export async function createSettlement(ctx: Ctx, i: { vehicleId: number; kind: s
   if (!i.source?.trim() || !i.reason?.trim()) throw new DomainError('المصدر والسبب مطلوبان.', 'Source and reason are required.');
   if (!isDay(i.serviceStart) || !isDay(i.serviceEnd) || i.serviceStart > i.serviceEnd) throw new DomainError('الفترة غير صحيحة.', 'Invalid period.');
   if (!Number.isInteger(i.amount) || i.amount <= 0) throw new DomainError('المبلغ مطلوب.', 'Amount is required.');
-  return prisma.$transaction(async (tx) => {
+  return withStoredFiles(ctx, 'settlement', files, async (tx, attach) => {
     const s = await tx.settlement.create({ data: { companyId: ctx.user.companyId, vehicleId: v.id, kind: i.kind, source: i.source.trim(), reason: i.reason.trim(), serviceStart: i.serviceStart, serviceEnd: i.serviceEnd, amount: i.amount, createdById: ctx.user.id } });
+    await attach(s.id);
     await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'settlement.create', entity: 'settlement', entityId: s.id, after: i });
     await notifyByPerm(tx, ctx.user.companyId, 'OWNER', { kind: 'approval', title: 'تسوية بانتظار الاعتماد', link: '/approvals' }, ctx.user.id);
     return s;

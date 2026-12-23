@@ -21,9 +21,9 @@ const ext = () => `EXT-${Date.now()}-${++n}`;
 describe('ربط الوقود', () => {
   it('بلا بيانات مزوّد: لا يظهر كأنه يعمل ولا يمكن تشغيله، والمحاكاة ممنوعة لشركة حقيقية', async () => {
     const own = await owner(), ov = await integrationOverview(own);
-    for (const p of ['WAIE', 'PETROAPP', 'AWL']) { const x = ov.providers.find((y) => y.provider === p)!; expect(x.state).toBe('NOT_READY'); expect(x.missing.length).toBeGreaterThan(0); }
+    for (const p of ['WAIE', 'PETROAPP', 'AWTL']) { const x = ov.providers.find((y) => y.provider === p)!; expect(x.state).toBe('NOT_READY'); expect(x.missing.length).toBeGreaterThan(0); }
     await expectDomain(setIntegrationEnabled(own, 'WAIE', true), 'NOT_CONNECTED');
-    await expectDomain(runSync(own, 'AWL', { sleep }), 'PAUSED');
+    await expectDomain(runSync(own, 'AWTL', { sleep }), 'PAUSED');
     const c = await prisma.company.create({ data: { name: 'حقيقية', nameEn: 'real', isDemo: false } });
     expect(await activeFuelProviders(c.id)).toEqual([]);
     expect((await fleetPositions(c.id, [1], () => ({ lat: 1, lng: 1, at: NOW }))).source).toBeNull();
@@ -143,7 +143,7 @@ describe('محوّل بتروآب على ردود محاكاة بشكل التو
     expect(await code(providerJson('http://x.test'))).toBe('NOT_CONNECTED');
     expect(petroappAdapter({ ...cfg, statuses: [] }).readiness().ready).toBe(false);
     expect(await code(petroappAdapter({ ...cfg, baseUrl: '' }).fetchRange({ from: '2026-12-20', to: '2026-12-20', until: NOW, vehicles: [] }))).toBe('NOT_CONNECTED');
-    for (const p of ['WAIE', 'AWL'] as const) expect(getAdapter(p).readiness().ready).toBe(false);
+    for (const p of ['WAIE', 'AWTL'] as const) expect(getAdapter(p).readiness().ready).toBe(false);
   });
 });
 
@@ -153,19 +153,19 @@ describe('التتبّع', () => {
     const fresh = new Date(NOW.getTime() - 60_000), old = new Date(NOW.getTime() - 3 * 3600_000);
     let items = [{ externalVehicleId: e, lat: 24.7, lng: 46.7, positionAt: fresh }, { externalVehicleId: e2, lat: 24.6, lng: 46.6, positionAt: old }, { externalVehicleId: e, lat: 999, lng: 0, positionAt: fresh }];
     let fail = false;
-    const a: TrackingAdapter = { provider: 'AWL', kind: 'TRACKING', simulated: false, readiness: () => ({ ready: true, missing: [] }), fetchPositions: async () => { if (fail) throw new ProviderError('UNAVAILABLE'); return items; } };
-    await ready('AWL', a); await mapVehicle(own, 'AWL', v.id, e); await mapVehicle(own, 'AWL', v2.id, e2);
+    const a: TrackingAdapter = { provider: 'AWTL', kind: 'TRACKING', simulated: false, readiness: () => ({ ready: true, missing: [] }), fetchPositions: async () => { if (fail) throw new ProviderError('UNAVAILABLE'); return items; } };
+    await ready('AWTL', a); await mapVehicle(own, 'AWTL', v.id, e); await mapVehicle(own, 'AWTL', v2.id, e2);
     const before = await prisma.custody.findUniqueOrThrow({ where: { id: custodyId } });
-    expect(await runSync(own, 'AWL', { adapter: a, sleep, now: NOW })).toMatchObject({ added: 2, invalid: 1 });
+    expect(await runSync(own, 'AWTL', { adapter: a, sleep, now: NOW })).toMatchObject({ added: 2, invalid: 1 });
     const demo = () => { throw new Error('لا محاكاة مع بيانات حقيقية'); };
     const p = await fleetPositions(cid, [v.id, v2.id], demo, new Date());
-    expect(p.source).toBe('AWL'); expect(p.disconnected).toBe(false);
+    expect(p.source).toBe('AWTL'); expect(p.disconnected).toBe(false);
     const x = p.points.find((q) => q.vehicleId === v.id)!, y = p.points.find((q) => q.vehicleId === v2.id)!;
     expect(x.stale).toBe(false); expect(y.stale).toBe(true); expect(x.positionAt).toEqual(fresh); expect(x.receivedAt.getTime()).toBeGreaterThan(x.positionAt.getTime());
     // موقع أقدم لا يحل محل الأحدث
-    items = [{ externalVehicleId: e, lat: 20, lng: 40, positionAt: old }]; await runSync(own, 'AWL', { adapter: a, sleep, now: NOW });
+    items = [{ externalVehicleId: e, lat: 20, lng: 40, positionAt: old }]; await runSync(own, 'AWTL', { adapter: a, sleep, now: NOW });
     expect((await prisma.vehiclePosition.findFirstOrThrow({ where: { vehicleId: v.id } })).lat).toBe(24.7);
-    fail = true; await runSync(own, 'AWL', { adapter: a, sleep, now: NOW });
+    fail = true; await runSync(own, 'AWTL', { adapter: a, sleep, now: NOW });
     expect((await fleetPositions(cid, [v.id], demo, new Date())).disconnected).toBe(true);
     expect(await prisma.custody.findUniqueOrThrow({ where: { id: custodyId } })).toEqual(before);
     await prisma.vehiclePosition.deleteMany({ where: { vehicleId: { in: [v.id, v2.id] } } });

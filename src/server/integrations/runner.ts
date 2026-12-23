@@ -20,7 +20,7 @@ const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 const isDemo = (p: ProviderKey) => p === 'DEMO' || p === 'DEMO2';
 export async function linkOf(companyId: number, provider: ProviderKey) {
-  const kind = provider === 'AWL' ? 'TRACKING' : 'FUEL';
+  const kind = provider === 'AWTL' ? 'TRACKING' : 'FUEL';
   return prisma.providerLink.upsert({ where: { companyId_provider: { companyId, provider } }, create: { companyId, provider, kind, enabled: isDemo(provider) }, update: {} });
 }
 export async function assertProvider(companyId: number, provider: string): Promise<ProviderKey> {
@@ -237,7 +237,7 @@ export async function mapVehicle(ctx: Ctx, providerRaw: string, vehicleId: numbe
     return await prisma.$transaction(async (tx) => {
       const m = await tx.providerVehicle.create({ data: { companyId: cid, provider, vehicleId, externalId, createdById: ctx.user.id } });
       let attached = 0;
-      if (provider !== 'AWL') {
+      if (provider !== 'AWTL') {
         const cat = await tx.expenseCategory.findFirstOrThrow({ where: { companyId: cid, key: 'fuel' } });
         const rows = await tx.fuelTransaction.findMany({ where: { companyId: cid, provider, externalVehicleId: externalId, vehicleId: null, expenseId: null } });
         for (const r of rows) {
@@ -320,19 +320,19 @@ export async function integrationOverview(ctx: Ctx) {
 }
 
 export type FleetPosition = { vehicleId: number; lat: number; lng: number; positionAt: Date; receivedAt: Date; stale: boolean };
-export type TrackingView = { source: 'DEMO' | 'AWL' | null; disconnected: boolean; staleMinutes: number; points: FleetPosition[] };
+export type TrackingView = { source: 'DEMO' | 'AWTL' | null; disconnected: boolean; staleMinutes: number; points: FleetPosition[] };
 /** مواقع الأسطول. المحاكاة للشركة التجريبية فقط، والحقيقية تظهر كآخر موقع معروف عند تأخرها أو انقطاع المزوّد. */
 export async function fleetPositions(companyId: number, vehicleIds: number[], demo: (id: number, now: Date) => { lat: number; lng: number; at: Date }, now = new Date()): Promise<TrackingView> {
   const staleMinutes = await getSetting(companyId, 'tracking.staleMinutes');
   const [company, link, rows] = await Promise.all([
     prisma.company.findUniqueOrThrow({ where: { id: companyId }, select: { isDemo: true } }),
-    prisma.providerLink.findUnique({ where: { companyId_provider: { companyId, provider: 'AWL' } } }),
-    prisma.vehiclePosition.findMany({ where: { companyId, provider: 'AWL', vehicleId: { in: vehicleIds } } }),
+    prisma.providerLink.findUnique({ where: { companyId_provider: { companyId, provider: 'AWTL' } } }),
+    prisma.vehiclePosition.findMany({ where: { companyId, provider: 'AWTL', vehicleId: { in: vehicleIds } } }),
   ]);
   const old = (d: Date | null | undefined) => !d || now.getTime() - d.getTime() > staleMinutes * 60_000;
   if (rows.length || !company.isDemo) {
     const disconnected = !link?.enabled || !!link.lastErrorCode || old(link.lastSuccessAt);
-    return { source: rows.length ? 'AWL' : null, disconnected, staleMinutes, points: rows.map((r) => ({ vehicleId: r.vehicleId, lat: r.lat, lng: r.lng, positionAt: r.positionAt, receivedAt: r.receivedAt, stale: disconnected || old(r.positionAt) })) };
+    return { source: rows.length ? 'AWTL' : null, disconnected, staleMinutes, points: rows.map((r) => ({ vehicleId: r.vehicleId, lat: r.lat, lng: r.lng, positionAt: r.positionAt, receivedAt: r.receivedAt, stale: disconnected || old(r.positionAt) })) };
   }
   return { source: 'DEMO', disconnected: false, staleMinutes, points: vehicleIds.map((id) => { const p = demo(id, now); return { vehicleId: id, lat: p.lat, lng: p.lng, positionAt: p.at, receivedAt: p.at, stale: false }; }) };
 }

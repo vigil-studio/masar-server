@@ -10,7 +10,7 @@ export function PerOrderMetric({ c, locale, t, from, to }: { c: VehicleCost; loc
       <div className="metric" data-testid="per-order">
         <div className="label">{label}</div>
         <div className="value">{fmtSar(c.perOrder, locale, false)} <small>{t('ر.س', 'SAR')}</small></div>
-        <div className="eq">{fmtSar(c.net, locale, false)} ÷ {N.format(c.orders.matched)} {t('طلب مطابق', 'matched orders')} · {fmtDay(from, locale)} – {fmtDay(to, locale)}</div>
+        <div className="eq">{fmtSar(c.orders.net, locale, false)} ÷ {N.format(c.orders.matched)} {t('طلب مطابق', 'matched orders')} · {fmtDay(from, locale)} – {fmtDay(c.orders.through ?? to, locale)}</div>
         <div className="tiny" style={{ color: '#8f8a7d', marginTop: 6 }}>{t('ليس ربحًا ولا تكلفة تشغيل الشركة الكاملة ولا وفرًا محققًا.', 'Not profit, not total company operating cost, not realised savings.')}</div>
       </div>
     );

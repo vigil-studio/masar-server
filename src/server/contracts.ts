@@ -1,4 +1,4 @@
-import { prisma } from '@/lib/db';
+import { prisma, type Tx } from '@/lib/db';
 import { audit } from '@/lib/audit';
 import { type Ctx, requirePerm } from '@/lib/auth';
 import { DomainError, NotFoundError } from '@/lib/errors';
@@ -86,6 +86,12 @@ export async function saveContract(ctx: Ctx, i: ContractInput) {
   });
 }
 
+/** لا سجلَي إيجار متداخلين للسيارة نفسها. المرفوض لا يُحسب. */
+export async function assertNoRentOverlap(tx: Tx, companyId: number, vehicleId: number, start: string, end: string, exceptId?: number) {
+  const o = await tx.expense.findFirst({ where: { companyId, source: 'CONTRACT', vehicleId, status: { not: 'REJECTED' }, id: exceptId ? { not: exceptId } : undefined, serviceStart: { lte: end }, serviceEnd: { gte: start } } });
+  if (o) throw new DomainError('يوجد سجل إيجار لنفس السيارة يتداخل مع هذه الفترة.', 'A rent record already overlaps this period for this vehicle.', 'CONFLICT');
+}
+
 /**
  * يُعدّ سجل إيجار من العقد لفترة خدمة محددة، كمصروف بانتظار اعتماد المالك.
  * المبلغ يُدخله المسؤول (أو يُقترح من مبلغ العقد) — لا قاعدة تلقائية لاحتساب جزء الشهر.
@@ -99,14 +105,16 @@ export async function prepareRent(ctx: Ctx, input: { contractId: number; vehicle
   if (!isDay(input.serviceStart) || !isDay(input.serviceEnd) || input.serviceStart > input.serviceEnd) throw new DomainError('فترة الخدمة غير صحيحة.', 'Invalid service period.');
   if (overlapDays(input.serviceStart, input.serviceEnd, c.startDate, c.endDate) !== daysInclusive(input.serviceStart, input.serviceEnd)) throw new DomainError('فترة الخدمة خارج مدة العقد.', 'Service period is outside the contract term.');
   if (!Number.isInteger(input.amount) || input.amount <= 0) throw new DomainError('المبلغ مطلوب.', 'Amount is required.');
-  const ref = `${c.number}:${input.vehicleId}:${input.serviceStart}:${input.serviceEnd}`;
+  if (!isDay(input.docDate)) throw new DomainError('تاريخ المستند غير صحيح.', 'Invalid document date.');
+  const base = `${c.number}:${input.vehicleId}:${input.serviceStart}:${input.serviceEnd}`;
   const rent = await prisma.expenseCategory.findFirst({ where: { companyId: cid, key: 'rent' } });
   const rate = await getSetting(cid, 'vat.defaultRateBp');
   const v = computeVat(input.amount, 'INCLUSIVE', rate);
-  // لا سجلين إيجار متداخلين لنفس السيارة والعقد
-  const overlap = await prisma.expense.findFirst({ where: { companyId: cid, contractId: c.id, vehicleId: input.vehicleId, status: { not: 'REJECTED' }, serviceStart: { lte: input.serviceEnd }, serviceEnd: { gte: input.serviceStart } } });
-  if (overlap) throw new DomainError('يوجد سجل إيجار لنفس السيارة يتداخل مع هذه الفترة.', 'A rent record already overlaps this period for this vehicle.', 'CONFLICT');
   return prisma.$transaction(async (tx) => {
+    await assertNoRentOverlap(tx, cid, input.vehicleId, input.serviceStart, input.serviceEnd);
+    // السجل المرفوض يبقى في التاريخ بمرجعه، والمحاولة التالية تأخذ مرجعًا برقم محاولة
+    const tries = await tx.expense.count({ where: { companyId: cid, source: 'CONTRACT', OR: [{ sourceRef: base }, { sourceRef: { startsWith: `${base}#` } }] } });
+    const ref = tries ? `${base}#${tries + 1}` : base;
     const e = await tx.expense.create({
       data: {
         companyId: cid, vehicleId: input.vehicleId, categoryId: rent!.id, description: `إيجار ${c.number} (من ${maxDay(input.serviceStart, c.startDate)} إلى ${minDay(input.serviceEnd, c.endDate)})${input.note ? ' — ' + input.note : ''}`,

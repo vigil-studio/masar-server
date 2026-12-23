@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
-import { getT, nf } from '@/lib/i18n';
+import { getT, nf, fmtDay } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
 import { fmtSar } from '@/lib/money';
 import { parsePeriod } from '@/lib/time';
@@ -40,7 +40,7 @@ export default async function Compare({ searchParams }: { searchParams: Promise<
     { label: t('مدة التوقف', 'Downtime'), cells: chosen.map((v) => fmtDuration(costs.get(v.id)!.downtimeMs, locale)) },
     { label: t('بلاغات مفتوحة الآن', 'Open issues now'), cells: chosen.map((v) => N.format(openIssues.find((o) => o.vehicleId === v.id)?._count ?? 0)) },
     { label: t('طلبات مطابقة', 'Matched orders'), cells: chosen.map((v) => N.format(costs.get(v.id)!.orders.matched)) },
-    { key: true, label: t('تكلفة السيارة لكل طلب، قبل أجور المناديب، شامل الضريبة', 'Vehicle cost per order, before driver wages, incl. VAT'), cells: chosen.map((v) => { const c = costs.get(v.id)!; return c.orders.status === 'OK' && c.perOrder != null ? fmtSar(c.perOrder, locale) : c.orders.status === 'NO_ORDERS' ? t('لا توجد طلبات', 'No orders') : c.orders.status === 'NO_REPORT' ? t('لا يوجد تقرير طلبات', 'No order report') : t('بيانات الطلبات ناقصة', 'Orders data incomplete'); }) },
+    { key: true, label: t('تكلفة السيارة لكل طلب، قبل أجور المناديب، شامل الضريبة', 'Vehicle cost per order, before driver wages, incl. VAT'), cells: chosen.map((v) => { const c = costs.get(v.id)!; return c.orders.status === 'OK' && c.perOrder != null ? fmtSar(c.perOrder, locale) + (c.orders.through ? t(` (حتى ${fmtDay(c.orders.through, 'ar')})`, ` (to ${fmtDay(c.orders.through, 'en')})`) : '') : c.orders.status === 'NO_ORDERS' ? t('لا توجد طلبات', 'No orders') : c.orders.status === 'NO_REPORT' ? t('لا يوجد تقرير طلبات', 'No order report') : t('بيانات الطلبات ناقصة', 'Orders data incomplete'); }) },
   ] : [];
   return (
     <>

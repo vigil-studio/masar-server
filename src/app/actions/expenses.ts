@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { run, fd, type ActionState } from './_run';
 import { createExpense, decideExpense, returnForReview, correctExpense, createSettlement, decideSettlement } from '@/server/expenses';
 import { prepareRent } from '@/server/contracts';
-import { inspectFiles, storeFiles } from '@/server/files';
+import { inspectFiles } from '@/server/files';
 import { parseSar, type VatMode } from '@/lib/money';
 import { DomainError } from '@/lib/errors';
 import { requireOwner } from '@/lib/auth';
@@ -34,8 +34,7 @@ export async function createExpenseAction(_: ActionState, f: FormData): Promise<
       docDate: fd.str(f, 'docDate'), serviceStart: fd.str(f, 'serviceStart'), serviceEnd: fd.str(f, 'serviceEnd') || fd.str(f, 'serviceStart'),
       vatMode: fd.str(f, 'vatMode') as VatMode, vatRateBp: rateBp(f), amount: money(fd.str(f, 'amount')), issueId: fd.id(f, 'issueId') > 0 ? fd.id(f, 'issueId') : null, accidentId: fd.id(f, 'accidentId') > 0 ? fd.id(f, 'accidentId') : null,
       docException: fd.str(f, 'docException'), hasDocument: files.length > 0,
-    });
-    await storeFiles(ctx, 'expense', e.id, files);
+    }, files);
     id = e.id;
   }, '/');
   if (r?.ok) redirect(`/expenses/${id}?created=1`);
@@ -74,8 +73,7 @@ export async function correctExpenseAction(_: ActionState, f: FormData) {
 export async function createSettlementAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => {
     const files = await inspectFiles(fd.files(f, 'doc'));
-    const s = await createSettlement(ctx, { vehicleId: fd.id(f, 'vehicleId'), kind: fd.str(f, 'kind'), source: fd.str(f, 'source'), reason: fd.str(f, 'reason'), serviceStart: fd.str(f, 'serviceStart'), serviceEnd: fd.str(f, 'serviceEnd') || fd.str(f, 'serviceStart'), amount: money(fd.str(f, 'amount')) });
-    await storeFiles(ctx, 'settlement', s.id, files);
+    await createSettlement(ctx, { vehicleId: fd.id(f, 'vehicleId'), kind: fd.str(f, 'kind'), source: fd.str(f, 'source'), reason: fd.str(f, 'reason'), serviceStart: fd.str(f, 'serviceStart'), serviceEnd: fd.str(f, 'serviceEnd') || fd.str(f, 'serviceStart'), amount: money(fd.str(f, 'amount')) }, files);
     return { message: t('سُجّلت التسوية بانتظار اعتماد المالك.', 'Settlement recorded, awaiting owner approval.') };
   }, '/');
 }

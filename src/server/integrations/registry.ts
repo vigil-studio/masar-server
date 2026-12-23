@@ -14,13 +14,13 @@ const waie: FuelAdapter = {
   ] }),
   async fetchRange() { throw new ProviderError('NOT_CONNECTED'); },
 };
-/** AWL: هوية المزوّد نفسها غير مؤكدة، ولا توثيق API منشور. */
-const awl: TrackingAdapter = {
-  provider: 'AWL', kind: 'TRACKING', simulated: false,
+/** AWTL، المتقدمة التقنية اللاسلكية (awtl.com.sa، والدخول من awtltrack.com). لا توثيق API منشور، فتوفره وتفعيله مشروطان برد المزوّد. */
+const awtl: TrackingAdapter = {
+  provider: 'AWTL', kind: 'TRACKING', simulated: false,
   readiness: () => ({ ready: false, missing: [
-    { ar: 'الاسم النظامي لشركة التتبّع ورابط الدخول', en: 'Legal name of the tracking company and its login URL' },
-    { ar: 'هل يوجد API وتوثيقه، وما البيانات المتاحة ومعدل التحديث', en: 'Whether an API exists, its documentation, available data and refresh interval' },
-    { ar: 'حساب قراءة فقط', en: 'A read-only account' },
+    { ar: 'رد AWTL: هل يتوفر API لحساب الشركة، وشروط تفعيله', en: 'AWTL’s answer: whether an API is available for the company account, and how it is enabled' },
+    { ar: 'توثيق الـAPI والبيانات المتاحة ومعدل التحديث', en: 'API documentation, available data and refresh interval' },
+    { ar: 'حساب قراءة فقط، بلا أوامر على السيارة', en: 'A read-only account with no vehicle commands' },
   ] }),
   async fetchPositions() { throw new ProviderError('NOT_CONNECTED'); },
 };
@@ -49,9 +49,9 @@ const petro = { a: null as FuelAdapter | null };
 export function getAdapter(p: ProviderKey): Adapter {
   if (p === 'DEMO' || p === 'DEMO2') return demo(p);
   if (p === 'PETROAPP') return (petro.a ??= petroappAdapter());
-  return p === 'WAIE' ? waie : awl;
+  return p === 'WAIE' ? waie : awtl;
 }
-export const REAL_PROVIDERS: ProviderKey[] = ['WAIE', 'PETROAPP', 'AWL'];
+export const REAL_PROVIDERS: ProviderKey[] = ['WAIE', 'PETROAPP', 'AWTL'];
 export const DEMO_PROVIDERS: ProviderKey[] = ['DEMO', 'DEMO2'];
 
 /** المزوّدون المسموحون للشركة. المحاكاة لا تعمل أبدًا لشركة حقيقية. */

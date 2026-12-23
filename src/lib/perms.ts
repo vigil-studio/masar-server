@@ -1,4 +1,5 @@
 // الصلاحيات. الاعتماد المالي ليس صلاحية قابلة للمنح: هو للمالك فقط في هذه النسخة.
+// إعادة المصروف المعتمد للمراجعة تُخرجه من الحساب، فهي للمالك افتراضيًا ولا تدخل في أي دور جاهز. للمالك أن يمنحها لدور يختاره.
 export const STAFF_PERMS = [
   ['users.view', 'عرض المستخدمين', 'View users'],
   ['users.manage', 'إنشاء المستخدمين وتعديلهم', 'Create and edit users'],
@@ -19,6 +20,7 @@ export const STAFF_PERMS = [
   ['documents.manage', 'رفع وثائق السيارات واستبدالها', 'Upload and replace vehicle documents'],
   ['costs.view', 'عرض المبالغ والتكاليف', 'View amounts and costs'],
   ['expenses.create', 'تسجيل المصاريف والتقديرات والتسويات', 'Record expenses, estimates and settlements'],
+  ['expenses.return', 'إعادة مصروف معتمد للمراجعة', 'Return an approved expense for review'],
   ['fuel.view', 'عرض الوقود', 'View fuel'],
   ['fuel.sync', 'جلب سجلات الوقود', 'Fetch fuel records'],
   ['map.view', 'عرض الخريطة التجريبية', 'View demo map'],

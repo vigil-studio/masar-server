@@ -1,5 +1,5 @@
 /** عقد موحّد بين المنصة وأي مزوّد. لا يحتوي أي endpoint: كل مزوّد يُكتب من توثيقه الرسمي في ملفه. */
-export type ProviderKey = 'WAIE' | 'PETROAPP' | 'AWL' | 'DEMO' | 'DEMO2';
+export type ProviderKey = 'WAIE' | 'PETROAPP' | 'AWTL' | 'DEMO' | 'DEMO2';
 export type SyncErrorCode = 'NOT_CONNECTED' | 'AUTH' | 'RATE_LIMIT' | 'TIMEOUT' | 'UNAVAILABLE' | 'BAD_RESPONSE' | 'INTERNAL';
 
 /** خطأ مصنّف. الرسالة رمز فقط: لا نضع رد المزوّد ولا العنوان ولا أي سر في الخطأ أو السجل. */

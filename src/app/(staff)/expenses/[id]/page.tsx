@@ -99,7 +99,7 @@ export default async function ExpensePage({ params, searchParams }: { params: Pr
               <Decide action={decideExpenseAction} idName="id" id={e.id} t={t} small={false} overrun={e.overrun && est ? t(`أوافق صراحة على تجاوز التقدير المعتمد (${fmtSar(est.amount, 'ar')}) بمبلغ ${fmtSar(e.total - est.amount, 'ar')}`, `I explicitly approve exceeding the approved estimate (${fmtSar(est.amount, 'en')}) by ${fmtSar(e.total - est.amount, 'en')}`) : undefined} />
             </section>
           )}
-          {e.status === 'APPROVED' && (ctx.kind === 'OWNER' || ctx.perms.has('expenses.create')) && (
+          {e.status === 'APPROVED' && ctx.perms.has('expenses.return') && (
             <section className="card">
               <h2>{t('إعادة للمراجعة', 'Return for review')}</h2>
               <p className="small muted">{t('يخرج من التكلفة فورًا، وتُحفظ القيمة الحالية، ثم يُعاد احتسابه بعد اعتماد التصحيح.', 'It leaves the cost immediately; the current value is kept; it counts again after the correction is approved.')}</p>

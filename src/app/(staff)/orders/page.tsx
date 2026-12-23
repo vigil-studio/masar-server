@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
 import { getT, fmtTime, fmtDay } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
-import { monthRange, todayRiyadh } from '@/lib/time';
+import { addDays, monthRange, todayRiyadh } from '@/lib/time';
 import { Badge, Empty, Head } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
 import { previewImportAction } from '@/app/actions/admin';
@@ -15,7 +15,7 @@ export default async function Orders() {
   const cid = ctx.user.companyId;
   const batches = await prisma.orderImport.findMany({ where: { companyId: cid, status: { in: ['COMMITTED', 'PREVIEW'] } }, orderBy: { createdAt: 'desc' }, take: 50 });
   const users = new Map((await prisma.user.findMany({ where: { companyId: cid } })).map((u) => [u.id, u.name]));
-  const m = monthRange(todayRiyadh());
+  const today = todayRiyadh(), m = monthRange(today), yesterday = addDays(today, -1), end = yesterday < m.from ? today : yesterday;
   return (
     <>
       <Head title={t('الطلبات والمطابقة', 'Orders & matching')} sub={t('تقارير الطلبات تُستورد من ملف، وتُطابق بالسيارة عبر رقم المندوب الثابت والعهدة ووقت الطلب فقط.', 'Order reports are imported from a file and matched to vehicles only by stable driver ID, custody and order time.')} />
@@ -29,7 +29,7 @@ export default async function Orders() {
                   <label className="field"><span>{t('مصدر التقرير', 'Report source')}</span><input name="sourceName" defaultValue={t('تطبيق التوصيل (تجريبي)', 'Delivery app (demo)')} required maxLength={60} /><small>{t('يُستخدم لمنع تكرار نفس الطلب من نفس المصدر.', 'Used to prevent importing the same order twice from the same source.')}</small></label>
                   <label className="field"><span>{t('الملف (CSV أو Excel)', 'File (CSV or Excel)')}</span><input type="file" name="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required /></label>
                   <label className="field"><span>{t('فترة التقرير من', 'Report period from')}</span><input type="date" name="periodStart" defaultValue={m.from} required /></label>
-                  <label className="field"><span>{t('إلى', 'to')}</span><input type="date" name="periodEnd" defaultValue={m.to} required /><small>{t('الأيام داخل الفترة بلا صفوف تعني «صفر طلبات» لا «بيانات ناقصة».', 'Days inside the period with no rows mean zero orders, not missing data.')}</small></label>
+                  <label className="field"><span>{t('إلى', 'to')}</span><input type="date" name="periodEnd" defaultValue={end} max={today} required /><small>{t('اختر آخر يوم مكتمل في التقرير. الأيام داخل الفترة بلا صفوف تعني «صفر طلبات» لا «بيانات ناقصة».', 'Choose the last complete day in the report. Days inside the period with no rows mean zero orders, not missing data.')}</small></label>
                 </div>
               </ActionForm>
             </section>
@@ -67,7 +67,7 @@ export default async function Orders() {
               <li>{t('الطلب المفرد يُنسب للسيارة التي كانت بعهدة المندوب وقت الطلب.', 'A single order goes to the vehicle in the driver’s custody at that time.')}</li>
               <li>{t('الإجمالي اليومي يُنسب فقط إذا استخدم المندوب سيارة واحدة في ذلك اليوم.', 'A daily total is attributed only if the driver used one vehicle that day.')}</li>
               <li>{t('لا مطابقة بالاسم أو التخمين.', 'No matching by name or guesswork.')}</li>
-              <li>{t('ما لا يُطابق يظهر مع السبب، ويجعل تكلفة الطلب «بيانات الطلبات ناقصة» للسيارات المتأثرة.', 'Unmatched rows appear with the reason and make per-order cost “orders data incomplete” for affected vehicles.')}</li>
+              <li>{t('ما لا يُطابق يظهر مع السبب، ويجعل تكلفة الطلب «بيانات الطلبات ناقصة» للسيارات المتأثرة وحدها.', 'Unmatched rows appear with the reason and make per-order cost “orders data incomplete” for the affected vehicles only.')}</li>
             </ul>
           </section>
         </aside>

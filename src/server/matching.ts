@@ -39,7 +39,7 @@ export function matchDaily(spans: CustodySpan[] | undefined, day: string): Match
 }
 
 /** السيارات التي استخدمها مندوب في يوم (لتحديد الصفوف غير المطابقة التي قد تخص سيارة) */
-export function vehiclesOnDay(spans: CustodySpan[] | undefined, day: string): number[] {
-  const a = dayStart(day), b = dayEndExclusive(day);
+export function vehiclesOnDay(spans: CustodySpan[] | undefined, day: string, lastDay = day): number[] {
+  const a = dayStart(day), b = dayEndExclusive(lastDay);
   return [...new Set((spans ?? []).filter((s) => s.start < b && s.end > a).map((s) => s.vehicleId))];
 }
