@@ -26,7 +26,7 @@ export const isSetupKind = (k: unknown): k is SetupKind => typeof k === 'string'
 export const setupKinds = (ctx: Ctx) => (Object.keys(SETUP) as SetupKind[]).filter((k) => ctx.kind !== 'DRIVER' && ctx.perms.has(SETUP[k].perm));
 /** نسخة العرض المستضافة موارد محدودة وزوار مشتركون، فحدّها أصغر */
 export const MAX_SETUP_ROWS = isOnlineDemo() ? 50 : 2000;
-const MAX_BYTES = 3 * 1024 * 1024;
+const MAX_BYTES = isOnlineDemo() ? 512 * 1024 : 3 * 1024 * 1024, MAX_UNZIPPED = (isOnlineDemo() ? 3 : 12) * 1024 * 1024;
 /** حساب مستورد لم تصدر له كلمة مرور بعد: قيمة لا تطابق أي كلمة، فلا يمكن الدخول به */
 const NO_PASSWORD = '!';
 
@@ -173,13 +173,13 @@ export async function previewSetup(ctx: Ctx, input: { kind: string; fileName: st
   if (!isSetupKind(input.kind)) throw new DomainError('اختر نوع الملف.', 'Choose the file type.');
   const kind = input.kind, def = SETUP[kind], cid = ctx.user.companyId;
   requirePerm(ctx, def.perm);
-  if (input.buf.length > MAX_BYTES) throw new DomainError('الملف أكبر من 3 ميجابايت.', 'File is larger than 3 MB.', 'FILE_TOO_LARGE');
-  const table = await readTable(input.buf, input.fileName, { sheet: kind.toLowerCase(), cols: def.cols.length, timeCols: def.timeCols });
+  if (input.buf.length > MAX_BYTES) throw new DomainError('حجم الملف أكبر من المسموح.', 'The file is too large.', 'FILE_TOO_LARGE');
+  const table = await readTable(input.buf, input.fileName, { sheet: kind.toLowerCase(), cols: def.cols.length, timeCols: def.timeCols, maxRows: MAX_SETUP_ROWS, maxUnzipped: MAX_UNZIPPED });
   if (!table.length) throw new DomainError('الملف فارغ.', 'The file is empty.');
   const header = table[0].map((h) => h.toLowerCase().trim());
   if (def.cols.slice(0, def.required).some((c, k) => header[k] !== c)) throw new DomainError(`عناوين الأعمدة لا تطابق القالب: ${def.cols.join(', ')}`, `Column headers do not match the template: ${def.cols.join(', ')}`);
   if (table.length < 2) throw new DomainError('لا توجد صفوف في الملف.', 'The file has no rows.');
-  if (table.length > MAX_SETUP_ROWS + 1) throw new DomainError(`الحد ${MAX_SETUP_ROWS} صف في الملف. قسّمه على أكثر من ملف.`, `Max ${MAX_SETUP_ROWS} rows per file. Split it into several files.`);
+  if (table.length > MAX_SETUP_ROWS + 1) throw new DomainError(`الحد ${MAX_SETUP_ROWS} صف في الملف. قسّمه على أكثر من ملف.`, `Max ${MAX_SETUP_ROWS} rows per file. Split it into several files.`, 'TOO_MANY_ROWS');
   const raw = table.slice(1).map((r, k) => ({ row: k + 2, v: def.cols.map((_, c) => (r[c] ?? '').trim()) }));
   const r = await check(prisma, kind, cid, raw), good = new Set(r.ok.map((x) => x.row));
   const errorRows = new Set(r.issues.filter((i) => i.type === 'error').map((i) => i.row)).size, existingRows = r.issues.filter((i) => i.type === 'exists').length;

@@ -6,7 +6,7 @@ import { PrismaClient } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { loadCtx, verifyPassword, type Ctx } from '@/lib/auth';
 import { createCompany } from '@/server/bootstrap';
-import { commitSetup, countWaiting, discardSetup, getSetup, issuePasswords, previewSetup, setupTemplate } from '@/server/setup-import';
+import { commitSetup, countWaiting, discardSetup, getSetup, issuePasswords, MAX_SETUP_ROWS, previewSetup, setupTemplate } from '@/server/setup-import';
 import { addDays, todayRiyadh } from '@/lib/time';
 import { driver, expectDomain, freshDriver, freshVehicle, ops, owner } from './helpers';
 
@@ -154,6 +154,10 @@ describe('استيراد بيانات البداية', () => {
     const f = await getSetup(o, await previewSetup(o, { kind: 'VEHICLES', fileName: 'x.xlsx', buf: Buffer.from(await wb.xlsx.writeBuffer()) }));
     expect(f.rows.map((r) => r.v[1])).toEqual(['FX 7']); // القيمة المحفوظة فقط
     expect(g(f)).toEqual([3]); // صيغة بلا قيمة = لوحة ناقصة
+    // الحد يوقف القراءة نفسها، والملف المضغوط بشدة يُرفض قبل فتحه
+    await expectDomain(up(o, 'VEHICLES', [V, ...Array.from({ length: MAX_SETUP_ROWS + 1 }, (_, k) => `L-${k},LP ${k},A,B,2024,rented,`)]), 'TOO_MANY_ROWS');
+    const zip = new (await import('jszip')).default(); zip.file('a.xml', Buffer.alloc(20 * 1024 * 1024, 0x41));
+    await expectDomain(previewSetup(o, { kind: 'VEHICLES', fileName: 'z.xlsx', buf: await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }) }));
     for (const f of ['csv', 'xlsx'] as const) {
       const id = await previewSetup(await owner(), { kind: 'DRIVERS', fileName: `t.${f}`, buf: await setupTemplate('DRIVERS', f, true) });
       expect(await batch(id)).toMatchObject({ validRows: 2, errorRows: 0 });

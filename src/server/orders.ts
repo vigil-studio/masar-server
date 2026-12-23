@@ -9,6 +9,7 @@ import { DomainError, NotFoundError } from '@/lib/errors';
 import { isDay, riyadhLocalToDate, dayOf, todayRiyadh } from '@/lib/time';
 import { loadSpans, matchDaily, matchSingle } from './matching';
 import type { RejectedRow } from './rejected';
+import { isOnlineDemo } from '@/lib/online';
 
 export const TEMPLATE_COLUMNS = ['row_type', 'order_id', 'order_datetime', 'date', 'driver_code', 'orders_count'] as const;
 export type RowError = { row: number; ar: string; en: string };
@@ -25,14 +26,15 @@ function cellText(v: unknown): string {
   return String(v).trim();
 }
 
-const XLSX_MAX_UNCOMPRESSED = 40 * 1024 * 1024;
+// نسخة العرض المستضافة ذاكرتها محدودة، فسقف فك الضغط فيها أصغر
+const XLSX_MAX_UNCOMPRESSED = (isOnlineDemo() ? 8 : 40) * 1024 * 1024;
 const XLSX_MAX_ENTRIES = 500;
 
 /**
  * يمنع «قنبلة الضغط» بفك كل ملف داخلي فعليًا مع سقف للناتج، بدل الثقة بالأحجام المعلنة في الملف.
  * يمر على كل مدخلات الدليل المركزي (وهي ما تقرؤه مكتبة Excel)، ويرفض ZIP64 والطرق غير المعروفة والملفات المشوهة.
  */
-export function assertSafeXlsx(buf: Buffer) {
+export function assertSafeXlsx(buf: Buffer, cap = XLSX_MAX_UNCOMPRESSED) {
   const bad = () => new DomainError('ملف Excel غير صالح أو كبير جدًا بعد فك الضغط.', 'Invalid Excel file or too large when uncompressed.');
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
@@ -60,13 +62,13 @@ export function assertSafeXlsx(buf: Buffer) {
       const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
       if (start + csize > buf.length) throw bad();
       const data = buf.subarray(start, start + csize);
-      const remaining = XLSX_MAX_UNCOMPRESSED - total;
+      const remaining = cap - total;
       let out: number;
       if (method === 0) out = csize;
       else if (method === 8) out = inflateRawSync(data, { maxOutputLength: Math.max(1, remaining) }).length;
       else throw bad();
       total += out;
-      if (total > XLSX_MAX_UNCOMPRESSED) throw bad();
+      if (total > cap) throw bad();
       off += 46 + buf.readUInt16LE(off + 28) + buf.readUInt16LE(off + 30) + buf.readUInt16LE(off + 32);
     }
     if (off !== eocd || walked !== entries) throw bad();
@@ -77,21 +79,22 @@ export function assertSafeXlsx(buf: Buffer) {
 }
 
 /** يقرأ ملف CSV أو Excel ويرجع صفوفًا نصية. timeCols: أعمدة التاريخ والوقت؛ بقية التواريخ تُقرأ يومًا فقط. */
-export async function readTable(buf: Buffer, fileName: string, o: { sheet: string; cols: number; timeCols: number[] } = { sheet: 'orders', cols: TEMPLATE_COLUMNS.length, timeCols: [3] }): Promise<string[][]> {
+export async function readTable(buf: Buffer, fileName: string, o: { sheet: string; cols: number; timeCols: number[]; maxRows?: number; maxUnzipped?: number } = { sheet: 'orders', cols: TEMPLATE_COLUMNS.length, timeCols: [3] }): Promise<string[][]> {
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.csv')) {
     let text = buf.toString('utf8');
     if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-    return parseCsv(text);
+    return parseCsv(text, o.maxRows);
   }
   if (lower.endsWith('.xlsx')) {
-    assertSafeXlsx(buf);
+    assertSafeXlsx(buf, o.maxUnzipped);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buf as unknown as ArrayBuffer);
     const ws = wb.worksheets.find((w) => w.name === o.sheet) ?? wb.worksheets[0];
     if (!ws) return [];
     const out: string[][] = [];
     ws.eachRow({ includeEmpty: false }, (row) => {
+      if (out.length > (o.maxRows ?? Infinity)) throw tooManyRows(o.maxRows!);
       const vals: string[] = [];
       for (let c = 1; c <= o.cols; c++) {
         const v = row.getCell(c).value;
@@ -109,7 +112,9 @@ function excelDate(d: Date, withTime: boolean) {
   return withTime ? iso.slice(0, 16).replace('T', ' ') : iso.slice(0, 10);
 }
 
-export function parseCsv(text: string): string[][] {
+const tooManyRows = (n: number) => new DomainError(`الحد ${n} صف في الملف. قسّمه على أكثر من ملف.`, `Max ${n} rows per file. Split it into several files.`, 'TOO_MANY_ROWS');
+/** maxRows لا يشمل صف العناوين، ويوقف القراءة عند تجاوزه */
+export function parseCsv(text: string, maxRows = Infinity): string[][] {
   const rows: string[][] = [];
   let row: string[] = [], cur = '', q = false;
   for (let i = 0; i < text.length; i++) {
@@ -122,6 +127,7 @@ export function parseCsv(text: string): string[][] {
       if (ch === '\r' && text[i + 1] === '\n') i++;
       row.push(cur.trim()); cur = '';
       if (row.some((c) => c !== '')) rows.push(row);
+      if (rows.length > maxRows + 1) throw tooManyRows(maxRows);
       row = [];
     } else cur += ch;
   }
