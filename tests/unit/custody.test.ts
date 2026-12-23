@@ -82,3 +82,17 @@ describe('العهدة', () => {
     await expectDomain(requestReturn(d.ctx, c.id, { ...H, odometer: 49000 }));
   });
 });
+
+describe('تزامن العهدة بحجم أكبر', () => {
+  it('25 دورة استلام وطلب تسليم واعتماد معًا، مع ضغط مزدوج على كل خطوة', async () => {
+    const o = await ops();
+    const set = [];
+    for (let i = 0; i < 25; i++) set.push({ v: await freshVehicle(), d: await freshDriver() });
+    const twice = async (fn: () => Promise<unknown>) => (await Promise.allSettled([fn(), fn()])).filter((r) => r.status === 'fulfilled').length;
+    const cs = await Promise.all(set.map((s) => assignVehicle(o, { vehicleId: s.v.id, driverId: s.d.user.id })));
+    expect(await Promise.all(cs.map((c, i) => twice(() => confirmPickup(set[i].d.ctx, c.id, H))))).toEqual(cs.map(() => 1));
+    expect(await Promise.all(cs.map((c, i) => twice(() => requestReturn(set[i].d.ctx, c.id, { ...H, odometer: 50100 }))))).toEqual(cs.map(() => 1));
+    expect(await Promise.all(cs.map((c) => twice(() => approveReturn(o, c.id))))).toEqual(cs.map(() => 1));
+    expect(await prisma.custody.count({ where: { id: { in: cs.map((c) => c.id) }, status: 'CLOSED' } })).toBe(25);
+  });
+});

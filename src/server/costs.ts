@@ -42,10 +42,15 @@ export async function computeCosts(companyId: number, from: string, to: string, 
   }
   const ids = [...map.keys()];
   const overlapWhere = { serviceStart: { lte: to }, serviceEnd: { gte: from } };
-  const expenses = await prisma.expense.findMany({
-    where: { companyId, ...overlapWhere, OR: [{ vehicleId: { in: ids } }, { allocations: { some: { vehicleId: { in: ids } } } }] },
-    include: { allocations: true, category: true },
-  });
+  // الأعمدة المطلوبة فقط: الأسطول الكبير فيه آلاف المصاريف في الشهر. المشترك وحده يحتاج توزيعه.
+  const cols = { id: true, vehicleId: true, total: true, serviceStart: true, serviceEnd: true, status: true, categoryId: true } as const;
+  const [direct, shared, cats] = await Promise.all([
+    prisma.expense.findMany({ where: { companyId, ...overlapWhere, vehicleId: { in: ids } }, select: cols }),
+    prisma.expense.findMany({ where: { companyId, ...overlapWhere, vehicleId: null, allocations: { some: { vehicleId: { in: ids } } } }, select: { ...cols, allocations: { select: { vehicleId: true, total: true } } } }),
+    prisma.expenseCategory.findMany({ where: { companyId }, select: { id: true, key: true } }),
+  ]);
+  const keyOf = new Map(cats.map((c) => [c.id, c.key]));
+  const expenses = [...direct.map((e) => ({ ...e, allocations: [] as { vehicleId: number; total: number }[] })), ...shared].sort((a, b) => a.id - b.id);
   for (const e of expenses) {
     const parts = e.vehicleId != null ? [{ vehicleId: e.vehicleId, total: e.total }] : e.allocations.map((a) => ({ vehicleId: a.vehicleId, total: a.total }));
     for (const p of parts) {
@@ -53,7 +58,7 @@ export async function computeCosts(companyId: number, from: string, to: string, 
       if (!c) continue;
       const amt = shareInPeriod(p.total, e.serviceStart, e.serviceEnd, from, to);
       if (e.status === 'APPROVED') {
-        const key = e.category.key ?? `cat:${e.categoryId}`;
+        const key = keyOf.get(e.categoryId) ?? `cat:${e.categoryId}`;
         c.byCategory[key] = (c.byCategory[key] ?? 0) + amt;
         if (key === 'rent') c.rent += amt; else if (key === 'fuel') c.fuel += amt; else if (key === 'repair') c.repair += amt; else c.other += amt;
         c.expenses += amt;
@@ -91,10 +96,12 @@ async function computeOrders(companyId: number, from: string, to: string, map: M
   }
   const totalDays = daysInclusive(from, to);
   const uncovered = totalDays - covered.size;
-  const rows = await prisma.orderRow.findMany({ where: { companyId, committed: true, day: { gte: from, lte: to } } });
   const drivers = await prisma.user.findMany({ where: { companyId, driverCode: { not: null } }, select: { id: true, driverCode: true } });
   const byCode = new Map(drivers.map((d) => [d.driverCode!, d.id]));
   const spans = await loadSpans(companyId);
+  // لعدد قليل من السيارات تكفي صفوف المناديب الذين استخدموها؛ صف أي مندوب آخر لا يؤثر عليها
+  const codes = map.size <= 100 ? drivers.filter((d) => spans.get(d.id)?.some((s) => map.has(s.vehicleId))).map((d) => d.driverCode!) : null;
+  const rows = await prisma.orderRow.findMany({ where: { companyId, committed: true, day: { gte: from, lte: to }, ...(codes ? { driverCode: { in: codes } } : {}) }, select: { driverCode: true, kind: true, orderAt: true, day: true, count: true } });
   const matched = new Map<number, number>();
   const ambiguous = new Map<number, number>();
   for (const r of rows) {

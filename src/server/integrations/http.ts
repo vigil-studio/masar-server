@@ -1,3 +1,4 @@
+import { boundedBytes } from '@/lib/bounded';
 import { ProviderError } from './types';
 
 const TIMEOUT_MS = 20_000;
@@ -17,8 +18,13 @@ export async function providerJson(url: string, init: { method?: 'GET' | 'POST';
   if (res.status >= 500) throw new ProviderError('UNAVAILABLE', retryAfter(res.headers.get('retry-after')));
   if (!res.ok) throw new ProviderError('BAD_RESPONSE');
   let text: string;
-  try { text = await res.text(); } catch (e) { throw new ProviderError(e instanceof Error && e.name === 'TimeoutError' ? 'TIMEOUT' : 'UNAVAILABLE'); }
-  if (text.length > MAX_BYTES) throw new ProviderError('BAD_RESPONSE');
+  try {
+    const raw = await boundedBytes(res.body, MAX_BYTES);
+    if (!raw) throw new ProviderError('BAD_RESPONSE');
+    text = new TextDecoder().decode(raw);
+  } catch (e) {
+    if (e instanceof ProviderError) throw e;
+    throw new ProviderError(e instanceof Error && e.name === 'TimeoutError' ? 'TIMEOUT' : 'UNAVAILABLE'); }
   try { return JSON.parse(text); } catch { throw new ProviderError('BAD_RESPONSE'); }
 }
 export function retryAfter(v: string | null): number | undefined {

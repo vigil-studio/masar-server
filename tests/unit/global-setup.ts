@@ -5,6 +5,7 @@ import { mkdirSync } from 'node:fs';
 export default async function setup() {
   const url = process.env.MASAR_TEST_DB!;
   mkdirSync('.tmp/test-runs', { recursive: true });
+  process.env.STORAGE_DIR = './.tmp/test-storage';
   execSync('npx prisma migrate deploy', { stdio: 'pipe', env: { ...process.env, DATABASE_URL: url } });
   const { PrismaClient } = await import('@prisma/client');
   const { seedDemo } = await import('../../src/server/seed');

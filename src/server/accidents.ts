@@ -267,5 +267,5 @@ export async function countAccidents(ctx: Ctx, f: AccidentFilter) {
 }
 export async function listAccidents(ctx: Ctx, f: AccidentFilter, page: { skip: number; take: number }, sort: 'new' | 'old' = 'new') {
   const dir = sort === 'old' ? 'asc' as const : 'desc' as const;
-  return prisma.accident.findMany({ where: accidentWhere(ctx, f), include: { vehicle: { select: { id: true, code: true, plate: true } }, driver: { select: { id: true, name: true, driverCode: true } }, assignee: { select: { id: true, name: true } }, _count: { select: { issues: true } } }, orderBy: [{ occurredAt: dir }, { id: dir }], ...page });
+  return prisma.accident.findMany({ where: accidentWhere(ctx, f), include: { vehicle: { select: { id: true, code: true, plate: true } }, driver: { select: { id: true, name: true, driverCode: true } }, assignee: { select: { id: true, name: true } }, _count: { select: { issues: true } } }, orderBy: [{ occurredAt: dir }, { id: dir }], skip: page.skip, take: page.take });
 }

@@ -3,6 +3,7 @@ import { sealData, unsealData } from 'iron-session';
 import { NextResponse } from 'next/server';
 import { loadCtx, type Ctx } from '@/lib/auth';
 import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
+import { boundedBytes } from '@/lib/bounded';
 
 /**
  * طبقة API للواجهة المنفصلة (مثلًا على GitHub Pages).
@@ -74,7 +75,9 @@ async function guard(req: Request, fn: () => Promise<unknown>, multipart = false
   try {
     const type = req.headers.get('content-type') ?? '';
     const isForm = multipart && type.startsWith('multipart/form-data');
-    if (isForm && !(Number(req.headers.get('content-length')) <= MAX_UPLOAD)) return json(req, errorBody('TOO_LARGE', 'حجم الطلب أكبر من المسموح.', 'Request is too large.'), 413);
+    // الترويسة مطلوبة هنا، والحد الفعلي يُطبق أيضًا أثناء القراءة في fields()
+    const len = req.headers.get('content-length') ?? '';
+    if (isForm && !(/^\d+$/.test(len) && Number(len) <= MAX_UPLOAD)) return json(req, errorBody('TOO_LARGE', 'حجم الطلب أكبر من المسموح.', 'Request is too large.'), 413);
     if (req.method === 'POST' && !isForm && !type.startsWith('application/json')) {
       return json(req, errorBody('BAD_CONTENT_TYPE', 'نوع المحتوى يجب أن يكون JSON.', 'Content-Type must be application/json.'), 415);
     }
@@ -117,7 +120,9 @@ export function intParam(v: string | undefined) {
 export async function fields(req: Request): Promise<{ get: (k: string) => string; files: File[] }> {
   if ((req.headers.get('content-type') ?? '').startsWith('multipart/form-data')) {
     let f: FormData;
-    try { f = await req.formData(); } catch { throw new DomainError('طلب غير صالح.', 'Invalid request body.', 'BAD_FORM'); }
+    const raw = await boundedBytes(req.body, MAX_UPLOAD);
+    if (!raw) throw new DomainError('حجم الطلب أكبر من المسموح.', 'Request is too large.', 'TOO_LARGE');
+    try { f = await new Response(raw, { headers: { 'content-type': req.headers.get('content-type')! } }).formData(); } catch { throw new DomainError('طلب غير صالح.', 'Invalid request body.', 'BAD_FORM'); }
     return { get: (k) => { const v = f.get(k); return typeof v === 'string' ? v : ''; }, files: f.getAll('files').filter((x): x is File => typeof x !== 'string' && x.size > 0) };
   }
   const b = await body(req);
