@@ -25,7 +25,7 @@ import path from 'node:path';
     await time(`اعتماد ${kind}`, () => commitSetup(ctx, id, true), (n) => `أُضيف ${n} · مرفوض ${b.errorRows}`); return b;
   };
   await up('VEHICLES', ['code,plate,make,model,year,ownership,notes', ...Array.from({ length: N }, (_, i) => `IC${i},ICP ${i},سيدان,صغيرة,2024,owned,`)]);
-  await up('DRIVERS', ['driver_code,name,phone', ...Array.from({ length: N }, (_, i) => `ICD-${i},مندوب قياس ${i},05${String(70000000 + i)}`)]);
+  await up('DRIVERS', ['driver_code,name,phone', ...Array.from({ length: N }, (_, i) => `ICD-${i},مندوب قياس ${i},05${String(99000000 + i)}`)]);
   // كل سيارة لها عهدة شهر، والصف العاشر من كل عشرة عداده ناقص فيُرفض
   const cu = await up('CUSTODY', ['vehicle_code,driver_code,start,end,start_odometer,end_odometer,notes', ...Array.from({ length: N }, (_, i) => `IC${i},ICD-${i},2026-10-01,2026-10-31,${i % 10 === 9 ? 500 : 100},${i % 10 === 9 ? 100 : 900},`)]);
   const M = 20_000, bad = 200, rows = Array.from({ length: M }, (_, i) => { const d = i % 1800, k = Math.floor(i / 1800) + 1, n = d + Math.floor(d / 9); return `daily,,,2026-10-${String(k).padStart(2, '0')},ICD-${n},${i < bad ? 'x' : 5}`; });
