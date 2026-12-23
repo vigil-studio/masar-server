@@ -37,12 +37,12 @@ function password() {
   if (!s || s.length < 32) throw new Error('SESSION_SECRET must be set (32+ chars). See .env.example');
   return `${s}:provider-credentials`;
 }
-/** عنوان عام عبر https فقط: لا عناوين داخلية ولا أرقام IP، حتى لا يُستخدم الخادم للوصول لشبكته */
+/** فحص شكل العنوان عند الحفظ: https واسم عام. المنع الفعلي للعناوين الداخلية وقت الاتصال في outbound.ts */
 export function publicHttps(raw: string): string | null {
   let u: URL;
   try { u = new URL(raw); } catch { return null; }
   const h = u.hostname.toLowerCase().replace(/\.$/, '');
-  if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) return null;
+  if (u.protocol !== 'https:' || u.port || u.username || u.password || u.search || u.hash) return null;
   if (!h.includes('.') || h.includes(':') || /^[\d.]+$/.test(h) || /(^|\.)(localhost|local|internal|lan|home|arpa)$/.test(h)) return null;
   return `${u.origin}${u.pathname}`.replace(/\/+$/, '');
 }

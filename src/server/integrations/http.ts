@@ -1,16 +1,18 @@
 import { boundedBytes } from '@/lib/bounded';
+import { providerFetch } from './outbound';
 import { ProviderError } from './types';
 
 const TIMEOUT_MS = 20_000;
 const MAX_BYTES = 5 * 1024 * 1024;
 
-/** طلب قراءة لمزوّد خارجي عبر HTTPS فقط، بمهلة وحد حجم وأخطاء مصنّفة. لا يُسجّل العنوان ولا الترويسات ولا الرد. */
-export async function providerJson(url: string, init: { method?: 'GET' | 'POST'; headers?: Record<string, string>; body?: string } = {}, f: typeof fetch = fetch): Promise<unknown> {
+/** طلب قراءة لمزوّد خارجي عبر HTTPS ولعناوين عامة فقط (outbound.ts)، بمهلة وحد حجم وأخطاء مصنّفة. لا يُسجّل العنوان ولا الترويسات ولا الرد. */
+export async function providerJson(url: string, init: { method?: 'GET' | 'POST'; headers?: Record<string, string>; body?: string } = {}, f: typeof fetch = providerFetch): Promise<unknown> {
   if (!/^https:\/\//i.test(url)) throw new ProviderError('NOT_CONNECTED');
   let res: Response;
   try {
     res = await f(url, { method: init.method ?? 'GET', headers: { Accept: 'application/json', ...init.headers }, body: init.body, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS), cache: 'no-store' });
   } catch (e) {
+    if (e instanceof ProviderError) throw e;
     throw new ProviderError(e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError') ? 'TIMEOUT' : 'UNAVAILABLE');
   }
   if (res.status === 401 || res.status === 403) throw new ProviderError('AUTH');

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { riyadhLocalToDate } from '@/lib/time';
 import { providerJson } from './http';
+import { providerFetch } from './outbound';
 import { ProviderError, type FuelAdapter, type FuelItem, type Readiness } from './types';
 
 /**
@@ -41,7 +42,7 @@ export function parseBill(raw: unknown): (FuelItem & { status: string }) | null 
   return { externalId, externalVehicleId, externalPlate: plate || null, at, amount, quantityMl, station, documentRef: str(b.trip_number) || null, status: str(b.status) };
 }
 
-export function petroappAdapter(cfg = petroappConfig(), f: typeof fetch = fetch, pauseMs = 250): FuelAdapter {
+export function petroappAdapter(cfg = petroappConfig(), f: typeof fetch = providerFetch, pauseMs = 250): FuelAdapter {
   let token: { value: string; until: number } | null = null;
   const login = async () => {
     const r = obj(await providerJson(`${cfg.baseUrl}/get_apiKey`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: cfg.username, password: cfg.password }).toString() }, f));

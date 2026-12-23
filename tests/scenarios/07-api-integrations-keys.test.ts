@@ -1,3 +1,4 @@
+import { createServer } from 'node:net';
 import { describe, it, expect } from 'vitest';
 import { prisma } from '@/lib/db';
 import { loadCtx, type Ctx } from '@/lib/auth';
@@ -14,6 +15,8 @@ import { clearCredentials, credentialViews, loadCredentials, publicHttps, saveCr
 import { adapterFor } from '@/server/integrations/registry';
 import { integrationOverview, setIntegrationEnabled } from '@/server/integrations/runner';
 import { parseBill, petroappAdapter } from '@/server/integrations/petroapp';
+import { isPublicAddress, outboundFetch } from '@/server/integrations/outbound';
+import { providerJson } from '@/server/integrations/http';
 import { createExpense } from '@/server/expenses';
 import { freshVehicle, no, ops, owner, spend, uid } from './kit';
 
@@ -54,7 +57,7 @@ describe('مفاتيح API', () => {
   it('الإزالة توقف المزامنة وتعيد «غير مربوط»', async () => { const { w } = await real(); await saveCredentials(w, 'PETROAPP', petro); await setIntegrationEnabled(w, 'PETROAPP', true); await clearCredentials(w, 'PETROAPP'); expect(await missing(w)).toMatchObject({ state: 'NOT_READY', enabled: false }); });
   it('مفتاح إدريس أو AWTL يُحفظ، لكن الربط لا يدّعي أنه يعمل', async () => { const { w } = await real(); for (const p of ['WAIE', 'AWTL'] as const) { await saveCredentials(w, p, { apiKey: 'KEY-123' }); expect((await integrationOverview(w)).providers.find((x) => x.provider === p)!.state).toBe('NOT_READY'); await no(setIntegrationEnabled(w, p, true), 'NOT_CONNECTED'); } });
   it('حقول ناقصة أو مزوّد غير معروف', async () => { const { w } = await real(); await no(saveCredentials(w, 'WAIE', {}), 'REQUIRED'); await no(saveCredentials(w, 'PETROAPP', { ...petro, username: '' }), 'REQUIRED'); await no(saveCredentials(w, 'constructor', petro), 'NOT_FOUND'); });
-  it.each(['http://api.provider.example', 'https://localhost', 'https://127.0.0.1', 'https://169.254.169.254/latest', 'https://[::1]', 'https://2130706433', 'https://db.internal', 'https://u:p@api.example', 'javascript:alert(1)'])('عنوان غير مسموح: %s', (u) => { expect(publicHttps(u)).toBeNull(); });
+  it.each(['http://api.provider.example', 'https://api.provider.example:6379', 'https://localhost', 'https://127.0.0.1', 'https://169.254.169.254/latest', 'https://[::1]', 'https://2130706433', 'https://db.internal', 'https://u:p@api.example', 'javascript:alert(1)'])('عنوان غير مسموح: %s', (u) => { expect(publicHttps(u)).toBeNull(); });
 });
 
 describe('رد مزوّد الوقود', () => {
@@ -63,4 +66,16 @@ describe('رد مزوّد الوقود', () => {
   it('الفاتورة نفسها تعطي البصمة نفسها، وتغيّر المبلغ يغيّرها', () => { expect(parseBill(bill)!.externalId).toBe(parseBill({ ...bill })!.externalId); expect(parseBill({ ...bill, cost: '58' })!.externalId).not.toBe(parseBill(bill)!.externalId); });
   it('فاتورة بلا تاريخ أو بمبلغ نصي لا تدخل', () => { expect(parseBill({ ...bill, bill_date: '' })).toBeNull(); expect(parseBill({ ...bill, cost: 'مجانًا' })).toBeNull(); });
   it('مفتاح مرفوض من المزوّد: خطأ واضح بلا كشف السر', async () => { const a = petroappAdapter({ ...petro, statuses: ['1'] }, (async () => new Response('{}', { status: 401 })) as typeof fetch, 0); const e = await a.fetchRange({ from: '2026-12-20', to: '2026-12-20', until: new Date(), vehicles: [] }).catch((x) => x); expect(e.code).toBe('AUTH'); expect(String(e)).not.toContain(petro.password); });
+});
+
+describe('الخادم لا يصل لشبكته الداخلية عبر عنوان المزوّد', () => {
+  it.each(['127.0.0.1', '10.1.2.3', '172.16.0.9', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '::ffff:8.8.8.8', '64:ff9b::a00:1', '2002:7f00:1::', '2001:db8::1', 'ليس عنوانًا'])('مرفوض: %s', (ip) => { expect(isPublicAddress(ip)).toBe(false); });
+  it.each(['8.8.8.8', '1.1.1.1', '172.32.0.1', '100.128.0.1', '2606:4700:4700::1111'])('عام: %s', (ip) => { expect(isPublicAddress(ip)).toBe(true); });
+  it.each<[string, { address: string; family: number }[][]]>([['اسم عام يشير لعنوان داخلي', [[{ address: '127.0.0.1', family: 4 }]]], ['عنوان عام معه داخلي', [[{ address: '8.8.8.8', family: 4 }, { address: '127.0.0.1', family: 4 }]]], ['IPv6 يخفي عنوانًا داخليًا', [[{ address: '::ffff:127.0.0.1', family: 6 }]]], ['بلا نتيجة', [[]]]])('%s: لا يُفتح أي اتصال', async (_n, [answer]) => {
+    let hits = 0; const s = createServer((c) => { hits++; c.destroy(); }); await new Promise<void>((r) => s.listen(0, '127.0.0.1', r)); const port = (s.address() as { port: number }).port;
+    const e = await providerJson(`https://api.provider.example:${port}/bills`, {}, outboundFetch((_h, cb) => cb(null, answer), true)).catch((x) => x) as { code: string }; s.close();
+    expect(e.code).toBe('NOT_CONNECTED'); expect(hits).toBe(0);
+  });
+  it.each(['https://example.com:8443/x', 'https://127.0.0.1/x', 'https://[::1]/x', 'https://169.254.169.254/latest', 'https://2130706433/x'])('رقم IP أو منفذ آخر من متغيرات البيئة: %s', async (u) => { expect((await providerJson(u).catch((x) => x) as { code: string }).code).toBe('NOT_CONNECTED'); });
+  it('تحويل المزوّد إلى عنوان آخر لا يُتبع', async () => { let n = 0; const f = (async () => { n++; return new Response(null, { status: 302, headers: { location: 'https://127.0.0.1/' } }); }) as unknown as typeof fetch; expect((await providerJson('https://api.provider.example', {}, f).catch((x) => x) as { code: string }).code).toBe('BAD_RESPONSE'); expect(n).toBe(1); });
 });
