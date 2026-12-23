@@ -27,9 +27,9 @@ function cellText(v: unknown): string {
 }
 
 // نسخة العرض المستضافة ذاكرتها محدودة، فسقف فك الضغط فيها أصغر
-const XLSX_MAX_UNCOMPRESSED = (isOnlineDemo() ? 8 : 40) * 1024 * 1024;
+const XLSX_MAX_UNCOMPRESSED = (isOnlineDemo() ? 3 : 40) * 1024 * 1024;
 const XLSX_MAX_ENTRIES = 500;
-const MAX_ORDER_ROWS = 20_000, MAX_ORDER_BYTES = (isOnlineDemo() ? 1 : 5) * 1024 * 1024;
+const MAX_ORDER_ROWS = isOnlineDemo() ? 2000 : 20_000, MAX_ORDER_BYTES = (isOnlineDemo() ? 1 : 5) * 1024 * 1024;
 /** لا نحتاج إلا قيم الخلايا. هذه العناصر تُوسَّع داخل المكتبة حسب مدى يكتبه الملف، فملف صغير قد يستهلك كل الذاكرة. */
 const IGNORED_NODES = ['cols', 'mergeCells', 'dataValidations', 'conditionalFormatting', 'autoFilter', 'extLst'];
 
