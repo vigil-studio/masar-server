@@ -102,6 +102,17 @@ function assert(c: unknown, m: string): asserts c { if (!c) throw new Error(m); 
       const get = async (u: string) => (await m.context().request.get(BASE + u, { maxRedirects: 0 })).status();
       assert([303, 307, 404].includes(await get('/import')), 'import page'); assert((await get('/api/import/template?kind=VEHICLES')) === 403, 'template');
     });
+    await step('صف طلبات مرفوض: التكلفة ناقصة لسيارته وحدها، ثم يُغلق بسبب ويظهر ملاحظة', async () => {
+      const q = '?from=2026-11-01&to=2026-11-30', ids = await db.vehicle.findMany({ orderBy: { code: 'asc' } }), text = async (i: number) => { await p.goto(`${BASE}/vehicles/${ids[i].id}${q}`); return p.locator('body').innerText(); };
+      await p.goto(`${BASE}/orders`); await p.fill('input[name=sourceName]', 'مصدر اختبار'); await p.fill('input[name=periodStart]', '2026-11-01'); await p.fill('input[name=periodEnd]', '2026-11-30');
+      await p.setInputFiles('input[name=file]', { name: 'o.csv', mimeType: 'text/csv', buffer: Buffer.from('row_type,order_id,order_datetime,date,driver_code,orders_count\ndaily,,,2026-11-10,CL-1,5\ndaily,,,2026-11-10,CL-2,7\ndaily,,,2026-11-11,CL-2,خطأ\n') });
+      await Promise.all([p.waitForURL(/\/orders\/\d+/), p.locator('form:has(input[name=file]) button[type=submit]').click()]);
+      await p.check('input[name=acceptRejected]'); await p.locator('button', { hasText: 'اعتماد واستيراد' }).click();
+      const card = p.getByTestId('close-rejected'); await card.waitFor(); const url = p.url();
+      assert((await text(0)).includes('بيانات الطلبات ناقصة') && !(await text(1)).includes('بيانات الطلبات ناقصة'), 'wrong vehicle affected');
+      await p.goto(url); await card.locator('input[name=reason]').fill('روجع مع المصدر'); await card.locator('button').click(); await card.getByText('روجع مع المصدر').waitFor(); assert((await card.locator('button').count()) === 0, 'still open'); await fits(p, 'closed');
+      const t0 = await text(0); assert(!t0.includes('بيانات الطلبات ناقصة') && t0.includes('أُغلقت يدويًا'), 'note missing');
+    });
     await step('EN and mobile: import pages fit', async () => {
       const m = await open('en', true); await signIn(m, '0500000900', NEW_PASS);
       const id = (await db.setupImport.findFirstOrThrow({ where: { errorRows: { gt: 0 } } })).id;
