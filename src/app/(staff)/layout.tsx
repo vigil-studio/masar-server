@@ -7,6 +7,7 @@ import { getT } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
 import { endingContracts } from '@/server/alerts';
 import { documentCounts } from '@/server/documents';
+import { setupKinds } from '@/server/setup-import';
 import { Shell, type NavItem, type Section } from '@/components/Nav';
 import { LangSwitch } from '@/components/LangSwitch';
 import { logoutAction } from '@/app/actions/auth';
@@ -65,6 +66,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   ];
   const extra: NavItem[] = [
     { href: '/notifications', label: t('التنبيهات', 'Notifications'), count: unread },
+    ...opt(setupKinds(ctx).length, { href: '/import', label: t('استيراد بيانات البداية', 'Import starter data') }),
     ...opt(p.has('integrations.view'), { href: '/integrations', label: t('الربط مع المزوّدين', 'Integrations') }),
     ...opt(p.has('users.view'), { href: '/users', label: t('المستخدمون والأدوار', 'Users & roles') }),
     ...opt(p.has('settings.manage') || p.has('roles.manage'), { href: '/settings', label: t('الإعدادات', 'Settings') }),

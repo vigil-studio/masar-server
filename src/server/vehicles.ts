@@ -14,8 +14,8 @@ export async function getVehicleForCtx(ctx: Ctx, id: number) {
   return v;
 }
 
-type VehicleInput = { code: string; plate: string; make: string; model: string; year: number; ownership: string; notes?: string | null };
-function validate(i: VehicleInput) {
+export type VehicleInput = { code: string; plate: string; make: string; model: string; year: number; ownership: string; notes?: string | null };
+export function validateVehicle(i: VehicleInput) {
   const code = String(i.code ?? '').trim(), plate = String(i.plate ?? '').trim().replace(/\s+/g, ' ');
   if (!/^[\w؀-ۿ-]{1,12}$/.test(code)) throw new DomainError('الرقم الداخلي مطلوب (حتى 12 حرفًا).', 'Internal number is required (up to 12 chars).');
   if (plate.length < 3 || plate.length > 20) throw new DomainError('اكتب لوحة السيارة.', 'Enter the plate.');
@@ -29,7 +29,7 @@ function validate(i: VehicleInput) {
 
 export async function createVehicle(ctx: Ctx, input: VehicleInput & { opStatus?: string }) {
   requirePerm(ctx, 'vehicles.manage');
-  const d = validate(input);
+  const d = validateVehicle(input);
   const dup = await prisma.vehicle.findFirst({ where: { companyId: ctx.user.companyId, OR: [{ code: d.code }, { plate: d.plate }] } });
   if (dup) throw new DomainError('الرقم الداخلي أو اللوحة مستخدمة لسيارة أخرى.', 'Internal number or plate already used.');
   return prisma.$transaction(async (tx) => {
@@ -42,7 +42,7 @@ export async function createVehicle(ctx: Ctx, input: VehicleInput & { opStatus?:
 export async function updateVehicle(ctx: Ctx, id: number, input: VehicleInput) {
   requirePerm(ctx, 'vehicles.manage');
   const v = await getVehicleForCtx(ctx, id);
-  const d = validate(input);
+  const d = validateVehicle(input);
   const dup = await prisma.vehicle.findFirst({ where: { companyId: ctx.user.companyId, id: { not: id }, OR: [{ code: d.code }, { plate: d.plate }] } });
   if (dup) throw new DomainError('الرقم الداخلي أو اللوحة مستخدمة لسيارة أخرى.', 'Internal number or plate already used.');
   await prisma.$transaction(async (tx) => {

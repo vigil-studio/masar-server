@@ -18,7 +18,10 @@ function cellText(v: unknown): string {
   if (v == null) return '';
   if (v instanceof Date) return v.toISOString();
   if (typeof v === 'object' && v && 'text' in v) return String((v as { text: unknown }).text ?? '');
-  if (typeof v === 'object' && v && 'result' in v) return String((v as { result: unknown }).result ?? '');
+  // الصيغة لا تُنفّذ: تُقرأ قيمتها المحفوظة في الملف فقط، والخطأ أو الصيغة بلا قيمة تُعامل كخلية فارغة
+  if (typeof v === 'object' && 'result' in v) return cellText((v as { result: unknown }).result);
+  if (typeof v === 'object' && !('richText' in v)) return '';
+  if (typeof v === 'object') return (v as { richText: { text: string }[] }).richText.map((r) => r.text).join('').trim();
   return String(v).trim();
 }
 
@@ -73,8 +76,8 @@ export function assertSafeXlsx(buf: Buffer) {
   }
 }
 
-/** يقرأ ملف CSV أو Excel ويرجع صفوفًا نصية */
-export async function readTable(buf: Buffer, fileName: string): Promise<string[][]> {
+/** يقرأ ملف CSV أو Excel ويرجع صفوفًا نصية. timeCols: أعمدة التاريخ والوقت؛ بقية التواريخ تُقرأ يومًا فقط. */
+export async function readTable(buf: Buffer, fileName: string, o: { sheet: string; cols: number; timeCols: number[] } = { sheet: 'orders', cols: TEMPLATE_COLUMNS.length, timeCols: [3] }): Promise<string[][]> {
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.csv')) {
     let text = buf.toString('utf8');
@@ -85,14 +88,14 @@ export async function readTable(buf: Buffer, fileName: string): Promise<string[]
     assertSafeXlsx(buf);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buf as unknown as ArrayBuffer);
-    const ws = wb.worksheets.find((w) => w.name === 'orders') ?? wb.worksheets[0];
+    const ws = wb.worksheets.find((w) => w.name === o.sheet) ?? wb.worksheets[0];
     if (!ws) return [];
     const out: string[][] = [];
     ws.eachRow({ includeEmpty: false }, (row) => {
       const vals: string[] = [];
-      for (let c = 1; c <= TEMPLATE_COLUMNS.length; c++) {
+      for (let c = 1; c <= o.cols; c++) {
         const v = row.getCell(c).value;
-        vals.push(v instanceof Date ? excelDate(v, c) : cellText(v));
+        vals.push(v instanceof Date ? excelDate(v, o.timeCols.includes(c)) : cellText(v));
       }
       out.push(vals);
     });
@@ -101,9 +104,9 @@ export async function readTable(buf: Buffer, fileName: string): Promise<string[]
   throw new DomainError('ارفع ملف CSV أو XLSX من القالب.', 'Upload a CSV or XLSX file based on the template.');
 }
 // Excel يخزن التاريخ بلا منطقة زمنية؛ نقرأ القيمة كما كُتبت
-function excelDate(d: Date, col: number) {
+function excelDate(d: Date, withTime: boolean) {
   const iso = d.toISOString();
-  return col === 3 ? iso.slice(0, 16).replace('T', ' ') : iso.slice(0, 10);
+  return withTime ? iso.slice(0, 16).replace('T', ' ') : iso.slice(0, 10);
 }
 
 export function parseCsv(text: string): string[][] {

@@ -5,6 +5,7 @@ import { createUser, updateUser, setUserActive, resetPassword, saveRole } from '
 import { saveSetting, saveStage, saveCategory, markNotifications } from '@/server/admin';
 import { syncFuel } from '@/server/fuel';
 import { previewImport, commitImport, discardImport } from '@/server/orders';
+import { previewSetup, commitSetup, discardSetup, issuePasswords } from '@/server/setup-import';
 import { getCtx } from '@/lib/current';
 import { DomainError } from '@/lib/errors';
 import type { RoleKind } from '@/lib/perms';
@@ -82,4 +83,25 @@ export async function commitImportAction(_: ActionState, f: FormData) {
 }
 export async function discardImportAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => { await discardImport(ctx, fd.id(f, 'id')); return { message: t('أُلغيت المعاينة.', 'Preview discarded.') }; }, '/orders');
+}
+export async function previewSetupAction(_: ActionState, f: FormData): Promise<ActionState> {
+  let id = 0;
+  const r = await run(async (ctx, t) => {
+    const file = fd.files(f, 'file')[0];
+    if (!file) throw new DomainError('اختر الملف.', 'Choose the file.');
+    if (file.size > 3 * 1024 * 1024) throw new DomainError('الملف أكبر من 3 ميجابايت.', 'File is larger than 3 MB.');
+    id = await previewSetup(ctx, { kind: fd.str(f, 'kind'), fileName: file.name, buf: Buffer.from(await file.arrayBuffer()) });
+    return { message: t('المعاينة جاهزة. لم يُحفظ شيء بعد.', 'Preview ready. Nothing has been saved yet.') };
+  }, '/import');
+  if (r?.ok) redirect(`/import/${id}`);
+  return r;
+}
+export async function commitSetupAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => { const n = await commitSetup(ctx, fd.id(f, 'id'), fd.bool(f, 'acceptRejected')); return { message: t(`أُضيف ${n} سجل.`, `${n} record(s) added.`) }; }, ['/import', '/vehicles', '/users', '/custody']);
+}
+export async function discardSetupAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => { await discardSetup(ctx, fd.id(f, 'id')); return { message: t('أُلغيت المعاينة.', 'Preview discarded.') }; }, '/import');
+}
+export async function issuePasswordsAction() {
+  return run(async (ctx, t) => { const list = await issuePasswords(ctx); return { message: t(`صدرت ${list.length} كلمة مرور. نزّلها الآن، فلن تظهر مرة أخرى.`, `${list.length} password(s) issued. Download them now; they will not be shown again.`), data: { list } }; }, '/users');
 }

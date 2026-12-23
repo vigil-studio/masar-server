@@ -101,6 +101,7 @@ export function lbl(map: Record<string, L>, key: string | null | undefined, loca
   return v ? v[locale] : key;
 }
 
+export const SETUP_KIND: Record<string, L> = { VEHICLES: m('السيارات', 'Vehicles'), DRIVERS: m('المناديب', 'Drivers'), CUSTODY: m('العهد السابقة', 'Past custody') };
 export const AUDIT_ACTION: Record<string, L> = {
   'user.create': m('إنشاء مستخدم', 'User created'), 'user.update': m('تعديل مستخدم', 'User updated'), 'user.activate': m('تفعيل مستخدم', 'User activated'),
   'user.deactivate': m('تعطيل مستخدم', 'User deactivated'), 'user.reset_password': m('إعادة تعيين كلمة المرور', 'Password reset'), 'user.change_password': m('تغيير كلمة المرور', 'Password changed'),
@@ -126,6 +127,7 @@ export const AUDIT_ACTION: Record<string, L> = {
   'fuel.sync': m('جلب سجلات الوقود', 'Fuel records fetched'), 'orders.import': m('استيراد تقرير طلبات', 'Order report imported'),
   'settings.update': m('تعديل الإعدادات', 'Settings changed'), 'stage.update': m('تعديل مراحل البلاغات', 'Issue stages changed'), 'stage.create': m('إضافة مرحلة بلاغ', 'Issue stage added'), 'category.update': m('تعديل تصنيف مصروف', 'Expense category changed'), 'category.create': m('إضافة تصنيف مصروف', 'Expense category added'),
   'report.export': m('تصدير تقرير', 'Report exported'),
+  'company.init': m('تهيئة شركة ومالك أول', 'Company and first owner created'), 'setup.vehicles': m('استيراد سيارات', 'Vehicles imported'), 'setup.drivers': m('استيراد مناديب', 'Drivers imported'), 'setup.custody': m('استيراد عهد سابقة', 'Past custody imported'), 'user.issue_passwords': m('إصدار كلمات مرور مؤقتة', 'Temporary passwords issued'),
   'demo.seed': m('تهيئة البيانات التجريبية', 'Demo data initialised'),
 };
 

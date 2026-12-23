@@ -7,6 +7,7 @@ import { hashPassword } from '@/lib/auth';
 import { computeVat, splitByWeights } from '@/lib/money';
 import { riyadhLocalToDate, addDays, dayOf } from '@/lib/time';
 import { DEFAULT_DRIVER, DEFAULT_OPS } from '@/lib/perms';
+import { BASE_CATEGORIES, BASE_STAGES } from './bootstrap';
 import { demoFuelAdapter, DEMO_PLATE_12 } from './fuel';
 import { storageDir } from './files';
 import { samplePdf } from './sample-files';
@@ -27,26 +28,14 @@ export async function seedDemo(db: PrismaClient, opts: { fixedPasswords?: boolea
   const company = await db.company.create({ data: { name: 'حلم السعودية للخدمات اللوجستية — مساحة تجريبية', nameEn: 'HLM Saudi Logistics — demo workspace', isDemo: true } });
   const cid = company.id;
 
-  const stages = [
-    ['جديد', 'New', 'OPEN'],
-    ['قيد المراجعة', 'Under review', 'WORKING'],
-    ['جارٍ التنسيق مع مكتب التأجير أو الورشة', 'Coordinating with rental office or workshop', 'WORKING'],
-    ['قيد الإصلاح', 'In repair', 'WORKING'],
-    ['جاهز للاستلام', 'Ready for pickup', 'WORKING'],
-    ['مغلق', 'Closed', 'CLOSED'],
-    ['ملغى', 'Cancelled', 'CANCELLED'],
-  ] as const;
+  const stages = BASE_STAGES;
   const st: Record<string, number> = {};
   for (let i = 0; i < stages.length; i++) {
     const s = await db.issueStage.create({ data: { companyId: cid, nameAr: stages[i][0], nameEn: stages[i][1], order: i + 1, kind: stages[i][2] } });
     st[stages[i][1]] = s.id;
   }
-  const cats = [
-    ['rent', 'إيجار', 'Rent'], ['fuel', 'وقود', 'Fuel'], ['repair', 'إصلاح غير مشمول', 'Non-covered repair'], ['wash', 'غسيل', 'Car wash'],
-    ['parking', 'مواقف', 'Parking'], ['towing', 'سحب', 'Towing'], ['fees', 'رسوم إضافية', 'Extra fees'], ['other', 'أخرى', 'Other'],
-  ];
   const cat: Record<string, number> = {};
-  for (const [key, ar, en] of cats) cat[key] = (await db.expenseCategory.create({ data: { companyId: cid, key, nameAr: ar, nameEn: en } })).id;
+  for (const [key, ar, en] of BASE_CATEGORIES) cat[key] = (await db.expenseCategory.create({ data: { companyId: cid, key, nameAr: ar, nameEn: en } })).id;
 
   for (const [key, ar, en, mode, note] of [
     ['fuel', 'الوقود', 'Fuel', 'DEMO', 'مزوّد تجريبي — الربط الفعلي غير مفعّل'],
