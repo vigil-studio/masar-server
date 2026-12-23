@@ -131,6 +131,12 @@ describe('استيراد بيانات البداية', () => {
     const g2 = await getSetup(o, await up(o, 'CUSTODY', [C, `${v.code},${d.user.driverCode},2026-06-01,2026-06-02,50,,`, `${v.code},${d.user.driverCode},2026-06-05,2026-06-06,80,,`, `${v.code},${d.user.driverCode},2026-06-08,2026-06-09,120,,`]));
     expect(g(g2)).toEqual([2, 3]);
     expect(await commitSetup(o, g2.b.id, true)).toBe(1);
+    // سلسلة متناقصة طويلة بين قراءات: تُحسم في مرور واحد، والمعاينة تُعتمد كما هي
+    const w = await freshVehicle(), day = (k: number) => new Date(Date.UTC(2024, 0, 1 + k)).toISOString().slice(0, 10);
+    const many = Array.from({ length: 600 }, (_, k) => `${w.code},${d.user.driverCode},${day(k)} 08:00,${day(k)} 09:00,${k < 300 ? 1000 + k : 1299 - (k - 300)},,`);
+    const g3 = await getSetup(o, await up(o, 'CUSTODY', [C, ...many])), left = g3.rows.map((x) => Number(x.v[4]));
+    expect(left.every((x, k) => !k || x >= left[k - 1])).toBe(true);
+    expect(await commitSetup(o, g3.b.id, true)).toBe(g3.b.validRows);
   });
   it('سيارة خارج الخدمة أو مندوب معطّل: تُقبل العهدة السابقة لا القائمة', async () => {
     const o = await ops(), v = await freshVehicle('OUT_OF_SERVICE'), d = await freshDriver();
@@ -179,8 +185,8 @@ describe('استيراد بيانات البداية', () => {
     const S1 = 'xl/worksheets/sheet1.xml', WB = 'xl/workbook.xml', load = (buf: Buffer) => readTable(buf, 'x.xlsx', { sheet: 'vehicles', cols: 7, timeCols: [] });
     expect(await load(await craft(S1, (x) => x.replace(/<cols>.*?<\/cols>/s, '<cols><col min="1" max="999999999" width="9"/></cols>').replace('</sheetData>', '</sheetData><mergeCells count="1"><mergeCell ref="A9:XFD1048576"/></mergeCells>')))).toHaveLength(3);
     await expectDomain(load(await craft(S1, (x) => x.replace('<row r="2"', '<row r="3999999999"'))));
-    await expectDomain(load(await craft(S1, (x) => x.replace('<row r="2"', '<row r="&#51;999999999"'))));
-    await expectDomain(load(await craft(WB, (x) => x.replace('</sheets>', '</sheets><definedNames><definedName name="a">vehicles!$A$1:$XFD$1048576</definedName></definedNames>'))));
+    await expectDomain(load(await craft(S1, (x) => x.replace('<row r="2"', '<row x=">" r="&#51;999999999"'))));
+    expect(await load(await craft(WB, (x) => x.replace('</sheets>', '</sheets><definedNames><definedName name="a">vehicles!$A$1:$XFD$1048576</definedName></definedNames>')))).toHaveLength(3);
     for (const f of ['csv', 'xlsx'] as const) {
       const id = await previewSetup(await owner(), { kind: 'DRIVERS', fileName: `t.${f}`, buf: await setupTemplate('DRIVERS', f, true) });
       expect(await batch(id)).toMatchObject({ validRows: 2, errorRows: 0 });

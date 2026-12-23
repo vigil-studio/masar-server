@@ -154,13 +154,23 @@ async function checkCustody(tx: Tx, cid: number, raw: Raw[], now = new Date()): 
   }
   // العداد لا ينقص مع الزمن، لا داخل الملف ولا مع القراءات المسجلة
   const line = new Map<number, { row: number | null; at: number; value: number }[]>();
-  const put = (id: number, x: { row: number | null; at: number; value: number }) => line.set(id, [...(line.get(id) ?? []), x]);
-  for (const { row, d } of rows) for (const x of readingsOf(d)) put(d.vehicleId, { row, at: x.at.getTime(), value: x.value });
+  const put = (id: number, x: { row: number | null; at: number; value: number }) => { (line.get(id) ?? line.set(id, []).get(id)!).push(x); };
+  for (const { row, d } of rows) if (!clash.has(row)) for (const x of readingsOf(d)) put(d.vehicleId, { row, at: x.at.getTime(), value: x.value });
   if (line.size) for (const o of await tx.odometerReading.findMany({ where: { vehicle: { companyId: cid }, supersededById: null }, select: { vehicleId: true, at: true, value: true } })) if (line.has(o.vehicleId)) put(o.vehicleId, { row: null, at: o.at.getTime(), value: o.value });
+  // مرور واحد: رفض قراءة يكشف ما قبلها، فنقارن بآخر قراءة باقية. الباقي لا ينقص، فلا يرفضه الفحص نفسه عند الاعتماد
   for (const [id, list] of line) {
     list.sort((a, b) => a.at - b.at || a.value - b.value);
-    for (let k = 1; k < list.length; k++) if (list[k].value < list[k - 1].value) for (const x of [list[k - 1], list[k]]) if (x.row != null && !clash.has(x.row))
-      clash.set(x.row, [`عداد السيارة ${codeOf.get(id)} ينقص مع الزمن: ${list[k - 1].value} ثم ${list[k].value}.`, `Odometer of vehicle ${codeOf.get(id)} goes backwards: ${list[k - 1].value} then ${list[k].value}.`]);
+    const kept: typeof list = [];
+    for (const x of list) {
+      let keep = true;
+      for (let top = kept.at(-1); top && keep && x.value < top.value; top = kept.at(-1)) {
+        if (x.row == null && top.row == null) break;
+        for (const y of [top, x]) if (y.row != null && !clash.has(y.row)) clash.set(y.row, [`عداد السيارة ${codeOf.get(id)} ينقص مع الزمن: ${top.value} ثم ${x.value}.`, `Odometer of vehicle ${codeOf.get(id)} goes backwards: ${top.value} then ${x.value}.`]);
+        if (top.row != null) kept.pop();
+        if (x.row != null) keep = false;
+      }
+      if (keep) kept.push(x);
+    }
   }
   for (const [row, [ar, en]] of clash) err(row, ar, en);
   return { ok: rows.filter((r) => !clash.has(r.row)), issues };
@@ -182,12 +192,6 @@ export async function previewSetup(ctx: Ctx, input: { kind: string; fileName: st
   if (table.length > MAX_SETUP_ROWS + 1) throw new DomainError(`الحد ${MAX_SETUP_ROWS} صف في الملف. قسّمه على أكثر من ملف.`, `Max ${MAX_SETUP_ROWS} rows per file. Split it into several files.`, 'TOO_MANY_ROWS');
   const raw = table.slice(1).map((r, k) => ({ row: k + 2, v: def.cols.map((_, c) => (r[c] ?? '').trim()) }));
   const r = await check(prisma, kind, cid, raw);
-  // رفض صف قد يغيّر الحكم على جاره (مثل تسلسل العداد)، فنعيد الفحص على الباقي حتى يستقر، كما سيُفحص عند الاعتماد
-  for (;;) {
-    const keep = new Set(r.ok.map((x) => x.row)), again = await check(prisma, kind, cid, raw.filter((x) => keep.has(x.row)));
-    if (!again.issues.length) break;
-    r.ok = again.ok; r.issues.push(...again.issues);
-  }
   const good = new Set(r.ok.map((x) => x.row));
   const errorRows = new Set(r.issues.filter((i) => i.type === 'error').map((i) => i.row)).size, existingRows = r.issues.filter((i) => i.type === 'exists').length;
   return prisma.$transaction(async (tx) => {

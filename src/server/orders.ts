@@ -33,25 +33,6 @@ const MAX_ORDER_ROWS = 20_000, MAX_ORDER_BYTES = (isOnlineDemo() ? 1 : 5) * 1024
 /** لا نحتاج إلا قيم الخلايا. هذه العناصر تُوسَّع داخل المكتبة حسب مدى يكتبه الملف، فملف صغير قد يستهلك كل الذاكرة. */
 const IGNORED_NODES = ['cols', 'mergeCells', 'dataValidations', 'conditionalFormatting', 'autoFilter', 'extLst'];
 
-/** يرفض أرقام صفوف خيالية ونطاقات مسماة ضخمة قبل أن تصل للمكتبة */
-function assertPlainXml(data: Buffer, bad: () => DomainError) {
-  const xml = data.toString('latin1');
-  for (const m of xml.matchAll(/<row(?=[\s\/>])([^>]*)/g)) {
-    const at = m[1], r = [...at.matchAll(/(?:^|\s)r\s*=\s*["']\s*(\d+)\s*["']/g)];
-    const named = (at.match(/(?:^|\s)r\s*=/g) ?? []).length;
-    if (at.includes('&') || (at.match(/["']/g) ?? []).length % 2 || r.length !== named || named > 1 || (r[0] && Number(r[0][1]) > 1_048_576)) throw bad();
-  }
-  let cells = 0;
-  for (const m of xml.matchAll(/<definedName(?=[\s\/>])[^>]*>([^<]*)/g)) {
-    if (m[1].includes('&#')) throw bad();
-    for (const x of m[1].matchAll(/([A-Za-z]{1,3})\$?(\d+):\$?([A-Za-z]{1,3})\$?(\d+)/g)) {
-      const col = (s: string) => [...s.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
-      cells += (Math.abs(col(x[3]) - col(x[1])) + 1) * (Math.abs(Number(x[4]) - Number(x[2])) + 1);
-      if (cells > 500_000) throw bad();
-    }
-  }
-}
-
 /**
  * يمنع «قنبلة الضغط» بفك كل ملف داخلي فعليًا مع سقف للناتج، بدل الثقة بالأحجام المعلنة في الملف.
  * يمر على كل مدخلات الدليل المركزي (وهي ما تقرؤه مكتبة Excel)، ويرفض ZIP64 والطرق غير المعروفة والملفات المشوهة.
@@ -89,7 +70,6 @@ export function assertSafeXlsx(buf: Buffer, cap = XLSX_MAX_UNCOMPRESSED) {
       const plain = method === 0 ? data : inflateRawSync(data, { maxOutputLength: Math.max(1, remaining) });
       total += plain.length;
       if (total > cap) throw bad();
-      assertPlainXml(plain, bad);
       off += 46 + buf.readUInt16LE(off + 28) + buf.readUInt16LE(off + 30) + buf.readUInt16LE(off + 32);
     }
     if (off !== eocd || walked !== entries) throw bad();
@@ -110,9 +90,13 @@ export async function readTable(buf: Buffer, fileName: string, o: { sheet: strin
   if (lower.endsWith('.xlsx')) {
     assertSafeXlsx(buf, o.maxUnzipped);
     const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(buf as unknown as ArrayBuffer, { ignoreNodes: IGNORED_NODES });
+    // الأسماء المعرّفة تُوسَّع خلية خلية داخل المكتبة ولا نستخدمها، فنعطّل تحميلها
+    Object.defineProperty(wb.definedNames, 'model', { get: () => [], set: () => {} });
+    const bad = () => new DomainError('ملف Excel غير صالح. احفظه من جديد أو استخدم القالب.', 'Invalid Excel file. Save it again or use the template.');
+    try { await wb.xlsx.load(buf as unknown as ArrayBuffer, { ignoreNodes: IGNORED_NODES }); } catch { throw bad(); }
     const ws = wb.worksheets.find((w) => w.name === o.sheet) ?? wb.worksheets[0];
     if (!ws) return [];
+    if (ws.rowCount > 1_048_576) throw bad(); // رقم صف خيالي يجعل المرور على الصفوف بلا نهاية
     const out: string[][] = [];
     ws.eachRow({ includeEmpty: false }, (row) => {
       if (out.length > (o.maxRows ?? Infinity)) throw tooManyRows(o.maxRows!);
