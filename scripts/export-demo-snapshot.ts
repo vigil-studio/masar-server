@@ -13,6 +13,7 @@ import path from 'node:path';
   mkdirSync('.tmp/snapshot', { recursive: true });
   const db = `file:../.tmp/snapshot/${new Date().toISOString().replace(/[:.]/g, '-')}.db`;
   process.env.DATABASE_URL = db;
+  process.env.STORAGE_DIR = './.tmp/snapshot/storage';
   process.env.SESSION_SECRET ??= 'snapshot-only-secret-snapshot-only-secret';
   execSync('npx prisma migrate deploy', { stdio: 'pipe', env: { ...process.env, DATABASE_URL: db } });
   const { prisma } = await import('../src/lib/db');

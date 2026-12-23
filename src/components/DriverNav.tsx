@@ -1,9 +1,9 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { CarFront, History, Wrench } from 'lucide-react';
+import { CarFront, History, TriangleAlert, Wrench } from 'lucide-react';
 
-const ICONS = { car: CarFront, issues: Wrench, history: History };
+const ICONS = { car: CarFront, issues: Wrench, accidents: TriangleAlert, history: History };
 
 export function DriverNav({ items }: { items: { href: string; label: string; icon: keyof typeof ICONS }[] }) {
   const p = usePathname();

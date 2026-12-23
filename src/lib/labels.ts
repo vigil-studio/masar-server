@@ -38,6 +38,31 @@ export const ISSUE_TYPE: Record<string, L> = {
   BREAKDOWN: m('عطل', 'Breakdown'), PERIODIC: m('صيانة دورية', 'Periodic maintenance'), ACCIDENT: m('حادث', 'Accident'),
   TIRES: m('إطارات', 'Tires'), DAMAGE: m('تلفيات', 'Damage'), OTHER: m('أخرى', 'Other'),
 };
+export const ACCIDENT_STATUS: Record<string, L> = {
+  NEW: m('جديد', 'New', 'hot'), REVIEW: m('قيد المراجعة', 'Under review', 'warn'), FOLLOW_UP: m('قيد المتابعة', 'In follow-up', 'warn'), CLOSED: m('مغلق', 'Closed', 'ok'),
+};
+export const DOC_TYPE: Record<string, L> = {
+  OPERATION_CARD: m('بطاقة التشغيل', 'Operating card'), INSURANCE: m('التأمين', 'Insurance'), PERIODIC_INSPECTION: m('الفحص الدوري', 'Periodic inspection'), VEHICLE_LICENSE: m('رخصة السير', 'Vehicle registration (Istimara)'),
+};
+/** محسوبة من التاريخ المسجل في المنصة، وليست تحققًا من الجهة المصدرة */
+export const DOC_STATUS: Record<string, L> = {
+  VALID: m('سارية', 'Valid', 'ok'), EXPIRING: m('قريبة الانتهاء', 'Expiring soon', 'warn'), EXPIRED: m('منتهية', 'Expired', 'bad'),
+  NO_EXPIRY: m('تاريخ الانتهاء غير مسجّل', 'Expiry date not recorded', 'info'), MISSING: m('غير مرفوعة', 'Not uploaded', 'info'),
+};
+export const PROVIDER: Record<string, L> = {
+  WAIE: m('إدريس — نظام واعي', 'Aldrees — WAIE'), PETROAPP: m('بتروآب', 'PetroApp'), AWL: m('AWL — التتبّع', 'AWL — tracking'),
+  DEMO: m('مزوّد وقود تجريبي (أ)', 'Demo fuel provider (A)'), DEMO2: m('مزوّد وقود تجريبي (ب)', 'Demo fuel provider (B)'), DEMO_TRACK: m('تتبّع تجريبي', 'Demo tracking'),
+};
+export const SYNC_RESULT: Record<string, L> = { RUNNING: m('جارية', 'Running', 'info'), OK: m('نجحت', 'Succeeded', 'ok'), PARTIAL: m('نجحت مع ملاحظات', 'Succeeded with notes', 'warn'), FAILED: m('فشلت', 'Failed', 'bad') };
+export const SYNC_ERROR: Record<string, L> = {
+  NOT_CONNECTED: m('الربط غير مفعّل: يحتاج توثيق المزوّد وصلاحية من حساب الشركة.', 'Not connected: needs provider documentation and access from the company account.'),
+  AUTH: m('المزوّد رفض صلاحية الدخول. راجع بيانات الربط.', 'The provider rejected the credentials. Check the connection details.'),
+  RATE_LIMIT: m('تجاوزنا حد الطلبات لدى المزوّد. سنحاول لاحقًا.', 'Provider rate limit reached. Will retry later.'),
+  TIMEOUT: m('لم يرد المزوّد في الوقت المحدد.', 'The provider did not respond in time.'),
+  UNAVAILABLE: m('خدمة المزوّد غير متاحة الآن.', 'The provider service is unavailable right now.'),
+  BAD_RESPONSE: m('رد المزوّد بصيغة غير متوقعة، ولم يُحفظ شيء.', 'Unexpected provider response. Nothing was saved.'),
+  INTERNAL: m('تعذّر حفظ البيانات داخل المنصة.', 'Could not save the data in the platform.'),
+};
 export const STAGE_KIND_TONE: Record<string, L['tone']> = { OPEN: 'hot', WORKING: 'warn', CLOSED: 'ok', CANCELLED: 'info' };
 export const COVERAGE: Record<string, L> = {
   UNDECIDED: m('لم يُحدد الشمول', 'Coverage not set', 'info'),
@@ -52,7 +77,7 @@ export const EXP_STATUS: Record<string, L> = {
 };
 export const EST_STATUS: Record<string, L> = { PENDING: m('بانتظار الموافقة', 'Pending', 'warn'), APPROVED: m('موافق عليه', 'Approved', 'ok'), REJECTED: m('مرفوض', 'Rejected', 'bad') };
 export const SOURCE: Record<string, L> = {
-  MANUAL: m('إدخال المسؤول', 'Entered by staff'), CONTRACT: m('العقد', 'Contract'), FUEL_PROVIDER: m('مزوّد الوقود (تجريبي)', 'Fuel provider (demo)'), ISSUE: m('فاتورة بلاغ', 'Issue invoice'),
+  MANUAL: m('إدخال المسؤول', 'Entered by staff'), CONTRACT: m('العقد', 'Contract'), FUEL_PROVIDER: m('مزوّد الوقود', 'Fuel provider'), ISSUE: m('فاتورة بلاغ', 'Issue invoice'),
 };
 export const VAT_MODE: Record<string, L> = { INCLUSIVE: m('المبلغ شامل الضريبة', 'Amount includes VAT'), EXCLUSIVE: m('المبلغ قبل الضريبة', 'Amount before VAT'), EXEMPT: m('غير خاضع للضريبة', 'Not subject to VAT') };
 export const SETTLE_KIND: Record<string, L> = { DISCOUNT: m('خصم', 'Discount'), REFUND: m('استرداد', 'Refund') };
@@ -86,6 +111,11 @@ export const AUDIT_ACTION: Record<string, L> = {
   'custody.assign': m('تعيين سيارة لمندوب', 'Vehicle assigned'), 'custody.pickup': m('تأكيد الاستلام من المندوب', 'Pickup confirmed by driver'),
   'custody.pickup_on_behalf': m('توثيق الاستلام بالنيابة', 'Pickup documented on behalf'), 'custody.return_request': m('طلب تسليم', 'Return requested'),
   'custody.close': m('اعتماد التسليم وإغلاق العهدة', 'Return approved, custody closed'), 'custody.cancel': m('إلغاء تعيين', 'Assignment cancelled'),
+  'accident.create': m('تسجيل حادث', 'Accident recorded'), 'accident.status': m('تغيير حالة حادث', 'Accident status changed'), 'accident.assign': m('إسناد حادث', 'Accident assigned'),
+  'accident.update': m('تعديل بيانات حادث', 'Accident edited'), 'accident.link_issue': m('ربط بلاغ إصلاح بحادث', 'Repair issue linked to accident'), 'accident.files': m('إرفاق ملفات بحادث', 'Files added to accident'),
+  'document.upload': m('رفع وثيقة سيارة', 'Vehicle document uploaded'), 'document.replace': m('استبدال وثيقة سيارة', 'Vehicle document replaced'),
+  'integration.enable': m('تشغيل ربط', 'Integration started'), 'integration.disable': m('إيقاف ربط', 'Integration stopped'), 'integration.sync': m('مزامنة مزوّد', 'Provider sync'),
+  'integration.map': m('ربط سيارة برقم المزوّد', 'Vehicle mapped to provider ID'), 'integration.unmap': m('إلغاء ربط سيارة برقم المزوّد', 'Vehicle mapping removed'), 'fuel.conflict': m('حسم تعارض وقود', 'Fuel conflict resolved'),
   'office.create': m('إضافة مكتب تأجير', 'Rental office added'), 'office.update': m('تعديل مكتب تأجير', 'Rental office edited'),
   'contract.create': m('إضافة عقد', 'Contract added'), 'contract.update': m('تعديل عقد', 'Contract edited'), 'contract.archive': m('أرشفة عقد', 'Contract archived'), 'contract.unarchive': m('إعادة عقد', 'Contract restored'),
   'issue.create': m('بلاغ جديد', 'Issue reported'), 'issue.stage': m('تغيير مرحلة بلاغ', 'Issue stage changed'), 'issue.assign': m('إسناد بلاغ', 'Issue assigned'), 'issue.update': m('تحديث تفاصيل بلاغ', 'Issue details updated'),

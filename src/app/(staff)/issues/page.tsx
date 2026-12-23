@@ -7,6 +7,8 @@ import { dayOf } from '@/lib/time';
 import { ISSUE_TYPE, COVERAGE, lbl } from '@/lib/labels';
 import { Empty, Head } from '@/components/ui';
 import { AutoSelect } from '@/components/AutoSelect';
+import { Pager } from '@/components/Pager';
+import { paging } from '@/lib/paging';
 
 export default async function Issues({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await staffCtx();
@@ -21,7 +23,8 @@ export default async function Issues({ searchParams }: { searchParams: Promise<R
     ...(view === 'open' ? { stage: { kind: { in: ['OPEN', 'WORKING'] } } } : view === 'mine' ? { assigneeId: ctx.user.id } : view === 'closed' ? { stage: { kind: { in: ['CLOSED', 'CANCELLED'] } } } : {}),
     ...(sp.type ? { type: sp.type } : {}),
   };
-  const list = await prisma.issue.findMany({ where, include: { vehicle: true, stage: true, assignee: true, reporter: true }, orderBy: { updatedAt: 'desc' }, take: 200 });
+  const pg = paging(sp, await prisma.issue.count({ where }), 60);
+  const list = await prisma.issue.findMany({ where, include: { vehicle: true, stage: true, assignee: true, accident: { select: { number: true } } }, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], skip: pg.skip, take: pg.take });
   const tabs = [['open', t('المفتوحة', 'Open')], ['mine', t('المسندة لي', 'Assigned to me')], ['closed', t('المغلقة والملغاة', 'Closed & cancelled')], ['all', t('الكل', 'All')]];
   const kr: Record<string, number> = { OPEN: 0, WORKING: 1, CLOSED: 2, CANCELLED: 3 };
   const stages = [...new Map(list.map((i) => [i.stageId, i.stage])).values()].sort((a, b) => kr[a.kind] - kr[b.kind] || a.order - b.order);
@@ -41,12 +44,13 @@ export default async function Issues({ searchParams }: { searchParams: Promise<R
             <ul className="issue-list with-car">{list.filter((i) => i.stageId === s.id).map((i) => (
               <li key={i.id}>
                 <Link className="iss-car" href={`/issues/${i.id}`}>{t(`السيارة ${i.vehicle.code}`, `Vehicle ${i.vehicle.code}`)}</Link>
-                <div className="iss-main"><b>{lbl(ISSUE_TYPE, i.type, locale)}{i.unusable && <> <span className="flag">{t('لا تصلح للاستخدام', 'Unusable')}</span></>}</b><p>{i.description.slice(0, 140)}</p><small className="muted">{i.assignee?.name ?? t('غير مسند', 'Unassigned')} · {lbl(COVERAGE, i.coverage, locale)}</small></div>
+                <div className="iss-main"><b>{lbl(ISSUE_TYPE, i.type, locale)}{i.unusable && <> <span className="flag">{t('لا تصلح للاستخدام', 'Unusable')}</span></>}</b><p>{i.description.slice(0, 140)}</p><small className="muted">{i.assignee?.name ?? t('غير مسند', 'Unassigned')} · {lbl(COVERAGE, i.coverage, locale)}{i.accident && ` · ${t('من الحادث', 'From accident')} #${i.accident.number}`}</small></div>
                 <span className="iss-meta"><bdi>#{i.number}</bdi><small>{fmtDay(dayOf(i.updatedAt), locale)}</small></span>
               </li>))}</ul>
           </div>
         ))}
       </section>
+      <Pager p={pg} path="/issues" sp={sp} t={t} />
     </>
   );
 }

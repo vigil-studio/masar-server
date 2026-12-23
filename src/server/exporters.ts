@@ -11,6 +11,8 @@ import { fmtSar } from '@/lib/money';
 export function safeText(v: string) {
   return /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
 }
+const periodText = (r: Report, locale: Locale) => (r.asOf ? `${locale === 'ar' ? 'حتى تاريخ' : 'As of'}: ${fmtDay(r.asOf, locale)}` : `${locale === 'ar' ? 'الفترة' : 'Period'}: ${fmtDay(r.from, locale)} – ${fmtDay(r.to, locale)}`);
+export type ExportMeta = { company: string; by: string; at: string; isDemo: boolean };
 function cellValue(c: Cell, col: Col): string | number | null {
   if (c == null) return null;
   if (col.kind === 'sar' && typeof c === 'number') return c / 100;
@@ -18,14 +20,14 @@ function cellValue(c: Cell, col: Col): string | number | null {
   return safeText(String(c));
 }
 
-export async function reportToXlsx(r: Report, locale: Locale, meta: { company: string; by: string; at: string }) {
+export async function reportToXlsx(r: Report, locale: Locale, meta: ExportMeta) {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'MASAR by VIGIL';
   const ws = wb.addWorksheet(r.type, { views: [{ rightToLeft: locale === 'ar', state: 'frozen', ySplit: 5 }] });
   ws.addRow([safeText(r.title)]).font = { bold: true, size: 14 };
   ws.addRow([safeText(`${meta.company}`)]);
-  ws.addRow([safeText(`${locale === 'ar' ? 'الفترة' : 'Period'}: ${fmtDay(r.from, locale)} – ${fmtDay(r.to, locale)} · ${locale === 'ar' ? 'أُعدّ بواسطة' : 'Prepared by'} ${meta.by} · ${meta.at}`)]);
-  ws.addRow([locale === 'ar' ? 'بيانات تجريبية مصطنعة — ليست بيانات حقيقية' : 'Synthetic demo data — not real data']).font = { color: { argb: 'FFC2330E' }, bold: true };
+  ws.addRow([safeText(`${periodText(r, locale)} · ${locale === 'ar' ? 'أُعدّ بواسطة' : 'Prepared by'} ${meta.by} · ${meta.at}`)]);
+  ws.addRow([meta.isDemo ? (locale === 'ar' ? 'بيانات تجريبية مصطنعة — ليست بيانات حقيقية' : 'Synthetic demo data — not real data') : '']).font = { color: { argb: 'FFC2330E' }, bold: true };
   const head = ws.addRow(r.columns.map((c) => c.label + (c.kind === 'sar' ? (locale === 'ar' ? ' (ر.س)' : ' (SAR)') : '')));
   head.font = { bold: true, color: { argb: 'FFFFFFFF' } };
   head.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B0B0D' } }; c.alignment = { wrapText: true, vertical: 'middle' }; });
@@ -48,7 +50,7 @@ function font(file: string) {
 }
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-export function reportHtml(r: Report, locale: Locale, meta: { company: string; by: string; at: string }) {
+export function reportHtml(r: Report, locale: Locale, meta: ExportMeta) {
   const fmt = (c: Cell, col: Col) => (c == null ? '—' : col.kind === 'sar' && typeof c === 'number' ? fmtSar(c, locale, false) : typeof c === 'number' ? c.toLocaleString('en-US') : esc(String(c)));
   const dir = locale === 'ar' ? 'rtl' : 'ltr';
   return `<!doctype html><html lang="${locale}" dir="${dir}"><head><meta charset="utf-8"><title>${esc(r.title)}</title><style>
@@ -67,8 +69,8 @@ tr:nth-child(even) td{background:#faf8f2}tfoot td{font-weight:700;border-top:2px
 .notes{margin-top:10px;color:#5b5b66;font-size:9px}thead{display:table-header-group}tr{page-break-inside:avoid}
 </style></head><body>
 <header><div><div class="brand"><i></i>${locale === 'ar' ? 'مسار' : 'MASAR'} · MASAR by VIGIL</div><h1>${esc(r.title)}</h1>
-<div class="meta">${esc(meta.company)} · ${locale === 'ar' ? 'الفترة' : 'Period'}: ${fmtDay(r.from, locale)} – ${fmtDay(r.to, locale)}</div></div>
-<div class="meta" style="text-align:end">${locale === 'ar' ? 'أُعدّ بواسطة' : 'Prepared by'} ${esc(meta.by)}<br>${esc(meta.at)}<br><span class="demo">${locale === 'ar' ? 'بيانات تجريبية مصطنعة' : 'Synthetic demo data'}</span></div></header>
+<div class="meta">${esc(meta.company)} · ${periodText(r, locale)}</div></div>
+<div class="meta" style="text-align:end">${locale === 'ar' ? 'أُعدّ بواسطة' : 'Prepared by'} ${esc(meta.by)}<br>${esc(meta.at)}${meta.isDemo ? `<br><span class="demo">${locale === 'ar' ? 'بيانات تجريبية مصطنعة' : 'Synthetic demo data'}</span>` : ''}</div></header>
 <table><thead><tr>${r.columns.map((c) => `<th>${esc(c.label)}${c.kind === 'sar' ? (locale === 'ar' ? ' (ر.س)' : ' (SAR)') : ''}</th>`).join('')}</tr></thead>
 <tbody>${r.rows.length ? r.rows.map((row) => `<tr>${row.map((c, i) => `<td class="${r.columns[i].kind === 'text' ? '' : 'n'}">${fmt(c, r.columns[i])}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${r.columns.length}">${locale === 'ar' ? 'لا توجد بيانات في هذه الفترة' : 'No data in this period'}</td></tr>`}</tbody>
 ${r.totals ? `<tfoot><tr>${r.totals.map((c, i) => `<td class="${r.columns[i].kind === 'text' ? '' : 'n'}">${c === '' ? '' : fmt(c, r.columns[i])}</td>`).join('')}</tr></tfoot>` : ''}

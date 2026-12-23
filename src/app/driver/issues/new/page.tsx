@@ -3,6 +3,7 @@ import { driverCtx } from '@/lib/current';
 import { getT } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
 import { ISSUE_TYPE, lbl } from '@/lib/labels';
+import { ISSUE_TYPES } from '@/server/issues';
 import { ActionForm } from '@/components/ActionForm';
 import { createIssueAction } from '@/app/actions/issues';
 
@@ -16,11 +17,12 @@ export default async function NewDriverIssue() {
   return (
     <>
       <h1>{t('بلاغ عن السيارة', 'Report an issue')} {c.vehicle.code}</h1>
+      {ctx.perms.has('driver.accidents') && <p className="small">{t('حصل حادث؟', 'Was it an accident?')} <Link className="link" href="/driver/accidents/new">{t('سجّله من هنا', 'Report it here')}</Link></p>}
       <ActionForm action={createIssueAction} submit={t('إرسال البلاغ', 'Send report')} className="card" submitClass="btn primary block" pending={t('جارٍ الإرسال…', 'Sending…')}>
         <input type="hidden" name="vehicleId" value={c.vehicleId} />
         <div className="stack">
           <label className="field"><span>{t('نوع المشكلة', 'Problem type')}</span>
-            <select name="type" required defaultValue="BREAKDOWN">{Object.keys(ISSUE_TYPE).map((k) => <option key={k} value={k}>{lbl(ISSUE_TYPE, k, locale)}</option>)}</select>
+            <select name="type" required defaultValue="BREAKDOWN">{ISSUE_TYPES.map((k) => <option key={k} value={k}>{lbl(ISSUE_TYPE, k, locale)}</option>)}</select>
           </label>
           <label className="field"><span>{t('الوصف', 'Description')}</span><textarea name="description" required minLength={5} placeholder={t('ماذا حدث؟ متى؟ أين؟', 'What happened? When? Where?')} /></label>
           <label className="field"><span>{t('صور (اختياري)', 'Photos (optional)')}</span><input type="file" name="photos" multiple accept="image/jpeg,image/png,image/webp" capture="environment" /></label>

@@ -1,11 +1,12 @@
 import { prisma } from '@/lib/db';
 import { fmtDay } from '@/lib/i18n';
 import { computeAlerts } from '@/server/alerts';
+import { documentCounts } from '@/server/documents';
 import type { getT } from '@/lib/i18n';
 
 type Ctx = { kind: string; perms: Set<string>; user: { companyId: number } };
 type TT = Awaited<ReturnType<typeof getT>>['t'];
-export type Task = { sev: 'high' | 'mid'; kind: 'approve' | 'return' | 'issues' | 'contract' | 'km' | 'odometer' | 'unusable'; text: string; meta?: string; act: string; href: string };
+export type Task = { sev: 'high' | 'mid'; kind: 'approve' | 'return' | 'issues' | 'accidents' | 'documents' | 'conflict' | 'contract' | 'km' | 'odometer' | 'unusable'; text: string; meta?: string; act: string; href: string };
 
 /** نص الخادم قد يحوي تواريخ ISO: نعرضها مقروءة حتى لا تنكسر في اتجاه النص */
 const prose = (s: string, locale: 'ar' | 'en') => s.replace(/\(?(\d{4}-\d{2}-\d{2})\)?/g, (_m, d: string) => fmtDay(d, locale));
@@ -43,6 +44,23 @@ export async function loadTasks(ctx: Ctx, t: TT, locale: 'ar' | 'en'): Promise<T
   if (ctx.perms.has('issues.view') || ctx.perms.has('issues.manage')) {
     const open = await prisma.issue.count({ where: { companyId: cid, stage: { kind: { in: ['OPEN', 'WORKING'] } } } });
     if (open) out.push({ sev: 'mid', kind: 'issues', href: '/issues', act: t('عرض البلاغات', 'View issues'), text: t(`${countAr(open, 'بلاغ مفتوح', 'بلاغان مفتوحان', 'بلاغات مفتوحة', 'بلاغًا مفتوحًا')} قيد المتابعة`, `${countEn(open, 'open issue')} in progress`) });
+  }
+  if (ctx.perms.has('accidents.view')) {
+    const [fresh, open] = await Promise.all([
+      prisma.accident.count({ where: { companyId: cid, status: 'NEW' } }),
+      prisma.accident.count({ where: { companyId: cid, status: { not: 'CLOSED' } } }),
+    ]);
+    if (open) out.push({ sev: fresh ? 'high' : 'mid', kind: 'accidents', href: '/accidents', act: t('عرض الحوادث', 'View accidents'),
+      text: fresh ? t(`${countAr(fresh, 'حادث جديد', 'حادثان جديدان', 'حوادث جديدة', 'حادثًا جديدًا')} بانتظار المراجعة`, `${countEn(fresh, 'new accident')} awaiting review`) : t(`${countAr(open, 'حادث مفتوح', 'حادثان مفتوحان', 'حوادث مفتوحة', 'حادثًا مفتوحًا')} قيد المتابعة`, `${countEn(open, 'open accident')} in follow-up`) });
+  }
+  if (ctx.perms.has('documents.view')) {
+    const d = await documentCounts(cid);
+    if (d.EXPIRED) out.push({ sev: 'high', kind: 'documents', href: '/documents?status=EXPIRED', act: t('عرض الوثائق', 'View documents'), text: t(`${countAr(d.EXPIRED, 'وثيقة منتهية', 'وثيقتان منتهيتان', 'وثائق منتهية', 'وثيقة منتهية')} حسب التاريخ المسجّل`, `${countEn(d.EXPIRED, 'document')} expired by the recorded date`) });
+    if (d.EXPIRING) out.push({ sev: 'mid', kind: 'documents', href: '/documents?status=EXPIRING', act: t('عرض الوثائق', 'View documents'), text: t(`${countAr(d.EXPIRING, 'وثيقة قريبة الانتهاء', 'وثيقتان قريبتا الانتهاء', 'وثائق قريبة الانتهاء', 'وثيقة قريبة الانتهاء')}`, `${countEn(d.EXPIRING, 'document')} expiring soon`) });
+  }
+  if (ctx.kind === 'OWNER') {
+    const n = await prisma.fuelTransaction.count({ where: { companyId: cid, conflictState: 'OPEN' } });
+    if (n) out.push({ sev: 'mid', kind: 'conflict', href: '/integrations#conflicts', act: t('مراجعة', 'Review'), text: t('تعارض محتمل بين مزوّدي الوقود', 'Possible conflict between fuel providers') });
   }
   const kinds = { CONTRACT_END: 'contract', KM_LIMIT: 'km', ODOMETER_STALE: 'odometer', UNUSABLE: 'unusable' } as const;
   const codes = new Map((await prisma.vehicle.findMany({ where: { companyId: cid }, select: { id: true, code: true } })).map((v) => [v.id, v.code]));

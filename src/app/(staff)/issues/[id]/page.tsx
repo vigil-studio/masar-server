@@ -24,6 +24,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
   try { issue = await getIssueForCtx(ctx, Number.isInteger(id) ? id : -1); } catch (e) { if (e instanceof NotFoundError) notFound(); throw e; }
   const cid = ctx.user.companyId;
   const manage = ctx.perms.has('issues.manage');
+  const accident = issue.accidentId ? await prisma.accident.findUnique({ where: { id: issue.accidentId }, select: { id: true, number: true } }) : null;
   const closed = ['CLOSED', 'CANCELLED'].includes(issue.stage.kind);
   const allStages = await prisma.issueStage.findMany({ where: { companyId: cid }, orderBy: { order: 'asc' } });
   const stages = allStages.filter((s) => !s.archived);
@@ -51,6 +52,8 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
       {issue.unusable && issue.vehicle.opStatus === 'ACTIVE' && !closed && (
         <div className="notice bad">{t('أفاد المبلّغ أن السيارة لا تصلح للاستخدام، وحالتها ما زالت «صالحة للتشغيل». قرار تغيير الحالة لك من ملف السيارة.', 'The reporter says the vehicle is unusable, and it is still marked roadworthy. Changing the status is your decision, from the vehicle file.')} <Link href={`/vehicles/${issue.vehicleId}`}>{t('افتح ملف السيارة', 'Open vehicle')}</Link></div>
       )}
+      {accident && <div className="notice">{t(`بلاغ إصلاح ناتج عن الحادث #${accident.number}. صور الحادث ومستنداته محفوظة في سجله.`, `Repair issue from accident #${accident.number}. The accident photos and documents are kept in its record.`)} {ctx.perms.has('accidents.view') && <Link className="link" href={`/accidents/${accident.id}`}>{t('فتح الحادث', 'Open accident')}</Link>}</div>}
+      {issue.type === 'ACCIDENT' && !accident && ctx.perms.has('accidents.manage') && <div className="notice warn">{t('بلاغ قديم من نوع «حادث».', 'An older issue of type “Accident”.')} <Link className="link" href={`/accidents/new?issue=${id}`}>{t('تسجيله في قسم الحوادث وربطه', 'Record it in Accidents and link it')}</Link></div>}
       <div className="grid g-side">
         <div className="stack">
           <section className="card">

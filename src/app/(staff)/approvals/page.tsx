@@ -9,6 +9,8 @@ import { Empty, Field, Head, PanelHead, VCode } from '@/components/ui';
 import { Num } from '@/components/CostChart';
 import { TriangleAlert } from 'lucide-react';
 import { ActionForm } from '@/components/ActionForm';
+import { Pager } from '@/components/Pager';
+import { paging } from '@/lib/paging';
 import { Decide } from '@/components/Decide';
 import { decideExpenseAction, bulkApproveAction, decideSettlementAction } from '@/app/actions/expenses';
 import { decideEstimateAction } from '@/app/actions/issues';
@@ -20,12 +22,17 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
   const sp = await searchParams;
   const cid = ctx.user.companyId;
   const estimates = await prisma.repairEstimate.findMany({ where: { status: 'PENDING', issue: { companyId: cid } }, include: { issue: { include: { vehicle: true } } }, orderBy: { createdAt: 'asc' } });
-  const expenses = await prisma.expense.findMany({ where: { companyId: cid, status: 'PENDING' }, include: { category: true, vehicle: true, allocations: { include: { vehicle: true } } }, orderBy: [{ serviceStart: 'asc' }, { id: 'asc' }] });
+  const pend = { companyId: cid, status: 'PENDING' };
+  // الوقود قد يكون بالمئات يوميًا: يُجلب بالصفحات. والبقية تُراجع واحدًا واحدًا.
+  const fuelWhere = { ...pend, source: 'FUEL_PROVIDER' };
+  const fuelAgg = await prisma.expense.aggregate({ where: fuelWhere, _count: true, _sum: { total: true } });
+  const fpg = paging(sp, fuelAgg._count, 100, 'fp');
+  const fuel = await prisma.expense.findMany({ where: fuelWhere, include: { vehicle: true, fuelTx: { select: { conflictState: true } } }, orderBy: [{ serviceStart: 'asc' }, { id: 'asc' }], skip: fpg.skip, take: fpg.take });
+  const others = await prisma.expense.findMany({ where: { ...pend, source: { not: 'FUEL_PROVIDER' } }, include: { category: true, vehicle: true, allocations: { include: { vehicle: true } } }, orderBy: [{ serviceStart: 'asc' }, { id: 'asc' }] });
   const settlements = await prisma.settlement.findMany({ where: { companyId: cid, status: 'PENDING' }, include: { vehicle: true } });
-  const estById = new Map((await prisma.repairEstimate.findMany({ where: { id: { in: expenses.map((e) => e.estimateId).filter(Boolean) as number[] } } })).map((e) => [e.id, e]));
-  const fuel = expenses.filter((e) => e.source === 'FUEL_PROVIDER');
-  const others = expenses.filter((e) => e.source !== 'FUEL_PROVIDER');
-  const total = estimates.length + expenses.length + settlements.length;
+  const estById = new Map((await prisma.repairEstimate.findMany({ where: { id: { in: others.map((e) => e.estimateId).filter(Boolean) as number[] } } })).map((e) => [e.id, e]));
+  const demo = (await prisma.company.findUniqueOrThrow({ where: { id: cid }, select: { isDemo: true } })).isDemo;
+  const total = estimates.length + others.length + fuelAgg._count + settlements.length;
   return (
     <>
       <Head title={t('بانتظار الاعتماد', 'Awaiting approval')} sub={t(`${total} بانتظار قرارك. لا شيء يُحسب في التكلفة قبل اعتمادك.`, `${total} awaiting your decision. Nothing counts as cost before you approve.`)} />
@@ -105,14 +112,15 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
       )}
       {fuel.length > 0 && (
         <section className="card" id="fuel">
-          <h2>{t('عمليات وقود من المزوّد التجريبي', 'Fuel records from the demo provider')} <span className="muted small">({fuel.length})</span></h2>
-          <p className="small muted">{t('سجلات تجريبية. راجعها ثم اعتمد المحدد.', 'Demo records. Review, then approve the selected.')}</p>
+          <h2>{demo ? t('عمليات وقود من المزوّد التجريبي', 'Fuel records from the demo provider') : t('عمليات وقود من المزوّد', 'Fuel records from the provider')} <span className="muted small">({fuelAgg._count})</span></h2>
+          <p className="small muted">{demo ? t('سجلات تجريبية. راجعها ثم اعتمد المحدد.', 'Demo records. Review, then approve the selected.') : t('راجعها ثم اعتمد المحدد.', 'Review, then approve the selected.')}{fpg.pages > 1 && <> {t(`الاعتماد يشمل المحدد في هذه الصفحة فقط. المجموع كله ${fmtSar(fuelAgg._sum.total ?? 0, 'ar')}.`, `Approval covers only the selected rows on this page. All pages total ${fmtSar(fuelAgg._sum.total ?? 0, 'en')}.`)}</>}</p>
           <ActionForm action={bulkApproveAction} submit={t('اعتماد المحدد', 'Approve selected')}>
             <div className="table-wrap"><table>
               <thead><tr><th><span className="sr-only">{t('تحديد', 'Select')}</span></th><th>{t('السيارة', 'Vehicle')}</th><th>{t('اليوم', 'Day')}</th><th>{t('الوصف', 'Description')}</th><th className="num">{t('المبلغ', 'Amount')}</th></tr></thead>
-              <tbody>{fuel.map((e) => <tr key={e.id}><td><input type="checkbox" name="ids" value={e.id} defaultChecked={sp.type === 'fuel'} aria-label={`${e.vehicle?.code} ${e.serviceStart}`} /></td><td><VCode code={e.vehicle?.code ?? '—'} /></td><td className="small">{fmtDay(e.serviceStart, locale)}</td><td className="small">{e.description}</td><td className="num">{fmtSar(e.total, locale)}</td></tr>)}</tbody>
+              <tbody>{fuel.map((e) => <tr key={e.id}><td><input type="checkbox" name="ids" value={e.id} disabled={e.fuelTx?.conflictState === 'OPEN'} defaultChecked={sp.type === 'fuel' && e.fuelTx?.conflictState !== 'OPEN'} aria-label={`${e.vehicle?.code} ${e.serviceStart}`} /></td><td><VCode code={e.vehicle?.code ?? '—'} /></td><td className="small">{fmtDay(e.serviceStart, locale)}</td><td className="small">{e.description}{e.fuelTx?.conflictState === 'OPEN' && <div className="warn-t">{t('تعارض محتمل مع مزوّد آخر:', 'Possible conflict with another provider:')} <Link className="link" href="/integrations#conflicts">{t('احسمه أولًا', 'resolve first')}</Link></div>}</td><td className="num">{fmtSar(e.total, locale)}</td></tr>)}</tbody>
             </table></div>
           </ActionForm>
+          <Pager p={fpg} path="/approvals" sp={sp} t={t} k="fp" />
         </section>
       )}
     </>

@@ -4,14 +4,14 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   House, ArrowLeft, Car, FileText, Wrench, Receipt, ChartColumn, Ellipsis, X,
-  Users, Settings, History, Bell, type LucideIcon,
+  Users, Settings, History, Bell, CarFront, Cable, type LucideIcon,
 } from 'lucide-react';
 
 export type NavItem = { href: string; label: string; count?: number };
 export type Section = NavItem & { key: string; match: string[]; children?: NavItem[] };
 
-const ICONS: Record<string, LucideIcon> = { home: House, fleet: Car, contracts: FileText, issues: Wrench, expenses: Receipt, reports: ChartColumn };
-const EXTRA_ICONS: Record<string, LucideIcon> = { '/users': Users, '/settings': Settings, '/activity': History, '/notifications': Bell };
+const ICONS: Record<string, LucideIcon> = { home: House, fleet: Car, contracts: FileText, issues: Wrench, accidents: CarFront, expenses: Receipt, reports: ChartColumn };
+const EXTRA_ICONS: Record<string, LucideIcon> = { '/users': Users, '/settings': Settings, '/activity': History, '/notifications': Bell, '/integrations': Cable };
 const under = (path: string, href: string) => path === href || path.startsWith(href + '/');
 const sectionOf = (path: string, secs: Section[]) => secs.find((s) => s.match.some((m) => under(path, m)));
 

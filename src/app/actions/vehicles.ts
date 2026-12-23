@@ -1,4 +1,5 @@
 'use server';
+import { addAccidentFiles } from '@/server/accidents';
 import { redirect } from 'next/navigation';
 import { run, fd, type ActionState } from './_run';
 import { createVehicle, updateVehicle, setOpStatus, archiveVehicle } from '@/server/vehicles';
@@ -56,15 +57,16 @@ export async function uploadAttachmentAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => {
     const entity = fd.str(f, 'entity') as Entity;
     const id = fd.id(f, 'entityId');
-    if (!['vehicle', 'contract', 'issue', 'expense', 'settlement', 'custody'].includes(entity)) throw new ForbiddenError();
+    if (!['vehicle', 'contract', 'issue', 'expense', 'settlement', 'custody', 'accident'].includes(entity)) throw new ForbiddenError();
     if (!(await canAccessEntity(ctx, entity, id))) throw new ForbiddenError();
     if (ctx.kind !== 'DRIVER') {
-      const need = { vehicle: 'vehicles.manage', contract: 'contracts.manage', issue: 'issues.manage', expense: 'expenses.create', settlement: 'expenses.create', custody: 'custody.manage' } as const;
-      requirePerm(ctx, need[entity]);
+      const need = { vehicle: 'vehicles.manage', contract: 'contracts.manage', issue: 'issues.manage', expense: 'expenses.create', settlement: 'expenses.create', custody: 'custody.manage', accident: 'accidents.manage' } as const;
+      requirePerm(ctx, need[entity as keyof typeof need]);
     }
     const files = await inspectFiles(fd.files(f, 'files'));
     if (!files.length) return { message: t('لم يُختر ملف.', 'No file selected.') };
-    await storeFiles(ctx, entity, id, files);
+    if (entity === 'accident') await addAccidentFiles(ctx, id, files);
+    else await storeFiles(ctx, entity, id, files);
     return { message: t('تم رفع المرفقات.', 'Attachments uploaded.') };
   }, '/');
 }

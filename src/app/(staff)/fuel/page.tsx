@@ -5,11 +5,13 @@ import { getT, fmtTime, fmtDay } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
 import { fmtSar } from '@/lib/money';
 import { parsePeriod } from '@/lib/time';
-import { EXP_STATUS, lbl } from '@/lib/labels';
-import { activeFuelAdapter, futureProviderAdapter } from '@/server/fuel';
+import { EXP_STATUS, PROVIDER, lbl } from '@/lib/labels';
+import { activeFuelProviders } from '@/server/integrations/runner';
 import { Badge, Empty, Head, VCode } from '@/components/ui';
 import { Period } from '@/components/Period';
 import { ActionForm } from '@/components/ActionForm';
+import { Pager } from '@/components/Pager';
+import { paging } from '@/lib/paging';
 import { syncFuelAction } from '@/app/actions/admin';
 
 export default async function Fuel({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -20,24 +22,25 @@ export default async function Fuel({ searchParams }: { searchParams: Promise<Rec
   const { from, to } = parsePeriod(sp);
   const cid = ctx.user.companyId;
   const ds = await prisma.dataSource.findUnique({ where: { companyId_key: { companyId: cid, key: 'fuel' } } });
-  const adapter = activeFuelAdapter();
+  const [active, company] = await Promise.all([activeFuelProviders(cid), prisma.company.findUniqueOrThrow({ where: { id: cid }, select: { isDemo: true } })]);
   const canCost = ctx.perms.has('costs.view');
-  const rows = await prisma.expense.findMany({ where: { companyId: cid, source: 'FUEL_PROVIDER', serviceStart: { gte: from, lte: to } }, include: { vehicle: true }, orderBy: [{ serviceStart: 'desc' }, { id: 'desc' }], take: 300 });
+  const where = { companyId: cid, source: 'FUEL_PROVIDER', serviceStart: { gte: from, lte: to } };
+  const pg = paging(sp, await prisma.expense.count({ where }), 60);
+  const rows = await prisma.expense.findMany({ where, include: { vehicle: true, fuelTx: { select: { provider: true, conflictState: true } } }, orderBy: [{ serviceStart: 'desc' }, { id: 'desc' }], skip: pg.skip, take: pg.take });
   return (
     <>
       <Head title={t('الوقود', 'Fuel')} sub={t('مصدر بيانات الوقود: ربط مباشر مع مزوّد عبر API فقط، بلا إدخال يدوي.', 'Fuel data comes from a direct provider API only, with no manual entry.')} />
-      <div className="notice warn">
-        <b>{t('مزوّد تجريبي — بيانات وهمية.', 'Demo provider — synthetic data.')}</b> {t('الربط الفعلي مع مزوّد الوقود غير مفعّل، ويحتاج توثيق API رسميًا وصلاحية وصول من حساب الجهة. لا يوجد ربط فعلي مع أي مزوّد حالي.', 'The real fuel-provider integration is not connected; it needs official API documentation and access granted from the client account. No real provider is connected.')}
-      </div>
+      {(company.isDemo || !active.length) && <div className="notice warn">
+        <b>{company.isDemo ? t('مزوّد تجريبي — بيانات وهمية.', 'Demo provider — synthetic data.') : t('لا يوجد مزوّد وقود مربوط.', 'No fuel provider is connected.')}</b> {t('الربط الفعلي مع إدريس «واعي» وبتروآب غير مفعّل، ويحتاج توثيق API رسميًا وصلاحية وصول من حساب الشركة.', 'The real Aldrees WAIE and PetroApp integrations are not active; they need official API documentation and access granted from the company account.')}{ctx.perms.has('integrations.view') && <> <Link className="link" href="/integrations">{t('ما الذي ينقص؟', 'What is missing?')}</Link></>}
+      </div>}
       <div className="grid g2">
         <section className="card">
           <h2>{t('حالة المصدر', 'Source status')}</h2>
           <dl className="dl">
-            <dt>{t('المزوّد النشط', 'Active provider')}</dt><dd>{locale === 'ar' ? adapter.nameAr : adapter.nameEn} <Badge tone="hot">{t('تجريبي', 'Demo')}</Badge></dd>
-            <dt>{t('المزوّد المستقبلي', 'Future provider')}</dt><dd>{locale === 'ar' ? futureProviderAdapter.nameAr : futureProviderAdapter.nameEn} <Badge tone="info">{t('الربط غير مفعّل', 'Not connected')}</Badge></dd>
+            <dt>{t('المزوّد النشط', 'Active provider')}</dt><dd>{active.length ? active.map((p) => lbl(PROVIDER, p, locale)).join('، ') : t('لا يوجد', 'None')} {company.isDemo && <Badge tone="hot">{t('تجريبي', 'Demo')}</Badge>}</dd>
             <dt>{t('آخر جلب', 'Last fetch')}</dt><dd>{ds?.lastSyncAt ? fmtTime(ds.lastSyncAt, locale) : t('لم يتم', 'Never')}</dd>
           </dl>
-          {ctx.perms.has('fuel.sync') && (
+          {ctx.perms.has('fuel.sync') && active.length > 0 && (
             <ActionForm action={syncFuelAction} submit={t('جلب السجلات الآن', 'Fetch records now')} pending={t('جارٍ الجلب…', 'Fetching…')}>
               <p className="tiny muted" style={{ margin: 0 }}>{t('إعادة الجلب لا تكرر السجلات: كل عملية لها رقم مرجعي فريد. كل سجل جديد ينتظر اعتماد المالك.', 'Re-fetching never duplicates records: each transaction has a unique reference. New records await owner approval.')}</p>
             </ActionForm>
@@ -47,7 +50,7 @@ export default async function Fuel({ searchParams }: { searchParams: Promise<Rec
           <h2>{t('كيف يعمل الربط', 'How the integration works')}</h2>
           <ol className="small" style={{ margin: 0, paddingInlineStart: 18 }}>
             <li>{t('المزوّد يُعرّف عبر واجهة برمجية موحّدة داخل المنصة (Adapter).', 'The provider plugs in through a single adapter interface.')}</li>
-            <li>{t('العملية تُطابق بالسيارة عبر اللوحة، وتُحفظ بالمبلغ والضريبة.', 'Transactions match vehicles by plate and are stored with amount and VAT.')}</li>
+            <li>{t('كل سيارة تُربط برقمها لدى المزوّد، والعملية غير المطابقة تنتظر الربط.', 'Each vehicle is linked to its provider ID; unmatched transactions wait for mapping.')}</li>
             <li>{t('لا تدخل التكلفة قبل اعتماد المالك.', 'They do not count before owner approval.')}</li>
             <li>{t('التفعيل الفعلي يحتاج: توثيق API، ومفتاح وصول يُحفظ في متغيرات البيئة على الخادم.', 'Going live needs API documentation and an access key stored in server environment variables.')}</li>
           </ol>
@@ -62,12 +65,13 @@ export default async function Fuel({ searchParams }: { searchParams: Promise<Rec
               <td><VCode code={e.vehicle?.code ?? '—'} /></td>
               <td className="small">{fmtDay(e.serviceStart, locale)}</td>
               <td className="small">{canCost ? <Link href={`/expenses/${e.id}`}>{e.description}</Link> : e.description}</td>
-              <td className="tiny muted ltr hide-m">{e.sourceRef}</td>
-              <td><Badge tone={EXP_STATUS[e.status].tone}>{lbl(EXP_STATUS, e.status, locale)}</Badge></td>
+              <td className="tiny muted hide-m">{e.fuelTx && <div>{lbl(PROVIDER, e.fuelTx.provider, locale)}</div>}<bdi>{e.sourceRef}</bdi></td>
+              <td><Badge tone={EXP_STATUS[e.status].tone}>{lbl(EXP_STATUS, e.status, locale)}</Badge>{e.fuelTx?.conflictState === 'OPEN' && <div className="tiny warn-t">{t('تعارض محتمل', 'Possible conflict')}</div>}</td>
               {canCost && <td className="num">{fmtSar(e.total, locale)}</td>}
             </tr>))}</tbody>
         </table></div>}
       </section>
+      <Pager p={pg} path="/fuel" sp={sp} t={t} />
     </>
   );
 }

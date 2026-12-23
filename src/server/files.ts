@@ -1,8 +1,8 @@
-import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileTypeFromBuffer } from 'file-type';
-import { prisma } from '@/lib/db';
+import { prisma, type Tx } from '@/lib/db';
 import { type Ctx } from '@/lib/auth';
 import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
 
@@ -10,7 +10,8 @@ import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
 const ALLOWED: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
 export const MAX_FILE = 8 * 1024 * 1024;
 export const MAX_FILES = 6;
-export type Entity = 'vehicle' | 'contract' | 'issue' | 'expense' | 'custody' | 'settlement';
+export type Entity = 'vehicle' | 'contract' | 'issue' | 'expense' | 'custody' | 'settlement' | 'accident' | 'document';
+const DOC_MIMES = ['application/pdf', 'image/jpeg', 'image/png'];
 
 export function storageDir() {
   return path.resolve(process.env.STORAGE_DIR || './storage');
@@ -21,18 +22,43 @@ function safeName(n: string) {
 }
 
 /** يتحقق من المحتوى الفعلي للملف (لا يكتفي بالامتداد) */
-export async function inspectFiles(files: File[]) {
+export async function inspectFiles(files: File[], opts: { documents?: boolean } = {}) {
   const list = files.filter((f) => f && typeof f === 'object' && f.size > 0);
   if (list.length > MAX_FILES) throw new DomainError(`الحد ${MAX_FILES} ملفات.`, `Max ${MAX_FILES} files.`);
   const out: { buf: Buffer; mime: string; ext: string; name: string }[] = [];
   for (const f of list) {
-    if (f.size > MAX_FILE) throw new DomainError('حجم الملف أكبر من 8 ميجابايت.', 'File is larger than 8 MB.');
+    if (f.size > MAX_FILE) throw new DomainError('حجم الملف أكبر من 8 ميجابايت.', 'File is larger than 8 MB.', 'FILE_TOO_LARGE');
     const buf = Buffer.from(await f.arrayBuffer());
     const t = await fileTypeFromBuffer(buf);
-    if (!t || !ALLOWED[t.mime]) throw new DomainError('نوع الملف غير مسموح. المسموح: JPG وPNG وWEBP وPDF.', 'File type not allowed. Allowed: JPG, PNG, WEBP, PDF.');
+    if (opts.documents && (!t || !DOC_MIMES.includes(t.mime))) throw new DomainError('نوع الملف غير مسموح للوثائق. المسموح: PDF وJPEG وPNG.', 'File type not allowed for documents. Allowed: PDF, JPEG, PNG.', 'BAD_FILE');
+    if (!t || !ALLOWED[t.mime]) throw new DomainError('نوع الملف غير مسموح. المسموح: JPG وPNG وWEBP وPDF.', 'File type not allowed. Allowed: JPG, PNG, WEBP, PDF.', 'BAD_FILE');
     out.push({ buf, mime: t.mime, ext: ALLOWED[t.mime], name: safeName(f.name) });
   }
   return out;
+}
+
+export type CheckedFile = Awaited<ReturnType<typeof inspectFiles>>[number];
+/**
+ * يكتب الملفات بأسماء عشوائية ثم يشغّل fn داخل معاملة واحدة تحفظ السجل ومرفقاته معًا.
+ * إذا فشلت المعاملة تُحذف الملفات التي كُتبت للتو، فلا يبقى سجل بلا ملف ولا ملف بلا سجل.
+ */
+export async function withStoredFiles<T>(ctx: Ctx, entity: Entity, files: CheckedFile[], fn: (tx: Tx, attach: (entityId: number) => Promise<void>) => Promise<T>): Promise<T> {
+  const dir = storageDir();
+  if (files.length) await mkdir(dir, { recursive: true });
+  const written: { key: string; f: CheckedFile }[] = [];
+  try {
+    for (const f of files) {
+      const key = `${randomUUID()}.${f.ext}`;
+      await writeFile(path.join(dir, key), f.buf, { flag: 'wx' });
+      written.push({ key, f });
+    }
+    return await prisma.$transaction((tx) => fn(tx, async (entityId) => {
+      if (written.length) await tx.attachment.createMany({ data: written.map(({ key, f }) => ({ companyId: ctx.user.companyId, entity, entityId, fileName: f.name, mime: f.mime, size: f.buf.length, storageKey: key, uploadedById: ctx.user.id })) });
+    }));
+  } catch (e) {
+    await Promise.all(written.map(({ key }) => unlink(path.join(dir, key)).catch(() => {})));
+    throw e;
+  }
 }
 
 export async function storeFiles(ctx: Ctx, entity: Entity, entityId: number, files: Awaited<ReturnType<typeof inspectFiles>>) {
@@ -56,12 +82,16 @@ export async function canAccessEntity(ctx: Ctx, entity: string, entityId: number
   if (ctx.kind === 'DRIVER') {
     if (entity === 'issue') return !!(await prisma.issue.findFirst({ where: { id: entityId, companyId: cid, reporterId: ctx.user.id } }));
     if (entity === 'custody') return !!(await prisma.custody.findFirst({ where: { id: entityId, driverId: ctx.user.id } }));
+    if (entity === 'accident') return p.has('driver.accidents') && !!(await prisma.accident.findFirst({ where: { id: entityId, companyId: cid, reporterId: ctx.user.id } }));
+    // وثائق السيارات لا تظهر للمندوب
     return false;
   }
   switch (entity) {
     case 'vehicle': return p.has('vehicles.view') && !!(await prisma.vehicle.findFirst({ where: { id: entityId, companyId: cid } }));
     case 'contract': return p.has('contracts.view') && !!(await prisma.contract.findFirst({ where: { id: entityId, companyId: cid } }));
     case 'issue': return p.has('issues.view') && !!(await prisma.issue.findFirst({ where: { id: entityId, companyId: cid } }));
+    case 'accident': return !!(await prisma.accident.findFirst({ where: { id: entityId, companyId: cid, ...(p.has('accidents.view') ? {} : { assigneeId: ctx.user.id }) } }));
+    case 'document': return p.has('documents.view') && !!(await prisma.vehicleDocument.findFirst({ where: { id: entityId, companyId: cid } }));
     case 'custody': return (p.has('custody.manage') || p.has('vehicles.view')) && !!(await prisma.custody.findFirst({ where: { id: entityId, vehicle: { companyId: cid } } }));
     case 'expense': return p.has('costs.view') && !!(await prisma.expense.findFirst({ where: { id: entityId, companyId: cid } }));
     case 'settlement': return p.has('costs.view') && !!(await prisma.settlement.findFirst({ where: { id: entityId, companyId: cid } }));
@@ -80,4 +110,19 @@ export async function readAttachment(ctx: Ctx, id: number) {
 export async function listAttachments(ctx: Ctx, entity: Entity, entityId: number) {
   if (!(await canAccessEntity(ctx, entity, entityId))) return [];
   return prisma.attachment.findMany({ where: { companyId: ctx.user.companyId, entity, entityId }, orderBy: { id: 'asc' } });
+}
+
+/** استجابة تنزيل المرفق: نفس الترويسات للجلسة (كوكي) ولواجهة API (Bearer) */
+export async function attachmentResponse(ctx: Ctx, id: number) {
+  const { a, buf } = await readAttachment(ctx, id);
+  return new Response(new Uint8Array(buf), {
+    headers: {
+      'Content-Type': a.mime,
+      'Content-Length': String(buf.length),
+      'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(a.fileName)}`,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+      'Cache-Control': 'private, no-store',
+    },
+  });
 }

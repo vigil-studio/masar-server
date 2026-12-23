@@ -9,6 +9,8 @@ import { EXP_STATUS, SETTLE_KIND, SOURCE, lbl } from '@/lib/labels';
 import { Badge, Empty, Head, Tabs, VCode } from '@/components/ui';
 import { Period } from '@/components/Period';
 import { AutoSelect } from '@/components/AutoSelect';
+import { Pager } from '@/components/Pager';
+import { paging } from '@/lib/paging';
 import { ActionForm } from '@/components/ActionForm';
 import { createSettlementAction } from '@/app/actions/expenses';
 
@@ -48,12 +50,14 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
   );
 
   async function ExpenseList() {
+    const where = { companyId: cid, serviceStart: { lte: to }, serviceEnd: { gte: from }, ...(status ? { status } : {}), ...(category ? { categoryId: category } : {}), ...(vehicle ? { OR: [{ vehicleId: vehicle }, { allocations: { some: { vehicleId: vehicle } } }] } : {}) };
+    const pg = paging(sp, await prisma.expense.count({ where }), 60);
     const list = await prisma.expense.findMany({
-      where: { companyId: cid, serviceStart: { lte: to }, serviceEnd: { gte: from }, ...(status ? { status } : {}), ...(category ? { categoryId: category } : {}), ...(vehicle ? { OR: [{ vehicleId: vehicle }, { allocations: { some: { vehicleId: vehicle } } }] } : {}) },
-      include: { category: true, vehicle: true, allocations: { include: { vehicle: true } } }, orderBy: [{ serviceStart: 'desc' }, { id: 'desc' }], take: 300,
+      where,
+      include: { category: true, vehicle: true, allocations: { include: { vehicle: true } } }, orderBy: [{ serviceStart: 'desc' }, { id: 'desc' }], skip: pg.skip, take: pg.take,
     });
     if (!list.length) return <section className="card"><Empty title={t('لا توجد مصاريف في هذه الفترة', 'No expenses in this period')} /></section>;
-    return (
+    return (<>
       <section className="card flush"><div className="table-wrap"><table className="m-rows">
         <thead><tr><th>{t('السيارة', 'Vehicle')}</th><th>{t('النوع', 'Type')}</th><th>{t('الوصف', 'Description')}</th><th>{t('فترة الخدمة', 'Service period')}</th><th className="hide-m">{t('المستند', 'Document')}</th><th>{t('الحالة', 'Status')}</th><th className="num">{t('الإجمالي', 'Total')}</th></tr></thead>
         <tbody>{list.map((e) => (
@@ -66,7 +70,8 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
             <td className="m-e"><Badge tone={EXP_STATUS[e.status].tone}>{lbl(EXP_STATUS, e.status, locale)}</Badge></td>
             <td className="num m-amt">{fmtSar(e.total, locale)}</td>
           </tr>))}</tbody></table></div></section>
-    );
+      <Pager p={pg} path="/expenses" sp={sp} t={t} />
+    </>);
   }
 
   async function SettlementList() {

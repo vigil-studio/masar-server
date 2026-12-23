@@ -7,6 +7,8 @@ import { SETTING_DEFAULTS, getSetting, type SettingKey } from '@/lib/settings';
 
 const NUM_LIMITS: Partial<Record<SettingKey, [number, number]>> = {
   'odometer.maxDailyKm': [100, 5000], 'odometer.staleDays': [1, 60], 'contracts.alertDaysDefault': [1, 180], 'km.alertPercent': [50, 100], 'vat.defaultRateBp': [0, 5000],
+  'documents.alertDays.OPERATION_CARD': [1, 180], 'documents.alertDays.INSURANCE': [1, 180], 'documents.alertDays.PERIODIC_INSPECTION': [1, 180], 'documents.alertDays.VEHICLE_LICENSE': [1, 180],
+  'tracking.staleMinutes': [5, 1440], 'fuel.conflictMinutes': [5, 1440],
 };
 
 export async function saveSetting(ctx: Ctx, key: SettingKey, value: unknown) {

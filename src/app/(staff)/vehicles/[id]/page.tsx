@@ -6,9 +6,13 @@ import { prisma } from '@/lib/db';
 import { fmtSar } from '@/lib/money';
 import { parsePeriod, todayRiyadh, addDays, dayStart, dayOf } from '@/lib/time';
 import { getSetting } from '@/lib/settings';
-import { lbl, OWNERSHIP, OP_STATUS, CUSTODY_STATUS, READING_SOURCE, SERVICE, ISSUE_TYPE, STAGE_KIND_TONE, EXP_STATUS, SETTLE_KIND, PRICING, KM_SCOPE, AUDIT_ACTION, ORDERS_STATUS } from '@/lib/labels';
+import { lbl, OWNERSHIP, OP_STATUS, CUSTODY_STATUS, READING_SOURCE, SERVICE, ISSUE_TYPE, ACCIDENT_STATUS, DOC_TYPE, DOC_STATUS, STAGE_KIND_TONE, EXP_STATUS, SETTLE_KIND, PRICING, KM_SCOPE, AUDIT_ACTION, ORDERS_STATUS } from '@/lib/labels';
 import { computeCosts } from '@/server/costs';
 import { activeContractFor } from '@/server/views';
+import { listAccidents } from '@/server/accidents';
+import { vehicleDocuments } from '@/server/documents';
+import { DocDate, DocumentForm, daysLeftText } from '@/components/documents';
+import type { Ctx } from '@/lib/auth';
 import { Badge, Change, Empty, Field, PanelHead } from '@/components/ui';
 import { CostChart, Num, PendingNote, costParts, grossOf } from '@/components/CostChart';
 import { ArrowLeft, Info } from 'lucide-react';
@@ -49,6 +53,10 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
   const cost = canCost ? (await computeCosts(cid, from, to, [id])).get(id)! : null;
   const openDown = await prisma.downtime.findFirst({ where: { vehicleId: id, endAt: null } });
   const openIssues = canIssues ? await prisma.issue.count({ where: { vehicleId: id, stage: { kind: { in: ['OPEN', 'WORKING'] } } } }) : 0;
+  const canAcc = ctx.perms.has('accidents.view'), canDocs = ctx.perms.has('documents.view');
+  const openAcc = canAcc ? await prisma.accident.count({ where: { vehicleId: id, status: { not: 'CLOSED' } } }) : 0;
+  const docs = canDocs ? await vehicleDocuments(ctx, id) : null;
+  const docsDue = docs?.filter((d) => d.current && ['EXPIRED', 'EXPIRING'].includes(d.current.status)) ?? [];
   const keepPeriod: Record<string, string> = sp.from || sp.to ? { from, to } : {};
   const tabHref = (k: string) => `/vehicles/${id}?${new URLSearchParams({ ...keepPeriod, tab: k })}`;
   const main: [string, string, number?][] = [
@@ -56,6 +64,8 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
     ['contract', t('العقد', 'Contract')],
     ['custody', t('العهد', 'Custody')],
     ...(canIssues ? [['issues', t('البلاغات', 'Issues'), openIssues] as [string, string, number]] : []),
+    ...(canAcc ? [['accidents', t('الحوادث', 'Accidents'), openAcc] as [string, string, number]] : []),
+    ...(docs ? [['documents', t('الوثائق', 'Documents'), docsDue.length] as [string, string, number]] : []),
     ...(canCost ? [['expenses', t('المصاريف', 'Expenses'), cost?.pending.count] as [string, string, number?]] : []),
   ];
   const records: [string, string][] = [
@@ -101,6 +111,7 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
         {records.map(([k, l]) => <PLink key={k} href={tabHref(k)} scroll={false} className="minor" aria-current={tab === k ? 'page' : undefined}>{l}</PLink>)}
       </nav>
       </div>
+      {docsDue.length > 0 && tab === 'overview' && <div className="notice warn">{docsDue.map((d) => `${lbl(DOC_TYPE, d.type, locale)}: ${daysLeftText(d.current!.daysLeft, t)}`).join('، ')}. <Link className="link" href={tabHref('documents')} scroll={false}>{t('الوثائق', 'Documents')}</Link></div>}
       {v.notes && <div className="notice">{v.notes}</div>}
       <div className="tabpanel" key={tab}>
         {tab === 'overview' && (
@@ -216,6 +227,8 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
           </section>
         )}
         {tab === 'issues' && canIssues && <IssuesTab id={id} locale={locale} t={t} />}
+        {tab === 'accidents' && canAcc && <AccidentsTab ctx={ctx} id={id} locale={locale} t={t} />}
+        {tab === 'documents' && docs && <DocumentsTab docs={docs} id={id} manage={ctx.perms.has('documents.manage')} locale={locale} t={t} />}
         {tab === 'expenses' && cost && (
           <div className="stack">
             <section className="panel-x" aria-labelledby="ex-t">
@@ -309,6 +322,47 @@ async function IssuesTab({ id, locale, t }: { id: number; locale: 'ar' | 'en'; t
           <td className="small">{fmtTime(i.createdAt, locale)}</td>
         </tr>))}</tbody>
     </table></div></section>
+  );
+}
+
+async function AccidentsTab({ ctx, id, locale, t }: { ctx: Ctx; id: number; locale: 'ar' | 'en'; t: TT }) {
+  const list = await listAccidents(ctx, { vehicleId: id }, { skip: 0, take: 50 });
+  return (
+    <section className="card flush"><h2>{t('حوادث السيارة', 'Vehicle accidents')} {ctx.perms.has('accidents.manage') && <Link className="btn small" style={{ float: 'inline-end' }} href={`/accidents/new?vehicle=${id}`}>{t('تسجيل حادث', 'Log accident')}</Link>}</h2>
+      {!list.length ? <Empty title={t('لا حوادث مسجلة', 'No accidents recorded')} /> : <div className="table-wrap"><table className="m-rec">
+        <thead><tr><th>#</th><th>{t('الوقت', 'Time')}</th><th>{t('المكان', 'Place')}</th><th>{t('المندوب وقت الحادث', 'Driver at the time')}</th><th>{t('الحالة', 'Status')}</th></tr></thead>
+        <tbody>{list.map((a) => <tr key={a.id}><td className="m-t"><Link className="rowlink" href={`/accidents/${a.id}`}>#{a.number}</Link></td><td className="small nowrap" data-k={t('الوقت', 'Time')}>{fmtTime(a.occurredAt, locale)}</td><td className="small" data-k={t('المكان', 'Place')}><bdi>{a.place}</bdi></td><td className="small" data-k={t('المندوب', 'Driver')}>{a.driver?.name ?? '—'}</td><td className="m-s"><Badge tone={ACCIDENT_STATUS[a.status].tone}>{lbl(ACCIDENT_STATUS, a.status, locale)}</Badge></td></tr>)}</tbody>
+      </table></div>}
+      {list.length === 50 && <p className="px-note foot"><Link className="link" href={`/accidents?status=ALL&vehicle=${id}`}>{t('كل حوادث السيارة', 'All accidents of this vehicle')}</Link></p>}
+    </section>
+  );
+}
+
+function DocumentsTab({ docs, id, manage, locale, t }: { docs: Awaited<ReturnType<typeof vehicleDocuments>>; id: number; manage: boolean; locale: 'ar' | 'en'; t: TT }) {
+  type D = NonNullable<(typeof docs)[number]['current']>;
+  const files = (d: D) => d.files.length ? d.files.map((f) => <a key={f.id} className="link" href={`/api/files/${f.id}`} target="_blank" rel="noopener">{f.fileName}</a>) : <span className="muted">—</span>;
+  return (
+    <div className="stack">
+      <p className="small muted">{t('الحالة من التاريخ المسجّل هنا، وليست تحققًا رسميًا. رفع نسخة جديدة لا يجدد الوثيقة لدى الجهة.', 'Status comes from the date recorded here; it is not an official verification. Uploading a new version does not renew the document with the issuer.')}</p>
+      <div className="grid g2">{docs.map(({ type, current: d, history }) => (
+        <section className="card doc" key={type} data-doc={type}>
+          <div className="row between"><h2>{lbl(DOC_TYPE, type, locale)}</h2><Badge tone={DOC_STATUS[d?.status ?? 'MISSING'].tone}>{lbl(DOC_STATUS, d?.status ?? 'MISSING', locale)}</Badge></div>
+          {d ? (
+            <dl className="dl small">
+              <dt>{t('الانتهاء', 'Expiry')}</dt><dd><DocDate day={d.expiryDate} calendar={d.expiryCalendar} input={d.expiryInput} locale={locale} t={t} />{d.daysLeft != null && <div>{daysLeftText(d.daysLeft, t)}</div>}</dd>
+              {d.issueDate && <><dt>{t('الإصدار', 'Issued')}</dt><dd><DocDate day={d.issueDate} calendar={d.issueCalendar} input={d.issueInput} locale={locale} t={t} /></dd></>}
+              {d.number && <><dt>{t('الرقم', 'Number')}</dt><dd><bdi>{d.number}</bdi></dd></>}
+              {d.issuer && <><dt>{t('الجهة', 'Issuer')}</dt><dd>{d.issuer}</dd></>}
+              {d.notes && <><dt>{t('ملاحظات', 'Notes')}</dt><dd>{d.notes}</dd></>}
+              <dt>{t('الملف', 'File')}</dt><dd className="files">{files(d)}</dd>
+              <dt>{t('رفعها', 'Uploaded by')}</dt><dd>{d.uploader} · {fmtTime(d.createdAt, locale)}</dd>
+            </dl>
+          ) : <p className="small muted">{t('لم تُرفع بعد.', 'Not uploaded yet.')}</p>}
+          {history.length > 0 && <details className="mt-s"><summary className="link small">{t(`النسخ السابقة (${history.length})`, `Previous versions (${history.length})`)}</summary><ul className="timeline mt-s">{history.map((h) => <li key={h.id}><div>{t(`نسخة ${h.version}`, `Version ${h.version}`)} · {t('الانتهاء', 'Expiry')}: <DocDate day={h.expiryDate} calendar={h.expiryCalendar} input={h.expiryInput} locale={locale} t={t} /></div><div className="small files">{files(h)}</div><div className="when">{h.uploader} · {fmtTime(h.createdAt, locale)}</div></li>)}</ul></details>}
+          {manage && <details className="mt-s"><summary className="btn small">{d ? t('رفع نسخة جديدة', 'Upload new version') : t('رفع الوثيقة', 'Upload document')}</summary><div className="mt-s"><DocumentForm t={t} locale={locale} vehicleId={id} type={type} replacing={!!d} /></div></details>}
+        </section>
+      ))}</div>
+    </div>
   );
 }
 

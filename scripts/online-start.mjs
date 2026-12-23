@@ -3,7 +3,7 @@
  * كلمة مرور واحدة سهلة لحسابات العرض الثلاثة، بطلب المالك: البيانات مصطنعة وتُمحى، والحسابات لا يمكن تعديلها.
  * لتغييرها دون تعديل الكود: أضف ONLINE_DEMO_PASSWORD في لوحة الاستضافة. المطلوب دائمًا: SESSION_SECRET.
  */
-import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,6 +23,7 @@ rmSync(dir, { recursive: true, force: true });
 mkdirSync(path.join(dir, 'storage'), { recursive: true });
 const file = path.join(dir, 'demo.db');
 copyFileSync(src, file);
+if (existsSync('.online/storage')) cpSync('.online/storage', path.join(dir, 'storage'), { recursive: true }); // ملفات العينة المصطنعة
 process.env.DATABASE_URL = `file:${file.replace(/\\/g, '/')}`;
 process.env.STORAGE_DIR = path.join(dir, 'storage');
 process.env.NODE_ENV = 'production';

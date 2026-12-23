@@ -5,7 +5,10 @@ import { prisma } from '@/lib/db';
 import { AUDIT_ACTION, lbl } from '@/lib/labels';
 import { Change, Empty, Head } from '@/components/ui';
 
-const ENTITIES = ['User', 'Role', 'Vehicle', 'Contract', 'Custody', 'Issue', 'Expense', 'Settlement', 'OdometerReading', 'OrderImport', 'Setting'];
+const ENTITIES: Record<string, [string, string]> = {
+  vehicle: ['السيارات', 'Vehicles'], custody: ['العهد', 'Custody'], contract: ['العقود', 'Contracts'], issue: ['البلاغات', 'Issues'], accident: ['الحوادث', 'Accidents'], document: ['الوثائق', 'Documents'], expense: ['المصاريف', 'Expenses'], settlement: ['التسويات', 'Settlements'],
+  integration: ['الربط', 'Integrations'], order_import: ['استيراد الطلبات', 'Order imports'], user: ['المستخدمون', 'Users'], role: ['الأدوار', 'Roles'], Setting: ['الإعدادات', 'Settings'], Report: ['التقارير', 'Reports'],
+};
 
 function diff(before: string | null, after: string | null) {
   try {
@@ -24,7 +27,7 @@ export default async function Activity({ searchParams }: { searchParams: Promise
   const sp = await searchParams;
   const cid = ctx.user.companyId;
   const page = Math.max(1, Number(sp.page) || 1);
-  const where = { companyId: cid, ...(sp.entity && ENTITIES.includes(sp.entity) ? { entity: sp.entity } : {}), ...(Number(sp.actor) > 0 ? { actorId: Number(sp.actor) } : {}) };
+  const where = { companyId: cid, ...(sp.entity && Object.hasOwn(ENTITIES, sp.entity) ? { entity: sp.entity } : {}), ...(Number(sp.actor) > 0 ? { actorId: Number(sp.actor) } : {}) };
   const [list, total, users] = await Promise.all([
     prisma.auditLog.findMany({ where, orderBy: { at: 'desc' }, take: 50, skip: (page - 1) * 50 }),
     prisma.auditLog.count({ where }),
@@ -36,7 +39,7 @@ export default async function Activity({ searchParams }: { searchParams: Promise
     <>
       <Head title={t('سجل النشاط', 'Activity log')} sub={t('من فعل ماذا ومتى، مع القيمة السابقة والجديدة والسبب. السجل لا يُعدّل من الواجهة.', 'Who did what and when, with before/after values and the reason. The log cannot be edited from the UI.')} />
       <form method="get" className="toolbar" style={{ justifyContent: 'flex-start' }}>
-        <select name="entity" defaultValue={sp.entity ?? ''} aria-label={t('العنصر', 'Entity')}><option value="">{t('كل العناصر', 'All entities')}</option>{ENTITIES.map((e) => <option key={e} value={e}>{e}</option>)}</select>
+        <select name="entity" defaultValue={sp.entity ?? ''} aria-label={t('العنصر', 'Entity')}><option value="">{t('كل العناصر', 'All entities')}</option>{Object.entries(ENTITIES).map(([e, l]) => <option key={e} value={e}>{t(l[0], l[1])}</option>)}</select>
         <select name="actor" defaultValue={sp.actor ?? ''} aria-label={t('المنفّذ', 'Actor')}><option value="">{t('كل المستخدمين', 'All users')}</option>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
         <button className="btn small">{t('تصفية', 'Filter')}</button>
       </form>

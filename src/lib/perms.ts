@@ -13,11 +13,17 @@ export const STAFF_PERMS = [
   ['odometer.manage', 'إدخال قراءات العداد وتصحيحها', 'Enter and correct odometer readings'],
   ['issues.view', 'عرض كل البلاغات', 'View all issues'],
   ['issues.manage', 'متابعة البلاغات وإسنادها', 'Handle and assign issues'],
+  ['accidents.view', 'عرض الحوادث', 'View accidents'],
+  ['accidents.manage', 'تسجيل الحوادث ومتابعتها وإغلاقها', 'Record, follow up and close accidents'],
+  ['documents.view', 'عرض وثائق السيارات', 'View vehicle documents'],
+  ['documents.manage', 'رفع وثائق السيارات واستبدالها', 'Upload and replace vehicle documents'],
   ['costs.view', 'عرض المبالغ والتكاليف', 'View amounts and costs'],
   ['expenses.create', 'تسجيل المصاريف والتقديرات والتسويات', 'Record expenses, estimates and settlements'],
   ['fuel.view', 'عرض الوقود', 'View fuel'],
   ['fuel.sync', 'جلب سجلات الوقود', 'Fetch fuel records'],
   ['map.view', 'عرض الخريطة التجريبية', 'View demo map'],
+  ['integrations.view', 'عرض حالة الربط وسجل المزامنة', 'View integration status and sync log'],
+  ['integrations.manage', 'تشغيل الربط وإيقافه وربط السيارات بأرقام المزوّد', 'Start and stop integrations, map vehicles to provider IDs'],
   ['orders.import', 'استيراد تقارير الطلبات', 'Import order reports'],
   ['reports.view', 'عرض التقارير والمقارنة', 'View reports and comparison'],
   ['reports.export', 'تصدير التقارير', 'Export reports'],
@@ -27,6 +33,7 @@ export const DRIVER_PERMS = [
   ['driver.handover', 'الاستلام وطلب التسليم', 'Pickup and return request'],
   ['driver.odometer', 'تحديث العداد', 'Update odometer'],
   ['driver.issues', 'رفع البلاغات ومتابعتها', 'Report and follow issues'],
+  ['driver.accidents', 'الإبلاغ عن حادث لسيارته ومتابعته', 'Report and follow an accident for own vehicle'],
   ['driver.history', 'عرض سجل عهده', 'View own custody history'],
 ] as const;
 
@@ -37,10 +44,11 @@ export const ALL_DRIVER: Perm[] = DRIVER_PERMS.map((p) => p[0]);
 
 export const DEFAULT_OPS: Perm[] = [
   'users.view', 'vehicles.view', 'vehicles.manage', 'contracts.view', 'custody.manage', 'odometer.manage',
-  'issues.view', 'issues.manage', 'costs.view', 'expenses.create', 'fuel.view', 'fuel.sync', 'map.view',
+  'issues.view', 'issues.manage', 'accidents.view', 'accidents.manage', 'documents.view', 'documents.manage', 'integrations.view',
+  'costs.view', 'expenses.create', 'fuel.view', 'fuel.sync', 'map.view',
   'orders.import', 'reports.view', 'reports.export',
 ];
-export const DEFAULT_DRIVER: Perm[] = ['driver.handover', 'driver.odometer', 'driver.issues'];
+export const DEFAULT_DRIVER: Perm[] = ['driver.handover', 'driver.odometer', 'driver.issues', 'driver.accidents'];
 
 export function parsePerms(json: string): Perm[] {
   try {

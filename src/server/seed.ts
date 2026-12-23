@@ -1,11 +1,16 @@
 // بيانات تجريبية مترابطة. كل الأسماء والأرقام وهمية ومخصصة للتجربة فقط.
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
 import { hashPassword } from '@/lib/auth';
 import { computeVat, splitByWeights } from '@/lib/money';
 import { riyadhLocalToDate, addDays, dayOf } from '@/lib/time';
 import { DEFAULT_DRIVER, DEFAULT_OPS } from '@/lib/perms';
 import { demoFuelAdapter, DEMO_PLATE_12 } from './fuel';
+import { storageDir } from './files';
+import { samplePdf } from './sample-files';
+import { parseCalendarDate } from '@/lib/hijri';
 
 export const SEED_NOW = riyadhLocalToDate('2026-12-21 12:00')!;
 const T = (s: string) => {
@@ -188,11 +193,49 @@ export async function seedDemo(db: PrismaClient, opts: { fixedPasswords?: boolea
   await down(v17.id, '2026-12-10 12:00', null, 'عطل في التبريد — مشمول بالعقد', 'IN_REPAIR', i2.id);
 
   const c25 = await db.custody.findFirstOrThrow({ where: { vehicleId: v25.id, startAt: T('2026-12-03 08:00') } });
-  const i3 = await I({ vehicleId: v25.id, reporterId: d.d23.id, custodyId: c25.id, type: 'ACCIDENT', description: 'حادث بسيط عند إشارة، تضرر المصد الأمامي والمصباح. السيارة لا تصلح للقيادة الآن.', stage: 'Under review', coverage: 'NOT_COVERED', unusable: true, assigneeId: uOps.id, at: '2026-12-16 13:40', repairParty: 'ورشة تجريبية — السلي' });
+  const i3 = await I({ vehicleId: v25.id, reporterId: d.d23.id, custodyId: c25.id, type: 'DAMAGE', description: 'إصلاح بعد الحادث #1: تضرر المصد الأمامي والمصباح. السيارة لا تصلح للقيادة الآن.', stage: 'Under review', coverage: 'NOT_COVERED', unusable: true, assigneeId: uOps.id, at: '2026-12-16 13:40', repairParty: 'ورشة تجريبية — السلي' });
   await ev(i3.id, 'NOTE', '2026-12-16 15:10', uOps.id, null, null, 'تم استلام تقرير الحادث. التأمين بتحمّل، والإصلاح غير مشمول.');
   await down(v25.id, '2026-12-16 15:00', null, 'حادث — بانتظار قرار الإصلاح', 'STOPPED', i3.id);
   await db.repairEstimate.create({ data: { issueId: i3.id, amount: SAR(1800), note: 'مصد أمامي ومصباح وسمكرة', status: 'PENDING', createdById: uOps.id, createdAt: T('2026-12-18 11:00') } });
   await ev(i3.id, 'ESTIMATE', '2026-12-18 11:00', uOps.id, null, String(SAR(1800)));
+
+  // ---- الحوادث: سجل مستقل، وبلاغ الإصلاح أعلاه مرتبط به
+  const file = async (entity: 'accident' | 'document', entityId: number, fileName: string, lines: string[], byId: number, at: Date) => {
+    const buf = samplePdf(lines), storageKey = `${randomUUID()}.pdf`;
+    mkdirSync(storageDir(), { recursive: true });
+    writeFileSync(path.join(storageDir(), storageKey), buf);
+    await db.attachment.create({ data: { companyId: cid, entity, entityId, fileName, mime: 'application/pdf', size: buf.length, storageKey, uploadedById: byId, createdAt: at } });
+  };
+  const aev = (accidentId: number, kind: string, at: string, byId: number, o: { fromVal?: string; toVal?: string; note?: string } = {}) => db.accidentEvent.create({ data: { accidentId, kind, ...o, byId, at: T(at) } });
+  const a1 = await db.accident.create({ data: {
+    companyId: cid, number: 1, vehicleId: v25.id, custodyId: c25.id, driverId: d.d23.id, reporterId: d.d23.id, assigneeId: uOps.id, status: 'FOLLOW_UP', unusable: true, occurredAt: T('2026-12-16 13:10'), createdAt: T('2026-12-16 13:40'), updatedAt: T('2026-12-18 11:00'),
+    place: 'تقاطع تجريبي، حي الملز، الرياض', description: 'اصطدام خفيف عند الإشارة. تضرر المصد الأمامي والمصباح، ولا إصابات.', externalRef: 'SAMPLE-0001', externalBy: 'جهة خارجية (مثال)',
+  } });
+  await db.issue.update({ where: { id: i3.id }, data: { accidentId: a1.id } });
+  await file('accident', a1.id, 'sample-accident-report.pdf', ['Accident #1 - vehicle 25'], d.d23.id, T('2026-12-16 13:40'));
+  await aev(a1.id, 'CREATED', '2026-12-16 13:40', d.d23.id, { toVal: 'NEW', note: '1' });
+  await aev(a1.id, 'STATUS', '2026-12-16 14:00', uOps.id, { fromVal: 'NEW', toVal: 'REVIEW' });
+  await aev(a1.id, 'ASSIGN', '2026-12-16 14:01', uOps.id, { toVal: uOps.name });
+  await aev(a1.id, 'ISSUE', '2026-12-16 14:05', uOps.id, { toVal: String(i3.id), note: String(i3.number) });
+  await aev(a1.id, 'STATUS', '2026-12-18 11:00', uOps.id, { fromVal: 'REVIEW', toVal: 'FOLLOW_UP', note: 'بانتظار موافقة المالك على تقدير الإصلاح' });
+  const a2 = await db.accident.create({ data: { companyId: cid, number: 2, vehicleId: v30.id, custodyId: null, driverId: null, reporterId: uOps.id, assigneeId: uOps.id, status: 'CLOSED', closeReason: 'أثر بسيط بلا إصلاح مطلوب ولا مطالبة', closedAt: T('2026-10-07 10:00'), occurredAt: T('2026-10-05 18:20'), createdAt: T('2026-10-05 19:00'), updatedAt: T('2026-10-07 10:00'), place: 'مواقف المكتب', description: 'احتكاك أثناء الوقوف، أثر بسيط على الباب.' } });
+  await aev(a2.id, 'CREATED', '2026-10-05 19:00', uOps.id, { toVal: 'NEW' });
+  await aev(a2.id, 'STATUS', '2026-10-06 09:00', uOps.id, { fromVal: 'NEW', toVal: 'REVIEW' });
+  await aev(a2.id, 'STATUS', '2026-10-07 10:00', uOps.id, { fromVal: 'REVIEW', toVal: 'CLOSED', note: 'أثر بسيط بلا إصلاح مطلوب ولا مطالبة' });
+
+  // ---- وثائق السيارات: بعضها سارٍ وبعضها قريب الانتهاء أو منتهٍ أو بلا تاريخ، وبعضها غير مرفوع
+  const D = async (v: { id: number; code: string }, type: string, expiry: string | null, o: { cal?: 'HIJRI' | 'GREGORIAN'; version?: number; at?: string; current?: boolean; number?: string; notes?: string } = {}) => {
+    const p = expiry ? parseCalendarDate(expiry, o.cal ?? 'GREGORIAN') : null;
+    if (p === 'INVALID') throw new Error('bad seed document date ' + expiry);
+    const at = T(o.at ?? '2026-10-01 10:00');
+    const x = await db.vehicleDocument.create({ data: { companyId: cid, vehicleId: v.id, type, version: o.version ?? 1, isCurrent: o.current ?? true, number: o.number ?? null, issuer: 'جهة تجريبية', notes: o.notes ?? null, expiryCalendar: p?.calendar ?? null, expiryInput: p?.input ?? null, expiryDate: p?.day ?? null, uploadedById: uOps.id, createdAt: at, ...(o.current === false ? { replacedAt: T('2026-10-01 10:00'), replacedById: uOps.id } : {}) } });
+    await file('document', x.id, `sample-${type.toLowerCase().replace('_', '-')}-${v.code}-v${x.version}.pdf`, [`${type} - vehicle ${v.code} - version ${x.version}`, `Recorded expiry: ${p?.day ?? 'not recorded'}`], uOps.id, at);
+  };
+  for (const v of [v12, v15, v17, v19, v21, v23, v30]) await D(v, 'OPERATION_CARD', '2027-09-30', { number: `SAMPLE-OC-${v.code}` });
+  await D(v12, 'INSURANCE', '2027-06-01'); await D(v15, 'INSURANCE', '2026-12-10', { notes: 'بانتظار الوثيقة الجديدة من مكتب التأجير' }); await D(v17, 'INSURANCE', '2027-01-05'); await D(v19, 'INSURANCE', '2027-06-01'); await D(v21, 'INSURANCE', '2027-06-01'); await D(v23, 'INSURANCE', '2027-06-01'); await D(v25, 'INSURANCE', '2027-06-01'); await D(v30, 'INSURANCE', '2027-06-01');
+  await D(v12, 'PERIODIC_INSPECTION', '2026-10-15', { at: '2026-01-10 10:00', current: false }); await D(v12, 'PERIODIC_INSPECTION', '2027-10-15', { version: 2 });
+  await D(v19, 'PERIODIC_INSPECTION', '2027-04-20'); await D(v21, 'PERIODIC_INSPECTION', '2027-04-20'); await D(v30, 'PERIODIC_INSPECTION', '2027-11-18');
+  await D(v12, 'VEHICLE_LICENSE', '1449-05-20', { cal: 'HIJRI' }); await D(v15, 'VEHICLE_LICENSE', null); await D(v17, 'VEHICLE_LICENSE', '1449-02-10', { cal: 'HIJRI' }); await D(v19, 'VEHICLE_LICENSE', '1449-02-10', { cal: 'HIJRI' }); await D(v25, 'VEHICLE_LICENSE', '1449-02-10', { cal: 'HIJRI' });
 
   const c15 = await db.custody.findFirstOrThrow({ where: { vehicleId: v15.id, status: 'ACTIVE' } });
   const i4 = await I({ vehicleId: v15.id, reporterId: d.d15.id, custodyId: c15.id, type: 'TIRES', description: 'إطار خلفي ممزق', stage: 'Ready for pickup', coverage: 'NOT_COVERED', assigneeId: uOps.id, at: '2026-12-12 12:00', repairParty: 'محل إطارات تجريبي' });

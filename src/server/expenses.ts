@@ -18,6 +18,7 @@ export type ExpenseInput = {
   vatRateBp: number;
   amount: number; // شامل: الإجمالي. غير شامل: الصافي. غير خاضع: الإجمالي.
   issueId?: number | null;
+  accidentId?: number | null; // مصروف على الحادث مباشرة، مثل السحب
   docException?: string | null;
   hasDocument: boolean;
 };
@@ -73,7 +74,16 @@ async function validateInput(ctx: Ctx, i: ExpenseInput, existingId?: number) {
     const issue = await prisma.issue.findFirst({ where: { id: i.issueId, companyId: cid } });
     if (issue) issueId = issue.id;
   }
-  return { cat, description, v, vehicleId, allocations, issueId, estimateId, overrun };
+  // إذا كان البلاغ مرتبطًا بحادث فالمصروف يظهر في الحادث عبر بلاغه، فلا نربطه مرة ثانية
+  let accidentId: number | null = null;
+  if (i.accidentId && !issueId) {
+    const acc = await prisma.accident.findFirst({ where: { id: i.accidentId, companyId: cid } });
+    if (!acc) throw new NotFoundError();
+    if (vehicleId !== acc.vehicleId) throw new DomainError('السيارة لا تطابق الحادث.', 'Vehicle does not match the accident.');
+    if (acc.status === 'CLOSED' && !existingId) throw new DomainError('الحادث مغلق. أعد فتحه لإضافة مصروف.', 'The accident is closed. Reopen it to add an expense.', 'CLOSED');
+    accidentId = acc.id;
+  }
+  return { cat, description, v, vehicleId, allocations, issueId, estimateId, overrun, accidentId };
 }
 
 export async function createExpense(ctx: Ctx, i: ExpenseInput) {
@@ -85,11 +95,12 @@ export async function createExpense(ctx: Ctx, i: ExpenseInput) {
       data: {
         companyId: cid, vehicleId: d.vehicleId, categoryId: d.cat.id, description: d.description, source: d.issueId && d.cat.key === 'repair' ? 'ISSUE' : 'MANUAL',
         docDate: i.docDate, serviceStart: i.serviceStart, serviceEnd: i.serviceEnd, vatMode: i.vatMode, vatRateBp: i.vatMode === 'EXEMPT' ? 0 : i.vatRateBp,
-        ...d.v, docException: i.hasDocument ? null : i.docException!.trim(), status: 'PENDING', overrun: d.overrun, issueId: d.issueId, estimateId: d.estimateId, createdById: ctx.user.id,
+        ...d.v, docException: i.hasDocument ? null : i.docException!.trim(), status: 'PENDING', overrun: d.overrun, issueId: d.issueId, accidentId: d.accidentId, estimateId: d.estimateId, createdById: ctx.user.id,
         allocations: d.allocations.length ? { create: d.allocations } : undefined,
       },
     });
     if (d.issueId && d.cat.key === 'repair') await tx.issueEvent.create({ data: { issueId: d.issueId, kind: 'INVOICE', toVal: String(d.v.total), note: d.overrun ? 'أعلى من التقدير المعتمد' : null, byId: ctx.user.id } });
+    if (d.accidentId) await tx.accidentEvent.create({ data: { accidentId: d.accidentId, kind: 'EXPENSE', toVal: String(e.id), byId: ctx.user.id } });
     await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'expense.create', entity: 'expense', entityId: e.id, after: { ...d.v, category: d.cat.key, vehicleId: d.vehicleId, allocations: d.allocations, overrun: d.overrun } });
     await notifyByPerm(tx, cid, 'OWNER', { kind: 'approval', title: d.overrun ? 'فاتورة إصلاح أعلى من التقدير تحتاج موافقتك' : 'مصروف جديد بانتظار الاعتماد', link: '/approvals' }, ctx.user.id);
     return e;
@@ -110,6 +121,9 @@ export async function decideExpense(ctx: Ctx, id: number, approve: boolean, note
   if (!approve && !note?.trim()) throw new DomainError('اكتب سبب الرفض.', 'Enter the rejection reason.');
   if (approve && e.overrun && !acknowledgeOverrun) {
     throw new DomainError('الفاتورة أعلى من التقدير المعتمد. اعتمادها يحتاج موافقة صريحة على الفرق.', 'The invoice exceeds the approved estimate. Approving it needs explicit consent to the difference.', 'OVERRUN');
+  }
+  if (approve && e.source === 'FUEL_PROVIDER' && (await prisma.fuelTransaction.count({ where: { expenseId: id, conflictState: 'OPEN' } }))) {
+    throw new DomainError('هذه العملية قد تكون مكررة بين مزوّدين. احسم التعارض من صفحة الربط قبل الاعتماد.', 'This transaction may be a duplicate across providers. Resolve the conflict on the Integrations page before approving.', 'FUEL_CONFLICT');
   }
   if (approve && e.vehicleId == null) {
     const sum = e.allocations.reduce((s, a) => s + a.total, 0);
@@ -155,7 +169,7 @@ export async function correctExpense(ctx: Ctx, id: number, i: Omit<ExpenseInput,
   const isLocked = e.category.key === 'rent' || e.category.key === 'fuel';
   const d = isLocked
     ? { v: computeVat(i.amount, i.vatMode, i.vatMode === 'EXEMPT' ? 0 : i.vatRateBp), vehicleId: e.vehicleId, allocations: [], overrun: false, description: i.description?.trim() || e.description }
-    : await validateInput(ctx, { ...i, categoryId: e.categoryId, hasDocument: !!e.docAttachmentId || !!(await prisma.attachment.count({ where: { entity: 'expense', entityId: id } })) || !!e.docException || !!i.docException, issueId: e.issueId }, id);
+    : await validateInput(ctx, { ...i, categoryId: e.categoryId, hasDocument: !!e.docAttachmentId || !!(await prisma.attachment.count({ where: { entity: 'expense', entityId: id } })) || !!e.docException || !!i.docException, issueId: e.issueId, accidentId: e.accidentId }, id);
   await prisma.$transaction(async (tx) => {
     await tx.expenseRevision.create({ data: { expenseId: id, before: snapshot(e), reason: i.reason.trim(), byId: ctx.user.id } });
     await tx.expenseAllocation.deleteMany({ where: { expenseId: id } });

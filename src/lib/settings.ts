@@ -8,6 +8,13 @@ export const SETTING_DEFAULTS = {
   'contracts.alertDaysDefault': 30,
   'km.alertPercent': 90,
   'vat.defaultRateBp': 1500,
+  // التنبيه قبل انتهاء الوثيقة بعدد أيام، لكل نوع على حدة
+  'documents.alertDays.OPERATION_CARD': 30,
+  'documents.alertDays.INSURANCE': 30,
+  'documents.alertDays.PERIODIC_INSPECTION': 30,
+  'documents.alertDays.VEHICLE_LICENSE': 30,
+  'tracking.staleMinutes': 30, // بعدها يظهر الموقع كآخر موقع معروف لا كموقع حي
+  'fuel.conflictMinutes': 30, // عمليتان متقاربتان من مصدرين للسيارة نفسها = تعارض محتمل
   'driver.visible': { history: true },
 } as const;
 export type SettingKey = keyof typeof SETTING_DEFAULTS;

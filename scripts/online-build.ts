@@ -13,6 +13,7 @@ import path from 'node:path';
   mkdirSync(dir, { recursive: true });
   const url = `file:${path.join(dir, 'demo.db').replace(/\\/g, '/')}`;
   process.env.DATABASE_URL = url;
+  process.env.STORAGE_DIR = path.join(dir, 'storage');
   execSync('npx prisma migrate deploy', { stdio: 'inherit', env: { ...process.env, DATABASE_URL: url } });
   const { PrismaClient } = await import('@prisma/client');
   const { seedDemo } = await import('../src/server/seed');

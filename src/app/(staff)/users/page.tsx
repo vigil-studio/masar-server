@@ -6,6 +6,8 @@ import { STAFF_PERMS, DRIVER_PERMS, effectivePerms, parsePerms } from '@/lib/per
 import { ROLE_KIND, lbl } from '@/lib/labels';
 import { Badge, Head, Tabs } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
+import { Pager } from '@/components/Pager';
+import { paging } from '@/lib/paging';
 import { createUserAction, updateUserAction, setActiveAction, resetPasswordAction, saveRoleAction } from '@/app/actions/admin';
 
 export default async function Users({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -16,7 +18,10 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
   const tab = sp.tab === 'roles' ? 'roles' : 'users';
   const cid = ctx.user.companyId;
   const roles = await prisma.role.findMany({ where: { companyId: cid }, include: { _count: { select: { users: true } } }, orderBy: { id: 'asc' } });
-  const users = await prisma.user.findMany({ where: { companyId: cid }, include: { role: true }, orderBy: [{ active: 'desc' }, { id: 'asc' }] });
+  const q = (sp.q ?? '').trim().slice(0, 60), roleId = Number(sp.role) || undefined;
+  const where = { companyId: cid, ...(roleId ? { roleId } : {}), ...(q ? { OR: [{ name: { contains: q } }, { phone: { contains: q } }, { driverCode: { contains: q } }] } : {}) };
+  const pg = paging(sp, await prisma.user.count({ where }), 40);
+  const users = await prisma.user.findMany({ where, include: { role: true }, orderBy: [{ active: 'desc' }, { id: 'asc' }], skip: pg.skip, take: pg.take });
   const manage = ctx.perms.has('users.manage');
   // الأدوار التي يستطيع المنفّذ منحها: المالك يمنح الكل، وغيره لا يمنح المالك ولا دورًا أعلى منه
   const grantable = roles.filter((r) => ctx.kind === 'OWNER' || (r.kind !== 'OWNER' && (r.kind === 'DRIVER' || [...effectivePerms(r.kind, r.permissions)].every((p) => ctx.perms.has(p)))));
@@ -29,6 +34,10 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
       {tab === 'users' ? (
         <div className="grid g-side">
           <section className="card flush">
+            <form method="get" className="f-tools" role="search">
+              <label className="f-search"><input type="search" name="q" defaultValue={q} placeholder={t('الاسم أو الجوال أو رقم المندوب', 'Name, mobile or driver ID')} aria-label={t('بحث في المستخدمين', 'Search users')} /></label>
+              <div className="f-end"><select name="role" defaultValue={roleId ?? ''} aria-label={t('الدور', 'Role')}><option value="">{t('كل الأدوار', 'All roles')}</option>{roles.map((r) => <option key={r.id} value={r.id}>{rname(r)} ({r._count.users})</option>)}</select><button className="btn small">{t('تطبيق', 'Apply')}</button></div>
+            </form>
             <div className="table-wrap"><table>
               <thead><tr><th>{t('الاسم', 'Name')}</th><th>{t('الجوال', 'Mobile')}</th><th>{t('الدور', 'Role')}</th><th>{t('الحالة', 'Status')}</th>{manage && <th>{t('إجراءات', 'Actions')}</th>}</tr></thead>
               <tbody>{users.map((u) => {
@@ -63,6 +72,7 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
                   </tr>);
               })}</tbody>
             </table></div>
+            <Pager p={pg} path="/users" sp={sp} t={t} />
           </section>
           {manage && (
             <section className="card">

@@ -98,7 +98,8 @@ export async function vehicle(ctx: Ctx, id: number, url: URL) {
 export async function approvals(ctx: Ctx) {
   requireOwner(ctx);
   const cid = ctx.user.companyId;
-  const expenses = await prisma.expense.findMany({ where: { companyId: cid, status: 'PENDING' }, include: { category: true, vehicle: true }, orderBy: [{ serviceStart: 'asc' }, { id: 'asc' }] });
+  const expenses = await prisma.expense.findMany({ where: { companyId: cid, status: 'PENDING' }, include: { category: true, vehicle: true }, orderBy: [{ serviceStart: 'asc' }, { id: 'asc' }], take: 500 });
+  const expensesTotal = await prisma.expense.count({ where: { companyId: cid, status: 'PENDING' } });
   const authors = new Map((await prisma.user.findMany({ where: { id: { in: [...new Set(expenses.map((e) => e.createdById))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   const ests = new Map((await prisma.repairEstimate.findMany({ where: { id: { in: expenses.map((e) => e.estimateId).filter(Boolean) as number[] } } })).map((e) => [e.id, e.amount]));
   const [estimates, settlements] = await Promise.all([
@@ -112,6 +113,7 @@ export async function approvals(ctx: Ctx) {
       // إضافات للمراجعة: حالة المستند ومن سجّل المصروف
       docDate: e.docDate, hasDocument: e.docAttachmentId != null, docException: e.docException, vatRateBp: e.vatRateBp, createdBy: authors.get(e.createdById) ?? null, createdAt: e.createdAt.toISOString(),
     })),
+    expensesTotal, // العدد الكلي؛ القائمة بحد 500 الأقدم أولًا
     otherPending: { estimates, settlements },
   };
 }

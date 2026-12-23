@@ -7,6 +7,8 @@ import { getSetting } from '@/lib/settings';
 import { CUSTODY_STATUS, lbl } from '@/lib/labels';
 import { Badge, Empty, Head, VCode } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
+import { Pager } from '@/components/Pager';
+import { paging } from '@/lib/paging';
 import { assignAction, pickupAction, approveReturnAction, cancelAssignAction } from '@/app/actions/custody';
 
 export default async function CustodyPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -24,6 +26,8 @@ export default async function CustodyPage({ searchParams }: { searchParams: Prom
   const freeD = drivers.filter((d) => !busyD.has(d.id));
   const pickupReq = await getSetting(cid, 'handover.pickup');
   const closed = await prisma.custody.findMany({ where: { vehicle: { companyId: cid }, status: { in: ['CLOSED', 'CANCELLED'] } }, include: { vehicle: true, driver: true }, orderBy: { assignedAt: 'desc' }, take: 20 });
+  const q = (sp.q ?? '').trim().slice(0, 60).toLowerCase();
+  const match = (c: (typeof open)[number]) => !q || `${c.vehicle.code} ${c.vehicle.plate} ${c.driver.name} ${c.driver.driverCode ?? ''}`.toLowerCase().includes(q);
   const groups = [
     ['RETURN_REQUESTED', t('طلبات تسليم بانتظار اعتمادك', 'Return requests awaiting you')],
     ['PENDING_PICKUP', t('تعيينات بانتظار توثيق الاستلام', 'Assignments awaiting pickup')],
@@ -34,11 +38,14 @@ export default async function CustodyPage({ searchParams }: { searchParams: Prom
       <Head title={t('العهد والتسليم', 'Custody & handover')} sub={t('العهدة لا تصبح فعلية قبل توثيق الاستلام، وتبقى مفتوحة حتى اعتماد التسليم.', 'Custody becomes active only after documented pickup and stays open until the return is approved.')} />
       <div className="grid g-side">
         <div className="stack">
+          {(open.length > 20 || q) && <form method="get" className="row" role="search"><input type="search" name="q" defaultValue={sp.q ?? ''} placeholder={t('سيارة أو مندوب', 'Vehicle or driver')} aria-label={t('بحث في العهد', 'Search custody')} style={{ maxWidth: 320 }} /><button className="btn small">{t('بحث', 'Search')}</button></form>}
           {groups.map(([st, title]) => {
-            const list = open.filter((c) => c.status === st);
+            const found = open.filter((c) => c.status === st && match(c));
+            const key = st === 'ACTIVE' ? 'pa' : st === 'PENDING_PICKUP' ? 'pp' : 'pr';
+            const pg = paging(sp, found.length, 25, key), list = found.slice(pg.skip, pg.skip + pg.take);
             return (
               <section className="panel-x lst" key={st}>
-                <div className="px-h"><h2>{title} <span className="px-sub">{list.length}</span></h2></div>
+                <div className="px-h"><h2>{title} <span className="px-sub">{found.length}</span></h2></div>
                 {list.length === 0 ? <p className="px-empty">{t('لا يوجد.', 'None.')}</p> : (
                   <div>
                     {list.map((c) => (
@@ -85,6 +92,7 @@ export default async function CustodyPage({ searchParams }: { searchParams: Prom
                     ))}
                   </div>
                 )}
+                <Pager p={pg} path="/custody" sp={sp} t={t} k={key} />
               </section>
             );
           })}

@@ -5,7 +5,8 @@ import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
 import { effectivePerms } from '@/lib/perms';
 import { notifyByPerm, notifyUsers } from './notify';
 
-export const ISSUE_TYPES = ['BREAKDOWN', 'PERIODIC', 'ACCIDENT', 'TIRES', 'DAMAGE', 'OTHER'] as const;
+// ACCIDENT نوع قديم يُقرأ فقط: الحوادث لها سجلها المستقل في accidents.ts
+export const ISSUE_TYPES = ['BREAKDOWN', 'PERIODIC', 'TIRES', 'DAMAGE', 'OTHER'] as const;
 
 async function firstStage(tx: Tx, companyId: number) {
   const s = await tx.issueStage.findFirst({ where: { companyId, kind: 'OPEN', archived: false }, orderBy: { order: 'asc' } });
@@ -30,6 +31,7 @@ export async function createIssue(ctx: Ctx, input: { vehicleId?: number; type: s
     const c = await prisma.custody.findFirst({ where: { vehicleId, status: { in: ['ACTIVE', 'RETURN_REQUESTED'] } } });
     custodyId = c?.id ?? null;
   }
+  if (input.type === 'ACCIDENT') throw new DomainError('الحادث يُسجّل من قسم الحوادث.', 'Accidents are recorded in the Accidents section.', 'USE_ACCIDENTS');
   if (!ISSUE_TYPES.includes(input.type as never)) throw new DomainError('اختر نوع البلاغ.', 'Choose the issue type.');
   const description = String(input.description ?? '').trim();
   if (description.length < 5) throw new DomainError('اكتب وصفًا للمشكلة.', 'Describe the problem.');

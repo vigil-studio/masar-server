@@ -19,7 +19,7 @@ export async function notifyUsers(tx: Tx, companyId: number, userIds: number[], 
 
 /** يرسل لكل مستخدم نشط يملك الصلاحية (أو للمالكين إذا ownersOnly) */
 export async function notifyByPerm(tx: Tx, companyId: number, perm: Perm | 'OWNER', n: { kind: string; title: string; body?: string; link?: string }, exceptUserId?: number) {
-  const users = await tx.user.findMany({ where: { companyId, active: true }, include: { role: true } });
+  const users = await tx.user.findMany({ where: { companyId, active: true, role: { kind: perm === 'OWNER' ? 'OWNER' : { not: 'DRIVER' } } }, select: { id: true, role: { select: { kind: true, permissions: true } } } });
   const ids = users
     .filter((u) => u.id !== exceptUserId)
     .filter((u) => (perm === 'OWNER' ? u.role.kind === 'OWNER' : effectivePerms(u.role.kind, u.role.permissions).has(perm)))

@@ -32,7 +32,7 @@ export async function createExpenseAction(_: ActionState, f: FormData): Promise<
     const e = await createExpense(ctx, {
       vehicleId: fd.str(f, 'mode') === 'shared' ? null : fd.id(f, 'vehicleId'), allocations: allocations(f), categoryId: fd.id(f, 'categoryId'), description: fd.str(f, 'description'),
       docDate: fd.str(f, 'docDate'), serviceStart: fd.str(f, 'serviceStart'), serviceEnd: fd.str(f, 'serviceEnd') || fd.str(f, 'serviceStart'),
-      vatMode: fd.str(f, 'vatMode') as VatMode, vatRateBp: rateBp(f), amount: money(fd.str(f, 'amount')), issueId: fd.id(f, 'issueId') > 0 ? fd.id(f, 'issueId') : null,
+      vatMode: fd.str(f, 'vatMode') as VatMode, vatRateBp: rateBp(f), amount: money(fd.str(f, 'amount')), issueId: fd.id(f, 'issueId') > 0 ? fd.id(f, 'issueId') : null, accidentId: fd.id(f, 'accidentId') > 0 ? fd.id(f, 'accidentId') : null,
       docException: fd.str(f, 'docException'), hasDocument: files.length > 0,
     });
     await storeFiles(ctx, 'expense', e.id, files);

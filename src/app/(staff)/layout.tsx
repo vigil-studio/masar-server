@@ -5,7 +5,8 @@ import { headers } from 'next/headers';
 import { staffCtx } from '@/lib/current';
 import { getT } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
-import { computeAlerts } from '@/server/alerts';
+import { endingContracts } from '@/server/alerts';
+import { documentCounts } from '@/server/documents';
 import { Shell, type NavItem, type Section } from '@/components/Nav';
 import { LangSwitch } from '@/components/LangSwitch';
 import { logoutAction } from '@/app/actions/auth';
@@ -30,17 +31,21 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   const returns = p.has('custody.manage') ? await prisma.custody.count({ where: { status: 'RETURN_REQUESTED', vehicle: { companyId: cid } } }) : 0;
   const canIssues = p.has('issues.view') || p.has('issues.manage');
   const openIssues = canIssues ? await prisma.issue.count({ where: { companyId: cid, stage: { kind: { in: ['OPEN', 'WORKING'] } } } }) : 0;
-  const ending = p.has('contracts.view') ? (await computeAlerts(cid)).filter((a) => a.kind === 'CONTRACT_END').length : 0;
+  const ending = p.has('contracts.view') ? await endingContracts(cid) : 0;
+  const openAccidents = p.has('accidents.view') ? await prisma.accident.count({ where: { companyId: cid, status: { not: 'CLOSED' } } }) : 0;
+  const docs = p.has('documents.view') ? await documentCounts(cid) : null;
+  const docsDue = docs ? docs.EXPIRED + docs.EXPIRING : 0;
 
   const opt = <T,>(c: unknown, v: T) => (c ? [v] : []);
   const sections: Section[] = [
     { key: 'home', href: '/dashboard', label: t('الرئيسية', 'Home'), match: ['/dashboard', '/tasks'] },
     ...opt(p.has('vehicles.view'), {
-      key: 'fleet', href: '/vehicles', label: t('الأسطول', 'Fleet'), count: returns, match: ['/vehicles', '/custody', '/map'],
-      children: [{ href: '/vehicles', label: t('السيارات', 'Vehicles') }, ...opt(p.has('custody.manage'), { href: '/custody', label: t('العهد والتسليم', 'Custody'), count: returns })],
+      key: 'fleet', href: '/vehicles', label: t('الأسطول', 'Fleet'), count: returns + docsDue, match: ['/vehicles', '/custody', '/map', '/documents'],
+      children: [{ href: '/vehicles', label: t('السيارات', 'Vehicles') }, ...opt(p.has('custody.manage'), { href: '/custody', label: t('العهد والتسليم', 'Custody'), count: returns }), ...opt(docs, { href: '/documents', label: t('الوثائق', 'Documents'), count: docsDue })],
     }),
     ...opt(p.has('contracts.view'), { key: 'contracts', href: '/contracts', label: t('العقود', 'Contracts'), count: ending, match: ['/contracts'] }),
     ...opt(canIssues, { key: 'issues', href: '/issues', label: t('البلاغات', 'Issues'), count: openIssues, match: ['/issues'] }),
+    ...opt(p.has('accidents.view'), { key: 'accidents', href: '/accidents', label: t('الحوادث', 'Accidents'), count: openAccidents, match: ['/accidents'] }),
     ...opt(p.has('costs.view') || ctx.kind === 'OWNER', {
       key: 'expenses', href: ctx.kind === 'OWNER' ? '/approvals' : '/expenses', label: t('المصاريف', 'Expenses'), count: approvals, match: ['/expenses', '/approvals', '/fuel'],
       children: [
@@ -60,6 +65,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   ];
   const extra: NavItem[] = [
     { href: '/notifications', label: t('التنبيهات', 'Notifications'), count: unread },
+    ...opt(p.has('integrations.view'), { href: '/integrations', label: t('الربط مع المزوّدين', 'Integrations') }),
     ...opt(p.has('users.view'), { href: '/users', label: t('المستخدمون والأدوار', 'Users & roles') }),
     ...opt(p.has('settings.manage') || p.has('roles.manage'), { href: '/settings', label: t('الإعدادات', 'Settings') }),
     ...opt(p.has('audit.view'), { href: '/activity', label: t('سجل النشاط', 'Activity log') }),

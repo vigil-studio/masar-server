@@ -21,11 +21,12 @@ export async function GET(req: NextRequest) {
   const locale: Locale = sp.get('lang') === 'en' ? 'en' : sp.get('lang') === 'ar' ? 'ar' : ((req.cookies.get('masar_lang')?.value === 'en' ? 'en' : 'ar') as Locale);
   const { from, to } = parsePeriod({ from: sp.get('from') ?? undefined, to: sp.get('to') ?? undefined });
   const vehicleIds = (sp.get('vehicles') ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
-  const r = await buildReport(ctx, type, from, to, locale, vehicleIds.length ? vehicleIds : undefined);
+  const status = sp.get('status') || undefined, docType = sp.get('docType') || undefined;
+  const r = await buildReport(ctx, type, from, to, locale, { vehicleIds: vehicleIds.length ? vehicleIds : undefined, status, docType });
   const company = await prisma.company.findUnique({ where: { id: ctx.user.companyId } });
-  const meta = { company: company?.name ?? '', by: ctx.user.name, at: fmtTime(new Date(), locale) };
-  await prisma.$transaction((tx) => audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'report.export', entity: 'Report', after: { type, format, from, to, vehicles: vehicleIds, locale } }));
-  const name = `masar-${type}-${from}_${to}.${format}`;
+  const meta = { company: company?.name ?? '', by: ctx.user.name, at: fmtTime(new Date(), locale), isDemo: company?.isDemo ?? false };
+  await prisma.$transaction((tx) => audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'report.export', entity: 'Report', after: { type, format, from, to, vehicles: vehicleIds, status, docType, locale } }));
+  const name = r.asOf ? `masar-${type}-${r.asOf}.${format}` : `masar-${type}-${from}_${to}.${format}`;
   if (format === 'xlsx') {
     const buf = await reportToXlsx(r, locale, meta);
     return new NextResponse(new Uint8Array(buf), { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' } });

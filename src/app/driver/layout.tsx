@@ -36,7 +36,7 @@ export default async function DriverLayout({ children }: { children: React.React
         </div>
       </header>
       <main id="main" className="page">{children}</main>
-      <DriverNav items={[{ href: '/driver', label: t('سيارتي', 'My car'), icon: 'car' }, { href: '/driver/issues', label: t('بلاغاتي', 'My issues'), icon: 'issues' }, { href: '/driver/history', label: t('سجلّي', 'History'), icon: 'history' }]} />
+      <DriverNav items={[{ href: '/driver', label: t('سيارتي', 'My car'), icon: 'car' }, { href: '/driver/issues', label: t('بلاغاتي', 'My issues'), icon: 'issues' }, ...(ctx.perms.has('driver.accidents') ? [{ href: '/driver/accidents', label: t('حوادثي', 'Accidents'), icon: 'accidents' as const }] : []), { href: '/driver/history', label: t('سجلّي', 'History'), icon: 'history' }]} />
     </div>
     </>
   );

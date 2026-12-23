@@ -67,12 +67,23 @@ async function ctxFrom(req: Request): Promise<Ctx> {
 type Handler = (ctx: { req: Request; params: Record<string, string> }) => Promise<unknown>;
 type AuthedHandler = (ctx: Ctx, a: { req: Request; params: Record<string, string>; url: URL }) => Promise<unknown>;
 
-async function guard(req: Request, fn: () => Promise<unknown>) {
+/** حد حجم الطلب لرفع الملفات: 6 ملفات × 8 ميجابايت + هامش للحقول */
+const MAX_UPLOAD = 6 * 8 * 1024 * 1024 + 1024 * 1024;
+
+async function guard(req: Request, fn: () => Promise<unknown>, multipart = false) {
   try {
-    if (req.method === 'POST' && !(req.headers.get('content-type') ?? '').startsWith('application/json')) {
+    const type = req.headers.get('content-type') ?? '';
+    const isForm = multipart && type.startsWith('multipart/form-data');
+    if (isForm && !(Number(req.headers.get('content-length')) <= MAX_UPLOAD)) return json(req, errorBody('TOO_LARGE', 'حجم الطلب أكبر من المسموح.', 'Request is too large.'), 413);
+    if (req.method === 'POST' && !isForm && !type.startsWith('application/json')) {
       return json(req, errorBody('BAD_CONTENT_TYPE', 'نوع المحتوى يجب أن يكون JSON.', 'Content-Type must be application/json.'), 415);
     }
-    return json(req, await fn());
+    const out = await fn();
+    if (out instanceof Response) {
+      for (const [k, v] of Object.entries(corsHeaders(req))) if (!out.headers.has(k)) out.headers.set(k, v);
+      return out;
+    }
+    return json(req, out);
   } catch (e) {
     if (e instanceof Unauthorized) return json(req, errorBody('UNAUTHENTICATED', 'سجّل الدخول.', 'Sign in.'), 401);
     if (e instanceof ForbiddenError) return json(req, errorBody('FORBIDDEN', 'غير مسموح.', 'Not allowed.'), 403);
@@ -86,13 +97,13 @@ async function guard(req: Request, fn: () => Promise<unknown>) {
 export function publicRoute(fn: Handler) {
   return async (req: Request, { params }: { params: Promise<Record<string, string>> }) => guard(req, async () => fn({ req, params: await params }));
 }
-export function authedRoute(fn: AuthedHandler, opts: { allowMustChange?: boolean } = {}) {
+export function authedRoute(fn: AuthedHandler, opts: { allowMustChange?: boolean; multipart?: boolean } = {}) {
   return async (req: Request, { params }: { params: Promise<Record<string, string>> }) =>
     guard(req, async () => {
       const ctx = await ctxFrom(req);
       if (ctx.user.mustChangePassword && !opts.allowMustChange) throw new DomainError('غيّر كلمة المرور المؤقتة أولًا.', 'Change your temporary password first.', 'MUST_CHANGE_PASSWORD');
       return fn(ctx, { req, params: await params, url: new URL(req.url) });
-    });
+    }, opts.multipart);
 }
 export async function body<T = Record<string, unknown>>(req: Request): Promise<T> {
   try { return (await req.json()) as T; } catch { throw new DomainError('طلب غير صالح.', 'Invalid request body.', 'BAD_JSON'); }
@@ -101,4 +112,14 @@ export function intParam(v: string | undefined) {
   const n = Number(v);
   if (!Number.isInteger(n) || n <= 0) throw new NotFoundError();
   return n;
+}
+/** حقول نموذج أو JSON بالشكل نفسه، مع الملفات */
+export async function fields(req: Request): Promise<{ get: (k: string) => string; files: File[] }> {
+  if ((req.headers.get('content-type') ?? '').startsWith('multipart/form-data')) {
+    let f: FormData;
+    try { f = await req.formData(); } catch { throw new DomainError('طلب غير صالح.', 'Invalid request body.', 'BAD_FORM'); }
+    return { get: (k) => { const v = f.get(k); return typeof v === 'string' ? v : ''; }, files: f.getAll('files').filter((x): x is File => typeof x !== 'string' && x.size > 0) };
+  }
+  const b = await body(req);
+  return { get: (k) => { const v = b?.[k]; return typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : ''; }, files: [] };
 }

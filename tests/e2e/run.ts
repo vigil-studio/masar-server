@@ -61,6 +61,7 @@ async function shot(p: Page, name: string) { await p.screenshot({ path: path.joi
   console.log('— تجهيز قاعدة اختبار مستقلة');
   execSync('npx prisma migrate deploy', { stdio: 'pipe', env: { ...process.env, DATABASE_URL: DB } });
   const db = new PrismaClient({ datasources: { db: { url: DB } } });
+  process.env.STORAGE_DIR = `./.tmp/e2e/storage-${stamp}`;
   const { seedDemo } = await import('../../src/server/seed');
   await seedDemo(db, { fixedPasswords: true });
 

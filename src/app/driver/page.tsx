@@ -4,7 +4,7 @@ import { getT, fmtTime, nf } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
 import { getSetting } from '@/lib/settings';
 import { latestReading } from '@/server/odometer';
-import { ChevronDown, Wrench } from 'lucide-react';
+import { ChevronDown, TriangleAlert, Wrench } from 'lucide-react';
 import { ActionForm } from '@/components/ActionForm';
 import { pickupAction, returnRequestAction, driverOdometerAction } from '@/app/actions/custody';
 
@@ -50,6 +50,7 @@ export default async function MyCar() {
           <p className="d-sub"><bdi>{c.vehicle.make} {c.vehicle.model}</bdi> · <bdi className="vh-plate">{c.vehicle.plate}</bdi>{c.shiftLabel ? ` · ${t('الوردية', 'Shift')}: ${c.shiftLabel}` : ''}</p>
           {c.status === 'RETURN_REQUESTED' && <p className="d-sub">{t('السيارة ما زالت بعهدتك حتى يعتمد المسؤول التسليم.', 'The vehicle is still in your custody until a manager approves.')}</p>}
           {c.status !== 'PENDING_PICKUP' && <Link className="btn primary block d-act" href="/driver/issues/new"><Wrench size={18} strokeWidth={1.75} aria-hidden="true" />{t('رفع بلاغ', 'Report an issue')}</Link>}
+          {c.status !== 'PENDING_PICKUP' && ctx.perms.has('driver.accidents') && <Link className="btn block d-act mt-s" href="/driver/accidents/new"><TriangleAlert size={18} strokeWidth={1.75} aria-hidden="true" />{t('تسجيل حادث', 'Report an accident')}</Link>}
         </section>
 
         {c.status === 'PENDING_PICKUP' && (

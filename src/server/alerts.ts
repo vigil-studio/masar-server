@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/db';
 import { getSetting } from '@/lib/settings';
+import { fleetReadings } from './odometer';
 import { addDays, daysInclusive, dayStart, monthRange, todayRiyadh } from '@/lib/time';
 
 export type Alert = { kind: 'CONTRACT_END' | 'KM_LIMIT' | 'ODOMETER_STALE' | 'UNUSABLE'; vehicleId: number | null; contractId?: number; severity: 'high' | 'mid'; ar: string; en: string; link: string };
@@ -10,6 +11,7 @@ export async function computeAlerts(companyId: number, now = new Date()): Promis
   const out: Alert[] = [];
   const contracts = await prisma.contract.findMany({ where: { companyId, archived: false, endDate: { gte: today } }, include: { vehicles: { include: { vehicle: true } } } });
   const kmPct = await getSetting(companyId, 'km.alertPercent');
+  const readings = await fleetReadings(companyId, dayStart(monthRange(today).from));
   for (const c of contracts) {
     const left = daysInclusive(today, c.endDate) - 1;
     if (left <= c.alertDays) {
@@ -17,15 +19,12 @@ export async function computeAlerts(companyId: number, now = new Date()): Promis
     }
     if (c.kmLimit && c.kmLimitScope) {
       for (const cv of c.vehicles) {
-        const latest = await prisma.odometerReading.findFirst({ where: { vehicleId: cv.vehicleId, supersededById: null }, orderBy: [{ at: 'desc' }, { id: 'desc' }] });
+        const rd = readings.get(cv.vehicleId), latest = rd?.last;
         if (!latest) continue;
         let base: number | null = null;
         if (c.kmLimitScope === 'CONTRACT_TOTAL') base = cv.startOdometer;
         else {
-          const m = monthRange(today);
-          const before = await prisma.odometerReading.findFirst({ where: { vehicleId: cv.vehicleId, supersededById: null, at: { lt: dayStart(m.from) } }, orderBy: [{ at: 'desc' }, { id: 'desc' }] });
-          const firstIn = await prisma.odometerReading.findFirst({ where: { vehicleId: cv.vehicleId, supersededById: null, at: { gte: dayStart(m.from) } }, orderBy: [{ at: 'asc' }, { id: 'asc' }] });
-          base = before?.value ?? firstIn?.value ?? null;
+          base = rd?.before?.value ?? rd?.first?.value ?? null;
         }
         if (base == null) continue;
         const used = latest.value - base;
@@ -43,7 +42,7 @@ export async function computeAlerts(companyId: number, now = new Date()): Promis
   const staleBefore = dayStart(addDays(today, -staleDays));
   for (const v of vehicles) {
     if (v.opStatus === 'OUT_OF_SERVICE') continue;
-    const last = await prisma.odometerReading.findFirst({ where: { vehicleId: v.id, supersededById: null }, orderBy: [{ at: 'desc' }, { id: 'desc' }] });
+    const last = readings.get(v.id)?.last;
     if (!last || last.at < staleBefore) {
       out.push({ kind: 'ODOMETER_STALE', vehicleId: v.id, severity: 'mid', ar: last ? `السيارة ${v.code}: آخر قراءة عداد قديمة (${last.at.toISOString().slice(0, 10)})` : `السيارة ${v.code}: لا توجد قراءة عداد`, en: last ? `Vehicle ${v.code}: odometer reading is stale (${last.at.toISOString().slice(0, 10)})` : `Vehicle ${v.code}: no odometer reading`, link: `/vehicles/${v.id}` });
     }
@@ -54,6 +53,13 @@ export async function computeAlerts(companyId: number, now = new Date()): Promis
     out.push({ kind: 'UNUSABLE', vehicleId: i.vehicleId, severity: 'high', ar: `بلاغ #${i.number}: المندوب أفاد أن السيارة ${i.vehicle.code} لا تصلح للاستخدام — الحالة لم تتغير`, en: `Issue #${i.number}: driver says vehicle ${i.vehicle.code} is unusable — status unchanged`, link: `/issues/${i.id}` });
   }
   return out.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'high' ? -1 : 1));
+}
+
+/** عدد العقود القريبة من الانتهاء لشارة القائمة، بلا حساب بقية التنبيهات في كل صفحة */
+export async function endingContracts(companyId: number, now = new Date()) {
+  const today = todayRiyadh(now);
+  const cs = await prisma.contract.findMany({ where: { companyId, archived: false, endDate: { gte: today, lte: addDays(today, 366) } }, select: { endDate: true, alertDays: true } });
+  return cs.filter((c) => daysInclusive(today, c.endDate) - 1 <= c.alertDays).length;
 }
 
 /** موقع تجريبي ثابت حول الرياض — ليس موقعًا حيًا */

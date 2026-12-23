@@ -2,13 +2,17 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Info, List, Map as MapIcon } from 'lucide-react';
 import { staffCtx } from '@/lib/current';
-import { getT, fmtDay, nf } from '@/lib/i18n';
+import { getT, fmtDay, fmtTime, nf } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
 import { fmtSar } from '@/lib/money';
 import { CUSTODY_STATUS, displayStatus, lbl, OP_STATUS, ORDERS_STATUS, OWNERSHIP } from '@/lib/labels';
 import { todayRiyadh, dayOf, parsePeriod } from '@/lib/time';
 import { computeCosts } from '@/server/costs';
 import { demoPosition } from '@/server/alerts';
+import { fleetPositions } from '@/server/integrations/runner';
+import { fleetReadings } from '@/server/odometer';
+import { Pager } from '@/components/Pager';
+import { paging } from '@/lib/paging';
 import { vehiclesWithCustody, activeContractFor } from '@/server/views';
 import { Head } from '@/components/ui';
 import { Period, periodLabel } from '@/components/Period';
@@ -36,11 +40,10 @@ export default async function Fleet({ searchParams }: { searchParams: Promise<Re
   const costs = canCost ? await computeCosts(ctx.user.companyId, from, to, vs.map((v) => v.id)) : null;
   const hasPO = !!costs && [...costs.values()].some((c) => c.perOrder != null);
   const today = todayRiyadh();
-  const last = await prisma.odometerReading.findMany({ where: { vehicleId: { in: vs.map((v) => v.id) }, supersededById: null }, orderBy: [{ at: 'desc' }, { id: 'desc' }] });
-  const lastBy = new Map<number, (typeof last)[number]>();
-  for (const r of last) if (!lastBy.has(r.vehicleId)) lastBy.set(r.vehicleId, r);
-  const list: (ListVehicle & (typeof vs)[number])[] = vs.map((v) => { const r = lastBy.get(v.id); return { ...v, odo: r ? { value: r.value, day: dayOf(r.at) } : null }; });
+  const lastBy = await fleetReadings(ctx.user.companyId);
+  const list: (ListVehicle & (typeof vs)[number])[] = vs.map((v) => { const r = lastBy.get(v.id)?.last; return { ...v, odo: r ? { value: r.value, day: dayOf(r.at) } : null }; });
   const rows = filterFleet(list, costs, readFleetQuery(sp, canCost, hasPO));
+  const pg = paging(sp, rows.length, 50);
 
   const keep: Record<string, string> = {
     ...(own ? { own } : {}), ...(archived ? { archived: '1' } : {}), ...(view === 'map' ? { view } : {}),
@@ -49,6 +52,7 @@ export default async function Fleet({ searchParams }: { searchParams: Promise<Re
   const state: Record<string, string> = { ...keep, ...(sp.q ? { q: sp.q } : {}), ...(sp.status ? { status: sp.status } : {}), ...(sp.sort ? { sort: sp.sort } : {}) };
   const url = (o: Record<string, string | null>) => {
     const u = new URLSearchParams(state);
+    if (pg.page > 1) u.set('page', String(pg.page));
     for (const [k, v] of Object.entries(o)) { if (v == null) u.delete(k); else u.set(k, v); }
     const s = u.toString();
     return `/vehicles${s ? `?${s}` : ''}`;
@@ -91,7 +95,10 @@ export default async function Fleet({ searchParams }: { searchParams: Promise<Re
   }
 
   const TONE: Record<string, string> = { ok: 'available', hot: 'working', bad: 'stopped', warn: 'stopped', info: 'reserved' };
-  const points = rows.filter((v) => !v.archived).map((v) => { const p = demoPosition(v.id); const s = displayStatus(v.opStatus, v.custody?.status ?? null); return { id: v.id, code: v.code, plate: v.plate, lat: p.lat, lng: p.lng, status: s[locale], tone: v.opStatus !== 'ACTIVE' ? 'stopped' : TONE[s.tone ?? 'info'], driver: v.custody?.driver.name ?? null }; });
+  const track = view === 'map' ? await fleetPositions(ctx.user.companyId, rows.filter((v) => !v.archived).map((v) => v.id), demoPosition) : null;
+  const posBy = new Map(track?.points.map((p) => [p.vehicleId, p]));
+  const points = rows.filter((v) => posBy.has(v.id)).map((v) => { const p = posBy.get(v.id)!; const s = displayStatus(v.opStatus, v.custody?.status ?? null); return { id: v.id, code: v.code, plate: v.plate, lat: p.lat, lng: p.lng, status: s[locale], tone: v.opStatus !== 'ACTIVE' ? 'stopped' : TONE[s.tone ?? 'info'], driver: v.custody?.driver.name ?? null, note: track!.source === 'DEMO' ? null : `${p.stale ? t('آخر موقع معروف', 'Last known location') : t('الموقع', 'Location')}: ${fmtTime(p.positionAt, locale)} · ${t('وصل المنصة', 'received')} ${fmtTime(p.receivedAt, locale)}`, stale: p.stale }; });
+  const mapLabel = !track || track.source === 'DEMO' ? t('تتبّع تجريبي — ليس موقعًا حيًا', 'Demo tracking — not a live location') : track.disconnected ? t('انقطع التحديث — آخر مواقع معروفة', 'Updates interrupted — last known locations') : t('مواقع من مزوّد التتبّع', 'Locations from the tracking provider');
   const count = rows.length === vs.length ? carsWord(vs.length, locale) : t(`${N.format(rows.length)} من ${carsWord(vs.length, 'ar')}`, `${rows.length} of ${carsWord(vs.length, 'en')}`);
 
   return (
@@ -121,17 +128,18 @@ export default async function Fleet({ searchParams }: { searchParams: Promise<Re
           </>} />
         <p className="f-info" aria-live="polite">{count}{canCost && !hasPO && view === 'list' && rows.length > 0 && t(`. التكلفة لكل طلب غير متاحة في ${periodLabel(from, to, 'ar')} لأي سيارة، والسبب داخل ملف كل سيارة.`, `. Cost per order is not available for ${periodLabel(from, to, 'en')}; the reason is in each vehicle profile.`)}</p>
         {view === 'list' ? (
-          <VehicleRows rows={rows} costs={costs} hasPO={hasPO} selected={car?.id} clearHref={`/vehicles?${new URLSearchParams(keep)}`} quick={(id) => url({ car: String(id) })} locale={locale} t={t} />
+          <VehicleRows rows={rows.slice(pg.skip, pg.skip + pg.take)} costs={costs} hasPO={hasPO} selected={car?.id} clearHref={`/vehicles?${new URLSearchParams(keep)}`} quick={(id) => url({ car: String(id) })} locale={locale} t={t} />
         ) : (
           <figure className="fmap">
-            <figcaption><Info size={16} strokeWidth={1.75} className="ic" aria-hidden="true" /><span><b>{t('تتبّع تجريبي — ليس موقعًا حيًا', 'Demo tracking — not a live location')}</b>. {t('يتاح التتبّع الفعلي عند توفر مزوّد خدمة يدعم الربط عبر API ومنح صلاحية الوصول.', 'Live tracking becomes available once a service provider supports API integration and grants access.')}</span></figcaption>
-            <DemoMap points={points} carHref={`${url({ car: null })}${url({ car: null }).includes('?') ? '&' : '?'}car=`} t={{ label: t('تتبّع تجريبي — ليس موقعًا حيًا', 'Demo tracking — not a live location'), fail: t('تعذّر تحميل الخريطة (قد يكون الاتصال بالإنترنت غير متاح). استخدم القائمة أسفلها أو عرض القائمة.', 'The map could not load (internet may be unavailable). Use the links below or the list view.'), driver: t('المندوب', 'Driver'), none: t('بلا مندوب', 'No driver'), loading: t('جارٍ تحميل الخريطة…', 'Loading map…') }} />
+            <figcaption><Info size={16} strokeWidth={1.75} className="ic" aria-hidden="true" /><span><b>{track?.source ? mapLabel : t('التتبّع غير مربوط', 'Tracking is not connected')}</b>. {track?.source === 'AWL' ? t(`الموقع الأقدم من ${track.staleMinutes} دقيقة يظهر كآخر موقع معروف. الموقع لا يغيّر العهدة.`, `A location older than ${track.staleMinutes} minutes shows as last known. Location never changes custody.`) : t('يتاح التتبّع الفعلي عند توفر مزوّد خدمة يدعم الربط عبر API ومنح صلاحية الوصول.', 'Live tracking becomes available once a service provider supports API integration and grants access.')}</span></figcaption>
+            {track?.source && <DemoMap points={points} carHref={`${url({ car: null })}${url({ car: null }).includes('?') ? '&' : '?'}car=`} t={{ label: mapLabel, fail: t('تعذّر تحميل الخريطة (قد يكون الاتصال بالإنترنت غير متاح). استخدم القائمة أسفلها أو عرض القائمة.', 'The map could not load (internet may be unavailable). Use the links below or the list view.'), driver: t('المندوب', 'Driver'), none: t('بلا مندوب', 'No driver'), loading: t('جارٍ تحميل الخريطة…', 'Loading map…') }} />}
             <ul className="pin-list" aria-label={t('السيارات على الخريطة', 'Vehicles on the map')}>
-              {points.map((p) => <li key={p.id}><Link href={url({ car: String(p.id) })} scroll={false}><b>{p.code}</b> <span>{p.status}</span></Link></li>)}
+              {points.map((p) => <li key={p.id}><Link href={url({ car: String(p.id) })} scroll={false}><b>{p.code}</b> <span>{p.status}{p.note && <small className={p.stale ? 'warn-t' : ''}> · {p.note}</small>}</span></Link></li>)}
             </ul>
           </figure>
         )}
       </section>
+      {view === 'list' && <Pager p={pg} path="/vehicles" sp={{ ...state }} t={t} />}
       {quick}
     </>
   );

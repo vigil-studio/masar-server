@@ -9,6 +9,23 @@ export async function latestReading(tx: Tx, vehicleId: number) {
   return tx.odometerReading.findFirst({ where: { vehicleId, supersededById: null }, orderBy: [{ at: 'desc' }, { id: 'desc' }] });
 }
 
+type Reading = { id: number; vehicleId: number; value: number; at: Date };
+/** آخر قراءة لكل سيارة، وعند تمرير monthStart أيضًا آخر قراءة قبله وأول قراءة بعده. استعلامان ثابتان مهما كان عدد السيارات. */
+export async function fleetReadings(companyId: number, monthStart?: Date) {
+  const cut = monthStart ?? new Date(0);
+  const ids = await prisma.$queryRaw<{ id: number; last: number | null; before: number | null; first: number | null }[]>`
+    SELECT v.id AS id,
+      (SELECT o.id FROM "OdometerReading" o WHERE o.vehicleId = v.id AND o.supersededById IS NULL ORDER BY o.at DESC, o.id DESC LIMIT 1) AS last,
+      (SELECT o.id FROM "OdometerReading" o WHERE o.vehicleId = v.id AND o.supersededById IS NULL AND o.at < ${cut} ORDER BY o.at DESC, o.id DESC LIMIT 1) AS before,
+      (SELECT o.id FROM "OdometerReading" o WHERE o.vehicleId = v.id AND o.supersededById IS NULL AND o.at >= ${cut} ORDER BY o.at ASC, o.id ASC LIMIT 1) AS first
+    FROM "Vehicle" v WHERE v.companyId = ${companyId}`;
+  const want = [...new Set(ids.flatMap((r) => [r.last, r.before, r.first]).filter((x): x is number => x != null).map(Number))];
+  const rows = new Map<number, Reading>();
+  for (let i = 0; i < want.length; i += 900) for (const r of await prisma.odometerReading.findMany({ where: { id: { in: want.slice(i, i + 900) } }, select: { id: true, vehicleId: true, value: true, at: true } })) rows.set(r.id, r);
+  const get = (x: number | null) => (x == null ? null : rows.get(Number(x)) ?? null);
+  return new Map(ids.map((r) => [Number(r.id), { last: get(r.last), before: get(r.before), first: get(r.first) }]));
+}
+
 /** يرفض القراءات غير المنطقية: أقل من السابقة، أو زيادة أكبر من الحد اليومي */
 export async function validateReading(tx: Tx, companyId: number, vehicleId: number, value: number, at: Date) {
   if (!Number.isInteger(value) || value < 0 || value > 2_000_000) throw new DomainError('قراءة العداد غير صحيحة.', 'Invalid odometer reading.');

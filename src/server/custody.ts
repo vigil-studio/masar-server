@@ -87,7 +87,8 @@ export async function requestReturn(ctx: Ctx, custodyId: number, i: HandoverInpu
   await validateHandover(ctx.user.companyId, 'handover.return', i);
   return prisma.$transaction(async (tx) => {
     if (i.odometer != null) await recordReading(tx, ctx, c.vehicleId, i.odometer, 'RETURN');
-    await tx.custody.update({ where: { id: c.id }, data: { status: 'RETURN_REQUESTED', returnRequestedAt: new Date(), returnOdometer: i.odometer ?? null, returnFuel: i.fuel ?? null, returnNotes: i.notes?.trim() || null } });
+    const r = await tx.custody.updateMany({ where: { id: c.id, status: 'ACTIVE' }, data: { status: 'RETURN_REQUESTED', returnRequestedAt: new Date(), returnOdometer: i.odometer ?? null, returnFuel: i.fuel ?? null, returnNotes: i.notes?.trim() || null } });
+    if (r.count !== 1) throw new DomainError('تغيّرت حالة العهدة. حدّث الصفحة.', 'Custody state changed. Refresh.', 'CONFLICT');
     await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'custody.return_request', entity: 'custody', entityId: c.id, after: { odometer: i.odometer, fuel: i.fuel } });
     await notifyByPerm(tx, ctx.user.companyId, 'custody.manage', { kind: 'custody.return', title: `طلب تسليم السيارة ${c.vehicle.code}`, link: '/custody' }, ctx.user.id);
   });
@@ -115,7 +116,8 @@ export async function cancelAssignment(ctx: Ctx, custodyId: number, reason: stri
   if (!c) throw new NotFoundError();
   if (c.status !== 'PENDING_PICKUP') throw new DomainError('يمكن إلغاء التعيين المعلّق فقط. العهدة الفعلية تُغلق بالتسليم.', 'Only pending assignments can be cancelled.');
   await prisma.$transaction(async (tx) => {
-    await tx.custody.update({ where: { id: c.id }, data: { status: 'CANCELLED', cancelReason: reason.trim() } });
+    const r = await tx.custody.updateMany({ where: { id: c.id, status: 'PENDING_PICKUP' }, data: { status: 'CANCELLED', cancelReason: reason.trim() } });
+    if (r.count !== 1) throw new DomainError('تغيّرت حالة التعيين. حدّث الصفحة.', 'Assignment changed. Refresh.', 'CONFLICT');
     await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'custody.cancel', entity: 'custody', entityId: c.id, reason });
   });
 }

@@ -5,6 +5,8 @@ import { prisma } from '@/lib/db';
 import { getSetting } from '@/lib/settings';
 import { STAGE_KIND_TONE } from '@/lib/labels';
 import { externalChannels } from '@/server/notify';
+import { DOC_TYPES, getAlertDays } from '@/server/documents';
+import { DOC_TYPE, lbl } from '@/lib/labels';
 import { Badge, Head } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
 import { saveSettingAction, saveStageAction, saveCategoryAction } from '@/app/actions/admin';
@@ -18,6 +20,7 @@ export default async function Settings() {
     getSetting(cid, 'handover.pickup'), getSetting(cid, 'handover.return'), getSetting(cid, 'odometer.maxDailyKm'), getSetting(cid, 'odometer.staleDays'),
     getSetting(cid, 'contracts.alertDaysDefault'), getSetting(cid, 'km.alertPercent'), getSetting(cid, 'vat.defaultRateBp'),
   ]);
+  const [docDays, staleMin, conflictMin] = await Promise.all([getAlertDays(cid), getSetting(cid, 'tracking.staleMinutes'), getSetting(cid, 'fuel.conflictMinutes')]);
   const stages = await prisma.issueStage.findMany({ where: { companyId: cid }, orderBy: { order: 'asc' } });
   const cats = await prisma.expenseCategory.findMany({ where: { companyId: cid }, orderBy: { id: 'asc' } });
   const kindLabel: Record<string, string> = { OPEN: t('بداية', 'Opening'), WORKING: t('قيد العمل', 'In progress'), CLOSED: t('إغلاق', 'Closing'), CANCELLED: t('إلغاء', 'Cancel') };
@@ -59,6 +62,18 @@ export default async function Settings() {
           <Num k="contracts.alertDaysDefault" label={t('تنبيه انتهاء العقد الافتراضي (يوم)', 'Default contract-end alert (days)')} hint={t('لكل عقد قيمته الخاصة أيضًا.', 'Each contract also has its own value.')} value={alertDays} />
           <Num k="km.alertPercent" label={t('تنبيه حد الكيلومترات عند (٪)', 'Km-limit alert at (%)')} hint={t('نسبة من حد العقد.', 'Share of the contract limit.')} value={kmPct} />
           <Num k="vat.defaultRateBp" kind="pct" label={t('نسبة ضريبة القيمة المضافة الافتراضية (٪)', 'Default VAT rate (%)')} hint={t('تُخزّن مع كل مصروف وقت تسجيله، ولا تغيّر المصاريف السابقة.', 'Stored with each expense at entry; past expenses do not change.')} value={vat} />
+        </section>
+      </div>
+      <div className="grid g2 mt">
+        <section className="card" id="documents">
+          <h2>{t('تنبيهات الوثائق', 'Document alerts')}</h2>
+          <p className="tiny muted">{t('كم يومًا قبل الانتهاء تظهر الوثيقة «قريبة الانتهاء». التنبيه داخل المنصة فقط.', 'How many days before expiry a document shows as “expiring soon”. In-app alerts only.')}</p>
+          {DOC_TYPES.map((k) => <Num key={k} k={`documents.alertDays.${k}`} label={lbl(DOC_TYPE, k, locale)} hint={t('من 1 إلى 180 يومًا', '1 to 180 days')} value={docDays[k]} />)}
+        </section>
+        <section className="card">
+          <h2>{t('الربط', 'Integrations')}</h2>
+          <Num k="tracking.staleMinutes" label={t('الموقع يعتبر قديمًا بعد (دقيقة)', 'Location is stale after (minutes)')} hint={t('بعدها يظهر «آخر موقع معروف».', 'After that it shows as “last known location”.')} value={staleMin} />
+          <Num k="fuel.conflictMinutes" label={t('نافذة كشف تعارض الوقود (دقيقة)', 'Fuel conflict window (minutes)')} hint={t('عمليتان من مزوّدين للسيارة نفسها ضمن هذه المدة تظهران للمراجعة.', 'Two providers’ transactions for the same vehicle within this time are flagged for review.')} value={conflictMin} />
         </section>
       </div>
       <div className="grid g2 mt">

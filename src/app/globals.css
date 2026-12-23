@@ -1208,3 +1208,22 @@ html[dir='rtl'] .notif-list .unread .notif-btn { box-shadow: inset -3px 0 0 var(
   .stage { padding: 0; }
   .page { border: 0; padding: 0; }
 }
+
+/* ==== الحوادث والوثائق والربط والترقيم ==== */
+.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin-top: 14px; }
+.panel-x > .pager, .card.flush > .pager { margin: 0; padding: 14px 24px; border-top: 1px solid var(--line); }
+.pager .btn { min-block-size: 40px; }
+.int-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+.int .row.between, .doc .row.between { align-items: flex-start; flex-wrap: nowrap; }
+.int h2, .doc h2 { margin-bottom: 4px; } .int h3 { margin-top: 10px; }
+.bul { padding-inline-start: 18px; list-style: disc; } .bul li + li { margin-top: 3px; }
+.files { display: flex; flex-wrap: wrap; gap: 4px 14px; min-inline-size: 0; } .files a { overflow-wrap: anywhere; }
+.date-cal { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.date-cal select { inline-size: auto; min-inline-size: 104px; }
+.f-end .sort input[type='date'] { inline-size: auto; min-block-size: 42px; }
+.card .item.conflict { padding-inline: 0; } .conflict > :last-child { flex: 0 1 300px; }
+.notice .chip { block-size: auto; padding: 3px 10px; margin: 4px 0 0; background: var(--sheet); }
+@media (max-width: 720px) {
+  .f-end .sort { flex: 1 1 100%; justify-content: space-between; }
+  .pager { justify-content: center; }
+}
