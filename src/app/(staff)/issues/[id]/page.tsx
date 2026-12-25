@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
@@ -97,15 +98,15 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
                 <>
                   <h3>{t('تقديرات الإصلاح', 'Repair estimates')}</h3>
                   {estimates.length === 0 ? <p className="muted small">{t('لا يوجد تقدير. الإصلاح غير المشمول يبدأ بتقدير يوافق عليه المالك.', 'No estimate. A non-covered repair starts with an estimate the owner approves.')}</p> : (
-                    <table><tbody>{estimates.map((e) => (
-                      <tr key={e.id}>
+                    <div className="table-wrap"><table><tbody>{estimates.map((e) => (<Fragment key={e.id}>
+                      <tr>
                         <td className="num strong">{fmtSar(e.amount, locale)}</td>
                         <td className="small">{e.note}{e.decisionReason && <div className="muted tiny">{e.decisionReason}</div>}</td>
                         <td><Badge tone={EST_STATUS[e.status].tone}>{lbl(EST_STATUS, e.status, locale)}</Badge></td>
-                        <td>{e.status === 'PENDING' && ctx.kind === 'OWNER' && (
-                          <Decide action={decideEstimateAction} idName="estimateId" id={e.id} t={t} noteName="reason" />
-                        )}</td>
-                      </tr>))}</tbody></table>
+                      </tr>
+                      {/* القرار في سطر كامل تحت التقدير: عمود رابع كان يخرج عن شاشة الجوال */}
+                      {e.status === 'PENDING' && ctx.kind === 'OWNER' && <tr><td colSpan={3}><Decide action={decideEstimateAction} idName="estimateId" id={e.id} t={t} noteName="reason" /></td></tr>}
+                    </Fragment>))}</tbody></table></div>
                   )}
                   {ctx.perms.has('expenses.create') && manage && !closed && !estimates.some((e) => e.status === 'PENDING') && !hasInvoice && (
                     <ActionForm action={estimateAction} submit={t('إرسال تقدير للمالك', 'Send estimate to owner')} submitClass="btn small" className="mt-s">
@@ -115,9 +116,9 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
                   )}
                   <h3 className="mt">{t('فاتورة الإصلاح الفعلية', 'Actual repair invoice')}</h3>
                   {expenses.length === 0 ? <p className="muted small">{t('لم تُسجّل فاتورة.', 'No invoice recorded.')}</p> : (
-                    <table><tbody>{expenses.map((e) => (
+                    <div className="table-wrap"><table><tbody>{expenses.map((e) => (
                       <tr key={e.id}><td><Link href={`/expenses/${e.id}`}>{e.description}</Link>{e.overrun && <div className="tiny warn-t">{t('أعلى من التقدير المعتمد — تحتاج موافقة صريحة', 'Above the approved estimate — needs explicit approval')}</div>}</td><td><Badge tone={EXP_STATUS[e.status].tone}>{lbl(EXP_STATUS, e.status, locale)}</Badge></td><td className="num">{fmtSar(e.total, locale)}</td></tr>
-                    ))}</tbody></table>
+                    ))}</tbody></table></div>
                   )}
                   {approvedEst && !hasInvoice && ctx.perms.has('expenses.create') && <Link className="btn small mt-s" href={`/expenses/new?issue=${id}`}>{t('تسجيل الفاتورة الفعلية', 'Record actual invoice')}</Link>}
                 </>

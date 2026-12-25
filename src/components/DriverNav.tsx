@@ -5,10 +5,10 @@ import { CarFront, History, TriangleAlert, Wrench } from 'lucide-react';
 
 const ICONS = { car: CarFront, issues: Wrench, accidents: TriangleAlert, history: History };
 
-export function DriverNav({ items }: { items: { href: string; label: string; icon: keyof typeof ICONS }[] }) {
+export function DriverNav({ items, label }: { label: string; items: { href: string; label: string; icon: keyof typeof ICONS }[] }) {
   const p = usePathname();
   return (
-    <nav className="drv-nav" aria-label="driver">
+    <nav className="drv-nav" aria-label={label}>
       {items.map((i) => {
         const cur = i.href === '/driver' ? p === '/driver' : p.startsWith(i.href);
         const I = ICONS[i.icon];

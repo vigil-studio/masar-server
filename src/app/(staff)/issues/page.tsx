@@ -1,3 +1,4 @@
+import { cut } from '@/lib/text';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
@@ -44,7 +45,7 @@ export default async function Issues({ searchParams }: { searchParams: Promise<R
             <ul className="issue-list with-car">{list.filter((i) => i.stageId === s.id).map((i) => (
               <li key={i.id}>
                 <Link className="iss-car" href={`/issues/${i.id}`}>{t(`السيارة ${i.vehicle.code}`, `Vehicle ${i.vehicle.code}`)}</Link>
-                <div className="iss-main"><b>{lbl(ISSUE_TYPE, i.type, locale)}{i.unusable && <> <span className="flag">{t('لا تصلح للاستخدام', 'Unusable')}</span></>}</b><p>{i.description.slice(0, 140)}</p><small className="muted">{i.assignee?.name ?? t('غير مسند', 'Unassigned')} · {lbl(COVERAGE, i.coverage, locale)}{i.accident && ` · ${t('من الحادث', 'From accident')} #${i.accident.number}`}</small></div>
+                <div className="iss-main"><b>{lbl(ISSUE_TYPE, i.type, locale)}{i.unusable && <> <span className="flag">{t('لا تصلح للاستخدام', 'Unusable')}</span></>}</b><p>{cut(i.description, 140)}</p><small className="muted">{i.assignee?.name ?? t('غير مسند', 'Unassigned')} · {lbl(COVERAGE, i.coverage, locale)}{i.accident && ` · ${t('من الحادث', 'From accident')} #${i.accident.number}`}</small></div>
                 <span className="iss-meta"><bdi>#{i.number}</bdi><small>{fmtDay(dayOf(i.updatedAt), locale)}</small></span>
               </li>))}</ul>
           </div>

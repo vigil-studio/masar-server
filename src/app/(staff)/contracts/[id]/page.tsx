@@ -1,3 +1,4 @@
+import { arDays, enDays } from '@/lib/text';
 import { canSeeRent } from '@/lib/perms';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -30,7 +31,7 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
     <>
       <Head
         title={t(`العقد ${c.number}`, `Contract ${c.number}`)} crumbs={[{ href: '/contracts', label: t('العقود', 'Contracts') }]}
-        sub={<><bdi>{c.office.name}</bdi> · {fmtDay(c.startDate, locale)} – {fmtDay(c.endDate, locale)} {left >= 0 && left <= c.alertDays && <Badge tone="hot">{t(`ينتهي خلال ${left} يوم`, `Ends in ${left} days`)}</Badge>}{c.archived && <Badge tone="info">{t('مؤرشف', 'Archived')}</Badge>}</>}
+        sub={<><bdi>{c.office.name}</bdi> · {fmtDay(c.startDate, locale)} – {fmtDay(c.endDate, locale)} {left >= 0 && left <= c.alertDays && <Badge tone="hot">{left === 0 ? t('ينتهي اليوم', 'Ends today') : t(`ينتهي خلال ${arDays(left, true)}`, `Ends in ${enDays(left)}`)}</Badge>}{c.archived && <Badge tone="info">{t('مؤرشف', 'Archived')}</Badge>}</>}
         actions={ctx.perms.has('contracts.manage') && <Link className="btn" href={`/contracts/${c.id}/edit`}>{t('تعديل', 'Edit')}</Link>}
       />
       {!c.pricingConfirmed && <div className="notice warn">{c.pricingNote ?? t('أساس التسعير يحتاج تأكيدًا من الجهة.', 'Pricing basis needs confirmation.')}</div>}

@@ -1,3 +1,4 @@
+import { cut } from '@/lib/text';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Search } from 'lucide-react';
@@ -55,7 +56,7 @@ export default async function Accidents({ searchParams }: { searchParams: Promis
           <ul className="issue-list with-car">{list.map((a) => (
             <li key={a.id}>
               <Link className="iss-car" href={`/accidents/${a.id}`}>{t(`السيارة ${a.vehicle.code}`, `Vehicle ${a.vehicle.code}`)}</Link>
-              <div className="iss-main"><b><bdi>{a.place}</bdi>{a.unusable && a.status !== 'CLOSED' && <> <span className="flag">{t('لا تصلح للاستخدام', 'Unusable')}</span></>}</b><p>{a.description.slice(0, 140)}</p>
+              <div className="iss-main"><b><bdi>{a.place}</bdi>{a.unusable && a.status !== 'CLOSED' && <> <span className="flag">{t('لا تصلح للاستخدام', 'Unusable')}</span></>}</b><p>{cut(a.description, 140)}</p>
                 <small className="muted">{a.driver?.name ?? t('لا عهدة موثقة وقت الحادث', 'No documented custody at the time')} · {t('المتابعة:', 'Follow-up:')} {a.assignee?.name ?? t('غير مسند', 'unassigned')}{a._count.issues > 0 && ` · ${t('له بلاغ إصلاح', 'has a repair issue')}`}</small></div>
               <span className="iss-meta"><Badge tone={ACCIDENT_STATUS[a.status].tone}>{lbl(ACCIDENT_STATUS, a.status, locale)}</Badge><bdi>#{a.number}</bdi><small>{fmtTime(a.occurredAt, locale)}</small></span>
             </li>))}</ul>

@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
+import { Menus } from './Menus';
 import {
   House, ArrowLeft, Car, FileText, Wrench, Receipt, ChartColumn, Ellipsis, X,
   Users, Settings, History, Bell, CarFront, Cable, type LucideIcon,
@@ -27,12 +28,9 @@ export function Shell({ sections, extra, tools, account, children, brand, worksp
   const [open, setOpen] = useState(false);
   useEffect(() => { setOpen(false); }, [path]);
   useEffect(() => {
-    // القوائم المنسدلة (الحساب، الفترة المخصصة): تُغلق بـEscape أو بالضغط خارجها
-    const shut = (keep?: Node | null) => document.querySelectorAll<HTMLDetailsElement>('details.acct[open], details.period-custom[open], details.pop[open]').forEach((d) => { if (!keep || !d.contains(keep)) d.open = false; });
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); shut(); } };
-    const c = (e: MouseEvent) => shut(e.target as Node);
-    window.addEventListener('keydown', k); document.addEventListener('click', c);
-    return () => { window.removeEventListener('keydown', k); document.removeEventListener('click', c); };
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
   }, []);
   const cur = sectionOf(path, sections);
   const extraCur = extra.find((i) => under(path, i.href));
@@ -49,6 +47,7 @@ export function Shell({ sections, extra, tools, account, children, brand, worksp
   );
   return (
     <div className={`app staff${open ? ' open' : ''}`}>
+      <Menus />
       <a href="#main" className="skip">{skipLabel}</a>
       <aside className="side" aria-label={menuLabel}>
         <Link href="/dashboard" className="side-brand">{brand}</Link>

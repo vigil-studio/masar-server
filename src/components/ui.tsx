@@ -1,3 +1,4 @@
+import { getT } from '@/lib/i18n';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
@@ -45,9 +46,10 @@ export function VCode({ code, plate }: { code: string; plate?: string }) {
   return <span className="vcode"><b>{code}</b>{plate && <small>{plate}</small>}</span>;
 }
 
-export function Tabs({ items }: { items: { href: string; label: string; current: boolean }[] }) {
+export async function Tabs({ items }: { items: { href: string; label: string; current: boolean }[] }) {
+  const { t } = await getT();
   return (
-    <nav className="tabs" aria-label="tabs">
+    <nav className="tabs" aria-label={t('أقسام الصفحة', 'Page sections')}>
       {items.map((i) => (
         <Link key={i.href} href={i.href} aria-current={i.current ? 'page' : undefined}>
           {i.label}

@@ -1,3 +1,4 @@
+import { cut } from '@/lib/text';
 import { canSeeRent } from '@/lib/perms';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
@@ -22,7 +23,7 @@ function diff(before: string | null, after: string | null) {
 const RENT = ['rentAmount'], MONEY = ['amount', 'net', 'vat', 'total', 'allocations', 'archivedNet'];
 /** السجل يحفظ المبالغ كاملة، وعرضها يتبع صلاحية التكاليف والإيجار نفسها في بقية الصفحات */
 const hide = (v: unknown, keys: string[]): unknown => Array.isArray(v) ? v.map((x) => hide(x, keys)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => !keys.includes(k)).map(([k, x]) => [k, hide(x, keys)])) : v;
-const show = (v: unknown) => (v == null ? '—' : typeof v === 'object' ? JSON.stringify(v).slice(0, 80) : String(v).slice(0, 80));
+const show = (v: unknown) => (v == null ? '—' : typeof v === 'object' ? cut(JSON.stringify(v), 80) : cut(String(v), 80));
 
 export default async function Activity({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await staffCtx();

@@ -1,6 +1,7 @@
 'use client';
-import { createContext, Fragment, useActionState, useContext, useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
+import { createContext, Fragment, useActionState, useContext, useEffect, useLayoutEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
 import { useFormStatus } from 'react-dom';
+import { unstable_rethrow } from 'next/navigation';
 import type { ActionState } from '@/app/actions/_run';
 import { MAX_FILE, MAX_FILES, MAX_TOTAL } from '@/lib/limits';
 
@@ -76,7 +77,15 @@ async function prepareFiles(data: FormData): Promise<string | null> {
 }
 
 export function ActionForm({ action, children, submit, pending, className, submitClass, confirm, hideSubmit, tempLabel, keepOnSuccess }: Props) {
-  const [state, formAction, sending] = useActionState(action, null);
+  // بلا JavaScript يُرسل النموذج إلى الإجراء مباشرة. ومعه نغلّفه: انقطاع الشبكة رسالة في النموذج، لا شاشة خطأ تمسح ما كُتب والصور.
+  const [native, nativeAction] = useActionState(action, null);
+  const [sent, formAction, sending] = useActionState<ActionState, FormData>(async (prev, data) => {
+    try { return await action(prev, data); } catch (e) {
+      unstable_rethrow(e); // الانتقال لصفحة أخرى ليس خطأ
+      return { ok: false, at: Date.now(), error: ar() ? 'تعذّر الوصول إلى الخادم. ما كتبته باقٍ هنا. تأكد من الاتصال، ثم من أن العملية لم تُحفظ، وأعد الإرسال.' : 'Could not reach the server. Your entries are still here. Check your connection, check whether it was already saved, then send again.' };
+    }
+  }, null);
+  const state = sent ?? native;
   const [, startTransition] = useTransition();
   const [working, setWorking] = useState(false); // تجهيز الملفات قبل الإرسال
   const [local, setLocal] = useState<string | null>(null);
@@ -93,6 +102,14 @@ export function ActionForm({ action, children, submit, pending, className, submi
   if (!keepOnSuccess && state?.ok && fresh.at !== state) setFresh({ at: state, children, n: fresh.n + 1 });
   else if (fresh.at && fresh.at === state && fresh.children !== children && !touched.current) setFresh({ at: fresh.at, children, n: fresh.n + 1 });
 
+  // إعادة بناء الحقول تزيل الزر الذي ضغطه مستخدم لوحة المفاتيح؛ نعيد التركيز إلى بديله ولا يبدأ من أعلى الصفحة
+  const formRef = useRef<HTMLFormElement>(null), pressed = useRef(-1);
+  useLayoutEffect(() => {
+    if (!fresh.n || pressed.current < 0) return;
+    const el = formRef.current?.elements[pressed.current];
+    if (el instanceof HTMLButtonElement && (!document.activeElement || document.activeElement === document.body)) el.focus({ preventScroll: true });
+  }, [fresh.n]);
+
   // بلا JavaScript يُرسل النموذج عبر action مباشرة. معه نرسل نحن: حتى لا يمسح React الحقول عند الخطأ، ولا يُرسل النموذج مرتين.
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -102,6 +119,7 @@ export function ActionForm({ action, children, submit, pending, className, submi
     setLocal(null);
     const form = e.currentTarget, by = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
     const data = new FormData(form);
+    pressed.current = by ? [...form.elements].indexOf(by) : -1;
     if (by?.name) data.append(by.name, by.value);
     setWorking(true);
     const problem = await prepareFiles(data).catch(() => null);
@@ -112,7 +130,7 @@ export function ActionForm({ action, children, submit, pending, className, submi
 
   const error = local ?? (state && !state.ok ? state.error : null);
   return (
-    <form action={formAction} className={className} onSubmit={onSubmit} onInputCapture={touch} onClickCapture={touch} aria-busy={busy}>
+    <form ref={formRef} action={nativeAction} className={className} onSubmit={onSubmit} onInputCapture={touch} onClickCapture={touch} aria-busy={busy}>
       <Pending.Provider value={busy}>
         <Fragment key={fresh.n}>{children}</Fragment>
         {error && <div role="alert" className="notice bad mt-s" key={local ? 'local' : state?.at}>{error}</div>}

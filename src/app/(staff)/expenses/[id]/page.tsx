@@ -56,10 +56,10 @@ export default async function ExpensePage({ params, searchParams }: { params: Pr
             </div>
             {e.allocations.length > 0 && (<>
               <h3 className="mt">{t('التوزيع على السيارات', 'Allocation')}</h3>
-              <table><thead><tr><th>{t('السيارة', 'Vehicle')}</th><th className="num">{t('الصافي', 'Net')}</th><th className="num">{t('الضريبة', 'VAT')}</th><th className="num">{t('الإجمالي', 'Total')}</th></tr></thead>
+              <div className="table-wrap"><table><thead><tr><th>{t('السيارة', 'Vehicle')}</th><th className="num">{t('الصافي', 'Net')}</th><th className="num">{t('الضريبة', 'VAT')}</th><th className="num">{t('الإجمالي', 'Total')}</th></tr></thead>
                 <tbody>{e.allocations.map((a) => <tr key={a.id}><td><VCode code={a.vehicle.code} /></td><td className="num">{fmtSar(a.net, locale)}</td><td className="num">{fmtSar(a.vat, locale)}</td><td className="num">{fmtSar(a.total, locale)}</td></tr>)}</tbody>
                 <tfoot><tr><td>{t('المجموع', 'Sum')}</td><td className="num">{fmtSar(e.allocations.reduce((s, a) => s + a.net, 0), locale)}</td><td className="num">{fmtSar(e.allocations.reduce((s, a) => s + a.vat, 0), locale)}</td><td className="num">{fmtSar(e.allocations.reduce((s, a) => s + a.total, 0), locale)}</td></tr></tfoot>
-              </table>
+              </table></div>
               <p className="tiny muted">{t('يُحسب التوزيع فقط، لا الأصل والتوزيع معًا.', 'Only the allocations are counted, never the original plus allocations.')}</p>
             </>)}
             {e.docException && <p className="small muted">{t('بلا مستند مرفوع:', 'No uploaded document:')} {e.docException}</p>}
@@ -84,7 +84,7 @@ export default async function ExpensePage({ params, searchParams }: { params: Pr
                       <label className="field"><span>{t('تاريخ المستند', 'Document date')}</span><input type="date" name="docDate" defaultValue={e.docDate} required /></label>
                       <div className="row"><label className="field" style={{ flex: 1 }}><span>{t('من', 'From')}</span><input type="date" name="serviceStart" defaultValue={e.serviceStart} required /></label><label className="field" style={{ flex: 1 }}><span>{t('إلى', 'To')}</span><input type="date" name="serviceEnd" defaultValue={e.serviceEnd} /></label></div>
                       <label className="field"><span>{t('أساس الضريبة', 'VAT basis')}</span><select name="vatMode" defaultValue={e.vatMode}><option value="INCLUSIVE">{lbl(VAT_MODE, 'INCLUSIVE', locale)}</option><option value="EXCLUSIVE">{lbl(VAT_MODE, 'EXCLUSIVE', locale)}</option><option value="EXEMPT">{lbl(VAT_MODE, 'EXEMPT', locale)}</option></select></label>
-                      <div className="row"><label className="field" style={{ flex: 2 }}><span>{t('المبلغ', 'Amount')}</span><input name="amount" defaultValue={(amountForForm / 100).toFixed(2)} required /></label><label className="field" style={{ flex: 1 }}><span>VAT %</span><input name="vatRate" defaultValue={vatRate} /></label></div>
+                      <div className="row"><label className="field" style={{ flex: 2 }}><span>{t('المبلغ', 'Amount')}</span><input name="amount" defaultValue={(amountForForm / 100).toFixed(2)} required /></label><label className="field" style={{ flex: 1 }}><span>{t('نسبة الضريبة ٪', 'VAT %')}</span><input name="vatRate" defaultValue={vatRate} /></label></div>
                     </>
                   ) : (
                     <ExpenseFields t={t} vehicles={vehicles} d={{ vehicleId: e.vehicleId, description: e.description, docDate: e.docDate, serviceStart: e.serviceStart, serviceEnd: e.serviceEnd, vatMode: e.vatMode, vatRate, amount: (amountForForm / 100).toFixed(2), allocations: e.allocations.map((a) => ({ vehicleId: a.vehicleId, amount: (a.total / 100).toFixed(2) })) }} />

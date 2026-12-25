@@ -14,6 +14,8 @@ export const metadata: Metadata = {
   title: 'مسار | MASAR by VIGIL',
   description: 'منصة مراقبة سيارات التوصيل وتكاليفها',
   robots: { index: false, follow: false },
+  // Safari في iPhone يحوّل الأرقام إلى روابط اتصال قبل أن تعمل الصفحة، فتختلف عما أرسله الخادم
+  formatDetection: { telephone: false, date: false, address: false, email: false },
 };
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#FFFFFF' };
 

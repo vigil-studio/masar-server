@@ -1,3 +1,4 @@
+import { cut } from '@/lib/text';
 import { canSeeRent } from '@/lib/perms';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -149,7 +150,7 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
                   <PanelHead id="ov-i" title={t('البلاغات المفتوحة', 'Open issues')}>{issuesAll > 0 && <Link className="link" href={tabHref('issues')} scroll={false}>{t(`السجل (${N.format(issuesAll)})`, `History (${issuesAll})`)}</Link>}</PanelHead>
                   {issuesOpen.length ? (
                     <ul className="ov-iss">{issuesOpen.map((i) => (
-                      <li key={i.id} className={`k-${i.stage.kind.toLowerCase()}`}><Link className="iss-link" href={`/issues/${i.id}`}>{lbl(ISSUE_TYPE, i.type, locale)} <bdi className="muted">#{i.number}</bdi></Link><p>{i.description.slice(0, 120)}</p><small><i className="dot" aria-hidden="true" />{locale === 'ar' ? i.stage.nameAr : i.stage.nameEn} · {fmtDay(dayOf(i.createdAt), locale)}</small></li>
+                      <li key={i.id} className={`k-${i.stage.kind.toLowerCase()}`}><Link className="iss-link" href={`/issues/${i.id}`}>{lbl(ISSUE_TYPE, i.type, locale)} <bdi className="muted">#{i.number}</bdi></Link><p>{cut(i.description, 120)}</p><small><i className="dot" aria-hidden="true" />{locale === 'ar' ? i.stage.nameAr : i.stage.nameEn} · {fmtDay(dayOf(i.createdAt), locale)}</small></li>
                     ))}</ul>
                   ) : <p className="px-empty">{t('لا بلاغات مفتوحة على هذه السيارة.', 'No open issues on this vehicle.')}</p>}
                 </section>
@@ -327,7 +328,7 @@ async function IssuesTab({ id, locale, t }: { id: number; locale: 'ar' | 'en'; t
         <tr key={i.id}>
           <td><Link className="rowlink" href={`/issues/${i.id}`}>#{i.number}</Link></td>
           <td>{lbl(ISSUE_TYPE, i.type, locale)}</td>
-          <td className="small">{i.description.slice(0, 90)}</td>
+          <td className="small">{cut(i.description, 90)}</td>
           <td><Badge tone={STAGE_KIND_TONE[i.stage.kind]}>{locale === 'ar' ? i.stage.nameAr : i.stage.nameEn}</Badge></td>
           <td className="small">{fmtTime(i.createdAt, locale)}</td>
         </tr>))}</tbody>

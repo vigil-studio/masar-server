@@ -35,7 +35,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
       <Head title={t('المصاريف والتسويات', 'Expenses & settlements')} sub={t('حسب فترة الخدمة. المعتمد فقط يدخل التكلفة.', 'By service period. Only approved items count.')} actions={ctx.perms.has('expenses.create') && <Link className="btn primary small" href="/expenses/new">{t('تسجيل مصروف', 'Record expense')}</Link>} />
       <Tabs items={[{ href: q({ tab: 'expenses' }), label: t('المصاريف', 'Expenses'), current: tab === 'expenses' }, { href: q({ tab: 'settlements' }), label: t('التسويات (خصومات واستردادات)', 'Settlements (discounts & refunds)'), current: tab === 'settlements' }]} />
       <div className="toolbar">
-        <Period path="/expenses" from={from} to={to} t={t} extra={{ tab }} />
+        <Period path="/expenses" from={from} to={to} t={t} extra={{ tab, ...(status ? { status } : {}), ...(vehicle ? { vehicle: String(vehicle) } : {}), ...(category ? { category: String(category) } : {}) }} />
         {tab === 'expenses' && (
           <form method="get">
             <input type="hidden" name="from" value={from} /><input type="hidden" name="to" value={to} /><input type="hidden" name="tab" value={tab} />

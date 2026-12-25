@@ -1,3 +1,4 @@
+import { arDays, enDays } from '@/lib/text';
 import { prisma } from '@/lib/db';
 import { getSetting } from '@/lib/settings';
 import { fleetReadings } from './odometer';
@@ -17,7 +18,7 @@ export async function computeAlerts(companyId: number, now = new Date()): Promis
   for (const c of contracts) {
     const left = daysInclusive(today, c.endDate) - 1;
     if (left <= c.alertDays) {
-      out.push({ kind: 'CONTRACT_END', vehicleId: null, contractId: c.id, severity: left <= 7 ? 'high' : 'mid', ar: `العقد ${c.number} ينتهي خلال ${left} يوم (${c.endDate})`, en: `Contract ${c.number} ends in ${left} day(s) (${c.endDate})`, link: `/contracts/${c.id}` });
+      out.push({ kind: 'CONTRACT_END', vehicleId: null, contractId: c.id, severity: left <= 7 ? 'high' : 'mid', ar: `العقد ${c.number} ينتهي ${left === 0 ? 'اليوم' : `خلال ${arDays(left, true)}`} (${c.endDate})`, en: `Contract ${c.number} ends ${left === 0 ? 'today' : `in ${enDays(left)}`} (${c.endDate})`, link: `/contracts/${c.id}` });
     }
     // عقد لم يبدأ بعد (تجديد أُدخل مبكرًا) لا يُقاس عليه استهلاك العقد الحالي
     if (c.kmLimit && c.kmLimitScope && c.startDate <= today) {

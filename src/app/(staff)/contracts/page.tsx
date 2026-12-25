@@ -1,3 +1,4 @@
+import { arDays, enDays } from '@/lib/text';
 import { canSeeRent } from '@/lib/perms';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -23,7 +24,8 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
   const today = todayRiyadh();
   const manage = ctx.perms.has('contracts.manage'), showRent = canSeeRent(ctx.perms);
   const q = (sp.q ?? '').trim().slice(0, 60);
-  const cw = { companyId: cid, archived: sp.archived === '1', ...(q ? { OR: [{ number: { contains: q } }, { office: { name: { contains: q } } }, { vehicles: { some: { vehicle: { code: q } } } }] } : {}) };
+  const archived = sp.archived === '1', archivedCount = await prisma.contract.count({ where: { companyId: cid, archived: true } });
+  const cw = { companyId: cid, archived, ...(q ? { OR: [{ number: { contains: q } }, { office: { name: { contains: q } } }, { vehicles: { some: { vehicle: { code: q } } } }] } : {}) };
   // السارية والقادمة أولًا (الأقرب انتهاءً)، ثم المنتهية من الأحدث
   const order = (await prisma.contract.findMany({ where: cw, select: { id: true, endDate: true, startDate: true, alertDays: true } }))
     .map((c) => ({ id: c.id, end: c.endDate, r: c.endDate < today ? 3 : c.startDate > today ? 2 : daysInclusive(today, c.endDate) - 1 <= c.alertDays ? 0 : 1 }))
@@ -45,7 +47,7 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
       <div key={c.id} className={`lrow ct ${p === 'soon' ? 'soon' : ''}`}>
         <div className="ct-main"><Link href={`/contracts/${c.id}`}><b><bdi>{c.number}</bdi></b></Link><small>{c.office.name}</small></div>
         <div className="ct-term">
-          <b>{p === 'ended' ? t('منتهٍ', 'Ended') : p === 'future' ? t('لم يبدأ', 'Not started') : n === 0 ? t('ينتهي اليوم', 'Ends today') : t(`باقي ${n} يوم`, `${n} days left`)}</b>
+          <b>{p === 'ended' ? t('منتهٍ', 'Ended') : p === 'future' ? t('لم يبدأ', 'Not started') : n === 0 ? t('ينتهي اليوم', 'Ends today') : t(`باقي ${arDays(n)}`, `${enDays(n)} left`)}</b>
           <span className="term" role="img" aria-label={t(`مضى ${Math.round(done)}٪ من مدة العقد`, `${Math.round(done)}% of the term elapsed`)}><i style={{ inlineSize: `${done}%` }} /></span>
           <small>{t(`من ${fmtDay(c.startDate, 'ar')} إلى ${fmtDay(c.endDate, 'ar')}`, `${fmtDay(c.startDate, 'en')} to ${fmtDay(c.endDate, 'en')}`)}</small>
         </div>
@@ -57,8 +59,8 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
   return (
     <>
       <Head title={t('العقود', 'Contracts')} actions={manage && tab === 'contracts' && <Link className="btn primary small" href="/contracts/new">{t('عقد جديد', 'New contract')}</Link>} />
-      <Tabs items={[{ href: '/contracts', label: t('العقود', 'Contracts'), current: tab === 'contracts' }, { href: '/contracts?tab=offices', label: t('مكاتب التأجير', 'Rental offices'), current: tab === 'offices' }]} />
-      {tab === 'contracts' && (order.length > 20 || q) && <form method="get" className="toolbar" role="search"><input type="search" name="q" defaultValue={q} placeholder={t('رقم العقد أو المكتب أو رقم السيارة', 'Contract, office or vehicle number')} aria-label={t('بحث في العقود', 'Search contracts')} style={{ maxWidth: 360 }} /><button className="btn small">{t('بحث', 'Search')}</button></form>}
+      <Tabs items={[{ href: '/contracts', label: t('العقود', 'Contracts'), current: tab === 'contracts' && !archived }, ...(archivedCount || archived ? [{ href: '/contracts?archived=1', label: t(`المؤرشفة (${archivedCount})`, `Archived (${archivedCount})`), current: tab === 'contracts' && archived }] : []), { href: '/contracts?tab=offices', label: t('مكاتب التأجير', 'Rental offices'), current: tab === 'offices' }]} />
+      {tab === 'contracts' && (order.length > 20 || q) && <form method="get" className="toolbar" role="search">{archived && <input type="hidden" name="archived" value="1" />}<input type="search" name="q" defaultValue={q} placeholder={t('رقم العقد أو المكتب أو رقم السيارة', 'Contract, office or vehicle number')} aria-label={t('بحث في العقود', 'Search contracts')} style={{ maxWidth: 360 }} /><button className="btn small">{t('بحث', 'Search')}</button></form>}
       {tab === 'contracts' ? (
         contracts.length === 0 ? <section className="panel-x"><Empty title={t('لا توجد عقود', 'No contracts')} /></section> : (
           <section className="panel-x lst" aria-label={t('العقود', 'Contracts')}>

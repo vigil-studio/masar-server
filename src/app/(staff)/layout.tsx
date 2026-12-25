@@ -11,6 +11,7 @@ import { setupKinds } from '@/server/setup-import';
 import { Shell, type NavItem, type Section } from '@/components/Nav';
 import { LangSwitch } from '@/components/LangSwitch';
 import { logoutAction } from '@/app/actions/auth';
+import { initials } from '@/lib/text';
 import { Brand } from '@/components/brand';
 import { Bell, ChevronDown, KeyRound, LogOut } from 'lucide-react';
 
@@ -74,7 +75,6 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   ];
   const back = (await headers()).get('x-pathname') ?? '/dashboard';
   const flash = (await cookies()).get('masar_flash')?.value ?? null;
-  const initials = ctx.user.name.replace(/\(.*?\)/g, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('');
   const role = locale === 'ar' ? ctx.roleName.ar : ctx.roleName.en;
   const demoTag = company.isDemo ? (
     <span className="demo-tag" title={t('بيانات اختبار محلية، ليست بيانات عميل.', 'Local test data, not customer data.')}><i aria-hidden="true" />{t('نسخة تجريبية — بيانات مصطنعة', 'Demo — synthetic data')}</span>
@@ -102,7 +102,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
           </Link>
           <span className="lang"><LangSwitch locale={locale} back={back} className="tb-btn" /></span>
           <details className="acct">
-            <summary aria-label={t('الحساب', 'Account')}><span className="avatar" aria-hidden="true">{initials}</span><span className="acct-who">{role}</span><ChevronDown size={14} aria-hidden="true" /></summary>
+            <summary aria-label={t('الحساب', 'Account')}><span className="avatar" aria-hidden="true">{initials(ctx.user.name)}</span><span className="acct-who">{role}</span><ChevronDown size={14} aria-hidden="true" /></summary>
             <div className="menu">
               {who}
               <Link href="/change-password" className="menu-row"><KeyRound size={17} strokeWidth={1.75} aria-hidden="true" />{t('تغيير كلمة المرور', 'Change password')}</Link>

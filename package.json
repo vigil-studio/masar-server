@@ -29,6 +29,7 @@
     "test:e2e:clean": "tsx tests/e2e/clean.ts",
     "test:e2e:fleet": "tsx --conditions=react-server tests/e2e/fleet.ts",
     "test:e2e:crawl": "tsx --conditions=react-server tests/e2e/crawl.ts",
+    "test:e2e:ux": "tsx --conditions=react-server tests/e2e/ux.ts",
     "test:e2e:hydrate": "tsx --conditions=react-server tests/e2e/hydrate.ts",
     "typecheck": "tsc --noEmit"
   },
