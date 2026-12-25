@@ -173,7 +173,6 @@ async function computeOrders(companyId: number, from: string, cov: Coverage, map
       if (orphan > 0) o.notes.push({ ar: `${orphan} طلب لمناديب بلا عهدة موثقة في يومها، فلم تُنسب لأي سيارة ولا تدخل تكلفة الطلب.`, en: `${orphan} order(s) belong to drivers with no recorded custody that day, so they are not attributed to any vehicle or counted in cost per order.` });
       if (rejected.unattributed > 0) o.notes.push({ ar: `${rejected.unattributed} صف مرفوض لا يُعرف مندوبه، فلم يُنسب لأي سيارة. راجع الدفعة ${rejected.batchIds.map((i) => `#${i}`).join('، ')}.`, en: `${rejected.unattributed} rejected row(s) have no known driver and were not attributed to any vehicle. See batch ${rejected.batchIds.map((i) => `#${i}`).join(', ')}.` });
       if (closed.length) o.notes.push({ ar: `صفوف مرفوضة أُغلقت يدويًا بعد مراجعتها ولم تُستورد: الدفعة ${closed.map((i) => `#${i.id}`).join('، ')}.`, en: `Rejected rows closed manually after review and not imported: batch ${closed.map((i) => `#${i.id}`).join(', ')}.` });
-      if (c.net < 0) o.notes.push({ ar: 'صافي التكلفة سالب: التسويات المعتمدة أكبر من المصاريف المعتمدة في الفترة.', en: 'Net cost is negative: approved settlements exceed approved expenses in this period.' });
       o.status = o.reasons.length ? 'INCOMPLETE' : o.matched === 0 ? 'NO_ORDERS' : 'OK';
     }
     c.perOrder = o.status === 'OK' ? Math.round(o.net / o.matched) : null;

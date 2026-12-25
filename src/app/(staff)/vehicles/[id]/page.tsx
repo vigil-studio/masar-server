@@ -129,13 +129,14 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
                 </div>
                 {cost.perOrder == null && (
                   <div className="fin-why"><Info size={15} strokeWidth={1.75} className="ic" aria-hidden="true" /><div><b>{lbl(ORDERS_STATUS, cost.orders.status, locale)}</b>
-                    {cost.orders.reasons.length > 0 && <ul>{cost.orders.reasons.map((r, i) => <li key={i}>{locale === 'ar' ? r.ar : r.en}</li>)}</ul>}</div></div>
+                    {cost.orders.reasons.length + cost.orders.notes.length > 0 && <ul>{[...cost.orders.reasons, ...cost.orders.notes].map((r, i) => <li key={i}>{locale === 'ar' ? r.ar : r.en}</li>)}</ul>}</div></div>
                 )}
                 {cost.perOrder != null && (cost.orders.through || cost.orders.notes.length > 0) && (
                   <div className="fin-why" data-testid="order-notes"><Info size={15} strokeWidth={1.75} className="ic" aria-hidden="true" /><div>
                     {cost.orders.through && <span>{t(`الفترة لم تنتهِ. حُسبت التكلفة لكل طلب من ${fmtSar(cost.orders.net, 'ar')} حتى ${fmtDay(cost.orders.through, 'ar')}، وهو آخر يوم في التقارير.`, `The period is still open. Cost per order uses ${fmtSar(cost.orders.net, 'en')} up to ${fmtDay(cost.orders.through, 'en')}, the last reported day.`)}</span>}
                     {cost.orders.notes.length > 0 && <ul>{cost.orders.notes.map((r, i) => <li key={i}>{locale === 'ar' ? r.ar : r.en}</li>)}</ul>}</div></div>
                 )}
+                {cost.net < 0 && <div className="fin-why"><Info size={15} strokeWidth={1.75} className="ic" aria-hidden="true" /><div>{t('صافي التكلفة سالب: التسويات المعتمدة أكبر من المصاريف المعتمدة في الفترة.', 'Net cost is negative: approved settlements exceed approved expenses in this period.')}</div></div>}
                 <CostChart s={cost} net={cost.net} locale={locale} t={t} href={tabHref('expenses')} />
                 <p className="px-note">{t(`المصاريف المعتمدة في ${periodLabel(from, to, 'ar')}، شامل الضريبة، قبل أجور المناديب. ليست ربحًا ولا وفرًا.`, `Approved expenses in ${periodLabel(from, to, 'en')}, VAT included, before driver pay. Not profit or savings.`)}</p>
                 <PendingNote p={cost.pending} returned={cost.returned} locale={locale} t={t} href={tabHref('expenses')} />

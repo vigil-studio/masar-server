@@ -72,6 +72,7 @@ export async function buildReport(ctx: Ctx, type: ReportType, from: string, to: 
     return { ...base, columns: cols, rows, totals: [t('الإجمالي', 'Total'), '', '', s.rent, s.fuel, s.repair, s.other, s.settlements ? -s.settlements : 0, s.net, s.pending, Math.round(s.downtimeMs / 3600_000), list.reduce((a, c) => a + c.orders.matched, 0), null, ''], notes: [
       t('المعتمد فقط يدخل التكلفة. المصاريف تُنسب لفترة الخدمة وتوزّع على أيامها.', 'Only approved items count. Expenses are attributed to their service period and spread over its days.'),
       ...(list.some((c) => c.orders.through) ? [t('الفترة لم تنتهِ: التكلفة لكل طلب محسوبة من التكلفة والطلبات حتى آخر يوم في تقارير الطلبات، وبقية الأعمدة للفترة كلها.', 'The period is still open: cost per order uses costs and orders up to the last reported day; the other columns cover the whole period.')] : []),
+      ...((n) => (n ? [t(`صافي ${n} سيارة سالب: تسوياتها المعتمدة أكبر من مصاريفها المعتمدة في الفترة.`, `Net cost is negative for ${n} vehicle(s): approved settlements exceed approved expenses in this period.`)] : []))(list.filter((c) => c.net < 0).length),
       ...[...new Set(list.flatMap((c) => c.orders.notes.map((n) => (locale === 'ar' ? n.ar : n.en))))],
       t('المبالغ بالريال السعودي شاملة ضريبة القيمة المضافة. المؤشر ليس ربحًا ولا تكلفة تشغيل الشركة الكاملة.', 'Amounts in SAR including VAT. The indicator is not profit nor total company operating cost.'),
     ] };

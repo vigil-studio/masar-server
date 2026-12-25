@@ -81,6 +81,9 @@ export async function revokeToken(req: Request) {
   await prisma.revokedSession.upsert({ where: { sid }, create: { sid, expiresAt: new Date(now + TOKEN_TTL * 1000) }, update: {} });
 }
 
+/** حالة HTTP لكل رمز؛ وما عداها طلب غير صالح (400). 409: تغيّر السجل بعد أن عرضه العميل، فيحدّث ثم يعيد القرار */
+const STATUS: Record<string, number> = { RATE_LIMIT: 429, TOO_LARGE: 413, CONFLICT: 409 };
+
 type Handler = (ctx: { req: Request; params: Record<string, string> }) => Promise<unknown>;
 type AuthedHandler = (ctx: Ctx, a: { req: Request; params: Record<string, string>; url: URL }) => Promise<unknown>;
 
@@ -107,7 +110,7 @@ async function guard(req: Request, fn: () => Promise<unknown>, multipart = false
     if (e instanceof Unauthorized) return json(req, errorBody('UNAUTHENTICATED', 'سجّل الدخول.', 'Sign in.'), 401);
     if (e instanceof ForbiddenError) return json(req, errorBody('FORBIDDEN', 'غير مسموح.', 'Not allowed.'), 403);
     if (e instanceof NotFoundError) return json(req, errorBody('NOT_FOUND', 'غير موجود.', 'Not found.'), 404);
-    if (e instanceof DomainError) return json(req, errorBody(e.code ?? 'INVALID', e.ar, e.en), e.code === 'RATE_LIMIT' ? 429 : e.code === 'TOO_LARGE' ? 413 : 400);
+    if (e instanceof DomainError) return json(req, errorBody(e.code ?? 'INVALID', e.ar, e.en), STATUS[e.code ?? ''] ?? 400);
     console.error('[api]', e instanceof Error ? e.message : e);
     return json(req, errorBody('SERVER_ERROR', 'خطأ في الخادم.', 'Server error.'), 500);
   }
@@ -140,14 +143,25 @@ export function intParam(v: string | undefined) {
   if (!Number.isInteger(n) || n <= 0 || n > 2147483647) throw new NotFoundError(); // أكبر من عمود Int: غير موجود، لا خطأ خادم
   return n;
 }
+/**
+ * ما يُرفع الآن عبر API من كل المستخدمين معًا (بحسب Content-Length الذي تحقق منه guard).
+ * الملفات تمر في الذاكرة، فبلا هذا السقف تكفي رفعات كبيرة متزامنة لإسقاط الخادم على الجميع.
+ */
+const MAX_IN_FLIGHT = MAX_UPLOAD * 4;
+let inFlight = 0;
 /** حقول نموذج أو JSON بالشكل نفسه، مع الملفات */
 export async function fields(req: Request): Promise<{ get: (k: string) => string; files: File[] }> {
   if ((req.headers.get('content-type') ?? '').startsWith('multipart/form-data')) {
     let f: FormData;
-    const raw = await boundedBytes(req.body, MAX_UPLOAD);
-    if (!raw) throw new DomainError('حجم الطلب أكبر من المسموح.', 'Request is too large.', 'TOO_LARGE');
-    try { f = await new Response(raw, { headers: { 'content-type': req.headers.get('content-type')! } }).formData(); } catch { throw new DomainError('طلب غير صالح.', 'Invalid request body.', 'BAD_FORM'); }
-    return { get: (k) => { const v = f.get(k); return typeof v === 'string' ? v : ''; }, files: f.getAll('files').filter((x): x is File => typeof x !== 'string' && x.size > 0) };
+    const size = Number(req.headers.get('content-length')) || MAX_UPLOAD;
+    if (inFlight + size > MAX_IN_FLIGHT) throw new DomainError('ملفات كثيرة تُرفع الآن. أعد المحاولة بعد لحظات.', 'Many files are being uploaded right now. Try again in a moment.', 'RATE_LIMIT');
+    inFlight += size;
+    try {
+      const raw = await boundedBytes(req.body, Math.min(size, MAX_UPLOAD));
+      if (!raw) throw new DomainError('حجم الطلب أكبر من المسموح.', 'Request is too large.', 'TOO_LARGE');
+      try { f = await new Response(raw, { headers: { 'content-type': req.headers.get('content-type')! } }).formData(); } catch { throw new DomainError('طلب غير صالح.', 'Invalid request body.', 'BAD_FORM'); }
+      return { get: (k) => { const v = f.get(k); return typeof v === 'string' ? v : ''; }, files: f.getAll('files').filter((x): x is File => typeof x !== 'string' && x.size > 0) };
+    } finally { inFlight -= size; }
   }
   const b = await body(req);
   return { get: (k) => { const v = b?.[k]; return typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : ''; }, files: [] };

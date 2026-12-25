@@ -20,6 +20,8 @@ const VIEWS = [
   { key: 'tablet', viewport: { width: 768, height: 1024 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true },
   { key: 'desktop', viewport: { width: 1366, height: 860 } },
 ] as const;
+/** صفحات بلا صلاحية لمسؤول التشغيل الافتراضي: الصحيح أن تُرد 404 لا أن تُفتح */
+const OPS_DENIED = /^\/(approvals|settings|activity|contracts\/new|contracts\/\d+\/edit)$/;
 type Problem = { role: string; lang: string; view: string; url: string; kind: string; detail: string };
 const problems: Problem[] = [];
 let visited = 0;
@@ -137,6 +139,8 @@ function probe(arg: { lang: string; touch: boolean }) {
         const { key, ...opts } = view;
         const ctx = await b.newContext(opts);
         await ctx.addCookies([{ name: 'masar_lang', value: lang, url: BASE }]);
+        // tsx يضيف نداء __name داخل الدوال، وهو غير معرّف في المتصفح
+        await ctx.addInitScript('globalThis.__name = (f) => f');
         const page: Page = await ctx.newPage();
         let cur = '';
         const at = () => ({ role: role.key, lang, view: key, url: cur });
@@ -152,7 +156,7 @@ function probe(arg: { lang: string; touch: boolean }) {
           try {
             const res = await page.goto(BASE + u, { waitUntil: 'networkidle', timeout: 30000 });
             const status = res?.status() ?? 0;
-            const expect404 = /999999|no-such-page/.test(u);
+            const expect404 = /999999|no-such-page/.test(u) || (role.key === 'ops' && OPS_DENIED.test(u));
             if (expect404 ? status !== 404 : status >= 400) note(at(), 'status', `${status} (final ${new URL(page.url()).pathname})`);
             await page.waitForTimeout(120);
             for (const f of await page.evaluate(probe, { lang, touch: key !== 'desktop' })) note(at(), f.kind, f.detail);
