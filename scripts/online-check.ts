@@ -6,6 +6,7 @@
 import { exec, spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { sealData } from 'iron-session';
 import { PrismaClient } from '@prisma/client';
 
@@ -30,7 +31,7 @@ const pct = (a: number[], p: number) => Math.round([...a].sort((x, y) => x - y)[
     const db = new PrismaClient({ datasources: { db: { url: `file:${path.join(os.tmpdir(), 'masar-online', 'demo.db').replace(/\\/g, '/')}` } } });
     const users = await db.user.findMany({ where: { phone: { in: Object.keys(want) } }, select: { id: true, phone: true, sessionVersion: true } }), vid = (await db.vehicle.findMany({ select: { id: true } })).map((v) => v.id);
     console.log('بيانات العرض:', { vehicles: vid.length, users: await db.user.count(), expenses: await db.expense.count() }); await db.$disconnect();
-    const cookie = Object.fromEntries(await Promise.all(users.map(async (u) => [u.phone, `masar_session=${await sealData({ uid: u.id, sv: u.sessionVersion }, { password: SECRET })}`])));
+    const cookie = Object.fromEntries(await Promise.all(users.map(async (u) => [u.phone, `masar_session=${await sealData({ uid: u.id, sv: u.sessionVersion, k: 'web', sid: randomUUID() }, { password: SECRET })}`])));
     const png = new Uint8Array(Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'), Buffer.alloc(1024 * 1024)]));
     const mb: number[] = [], times: number[] = [], bad: Record<string, number> = {}; let uploads = 0;
     const sample = () => new Promise<void>((ok) => exec(process.platform === 'win32' ? `powershell -NoProfile -Command "(Get-Process -Id ${server.pid}).WorkingSet64"` : `ps -o rss= -p ${server.pid} | awk '{print $1*1024}'`, (e, o) => { if (!e) mb.push(Math.round(Number(o.trim()) / 1048576)); ok(); }));

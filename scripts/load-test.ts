@@ -6,6 +6,7 @@
  */
 import { spawn, exec, execSync } from 'node:child_process';
 import { copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { sealData } from 'iron-session';
@@ -29,7 +30,7 @@ type Soak = { ran: ReturnType<typeof build>; db: PrismaClient; server: ReturnTyp
 async function soak({ ran, db, server, users, own, staff, drv, vid, aid, file, dir, want, src, log }: Soak) {
   const any = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)], start = Date.now(), end = start + SOAK * 60_000;
   const token = new Map<number, string>();
-  const bearer = async (id: number) => { if (!token.has(id)) token.set(id, await sealData({ uid: id, sv: users.find((u) => u.id === id)!.sessionVersion }, { password: SECRET, ttl: 28800 })); return { authorization: `Bearer ${token.get(id)}` }; };
+  const bearer = async (id: number) => { if (!token.has(id)) token.set(id, await sealData({ uid: id, sv: users.find((u) => u.id === id)!.sessionVersion, k: 'api', sid: randomUUID() }, { password: SECRET, ttl: 28800 })); return { authorization: `Bearer ${token.get(id)}` }; };
   const holders = (await db.custody.findMany({ where: { status: 'ACTIVE' }, select: { driverId: true } })).map((c) => c.driverId), staffIds = users.filter((u) => u.role.kind === 'STAFF').map((u) => u.id), ownerId = users.find((u) => u.role.kind === 'OWNER')!.id;
   const pending = (await db.expense.findMany({ where: { status: 'PENDING', source: { not: 'FUEL_PROVIDER' } }, select: { id: true } })).map((e) => e.id);
   const count = async () => ({ accidents: await db.accident.count(), documents: await db.vehicleDocument.count(), files: await db.attachment.count(), decided: await db.expense.count({ where: { status: { in: ['APPROVED', 'REJECTED'] } } }) });
@@ -104,18 +105,22 @@ async function soak({ ran, db, server, users, own, staff, drv, vid, aid, file, d
       errors: JSON.stringify({ errors: pick.map((x, i) => ({ row: i + 2, ar: 'صف اختبار', en: 'Test row', code: x.driverCode, day: x.day, kind: 'DAILY', ref: null, count: 999 })), conflicts: [] }) } });
   }
   const env = { ...process.env, DATABASE_URL: url, STORAGE_DIR: path.join(dir, 'storage'), SESSION_SECRET: SECRET, NODE_ENV: 'production' as const };
+  if (arg('journal', '')) console.log('journal', await db.$queryRawUnsafe(`PRAGMA journal_mode=${arg('journal', '') === 'wal' ? 'WAL' : 'DELETE'}`));
   const server = spawn(process.execPath, [...(HEAP ? [`--max-old-space-size=${HEAP}`] : []), 'node_modules/next/dist/bin/next', 'start', '-p', String(PORT)], { env });
   let log = ''; server.stdout.on('data', (d) => (log += d)); server.stderr.on('data', (d) => (log += d));
   const rss = () => { try { return Number(execSync(`powershell -NoProfile -Command "(Get-Process -Id ${server.pid}).WorkingSet64"`).toString().trim()) / 1048576; } catch { return 0; } };
   try {
     for (let i = 0; ; i++) { try { if ((await fetch(`${BASE}/login`)).ok) break; } catch { /* لم يبدأ بعد */ } if (i > 60) throw new Error('server did not start\n' + log.slice(-800)); await new Promise((r) => setTimeout(r, 500)); }
     const users = await db.user.findMany({ where: { active: true }, select: { id: true, sessionVersion: true, role: { select: { kind: true } } } });
-    const cookie = async (u: (typeof users)[number]) => `masar_session=${await sealData({ uid: u.id, sv: u.sessionVersion }, { password: SECRET })}; masar_lang=ar`;
+    const cookie = async (u: (typeof users)[number]) => `masar_session=${await sealData({ uid: u.id, sv: u.sessionVersion, k: 'web', sid: randomUUID() }, { password: SECRET })}; masar_lang=ar`;
     const own = await cookie(users.find((u) => u.role.kind === 'OWNER')!), staff = await Promise.all(users.filter((u) => u.role.kind === 'STAFF').map(cookie)), drv = await Promise.all(users.filter((u) => u.role.kind === 'DRIVER').slice(0, 120).map(cookie));
     const vid = (await db.vehicle.findMany({ select: { id: true } })).map((v) => v.id), aid = (await db.accident.findMany({ select: { id: true } })).map((a) => a.id), file = (await db.attachment.findMany({ select: { id: true }, take: 200 })).map((a) => a.id);
     const any = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
     const hit = async (p: string, c: string) => { const t = performance.now(); const r = await fetch(BASE + p, { headers: { cookie: c }, redirect: 'manual' }); const b = await r.arrayBuffer(); return { ms: performance.now() - t, ok: r.status === 200, status: r.status, kb: b.byteLength / 1024 }; };
 
+    // رد سريع برفض الدخول يبدو أداءً ممتازًا؛ لا نقيس قبل أن تعمل الجلستان
+    const probe = [(await hit('/dashboard', own)).ok, (await hit('/driver', drv[0])).ok];
+    if (probe.includes(false)) throw new Error('الجلسة المصنوعة للاختبار مرفوضة: صيغتها لا تطابق src/lib/session.ts');
     if (SOAK) { await soak({ ran, db, server, users, own, staff, drv, vid, aid, file, dir, want, src: path.join(root, src), log: () => log }); return; }
 
     // 1) كل صفحة وحدها، مستخدم واحد
@@ -135,7 +140,7 @@ async function soak({ ran, db, server, users, own, staff, drv, vid, aid, file, d
     console.table(levels);
 
     // 3) كتابة متزامنة عبر API: حوادث من مناديب مختلفين مع قراءة في الوقت نفسه
-    const seal = async (u: (typeof users)[number]) => sealData({ uid: u.id, sv: u.sessionVersion }, { password: SECRET, ttl: 28800 });
+    const seal = async (u: (typeof users)[number]) => sealData({ uid: u.id, sv: u.sessionVersion, k: 'api', sid: randomUUID() }, { password: SECRET, ttl: 28800 });
     const active = await db.custody.findMany({ where: { status: 'ACTIVE' }, select: { driverId: true }, take: 60 });
     const before = await db.accident.count(), when = new Date(Date.now() + 3 * 3600_000 - 3600_000).toISOString().slice(0, 16);
     const png = Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'), Buffer.alloc(1024 * 1024)]);

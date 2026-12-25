@@ -121,16 +121,31 @@ async function guard(req: Request, fn: () => Promise<unknown>, multipart = false
 
 /**
  * الملفات تمر في الذاكرة، فبلا سقف تكفي رفعات كبيرة متزامنة لإسقاط الخادم على الجميع.
- * المكان محجوز من قبل القراءة إلى نهاية الحفظ. وللمستخدم الواحد مكانان، فلا يمنع حساب واحد الباقين.
+ * المكان محجوز من قبل القراءة إلى نهاية الحفظ. وللمستخدم الواحد مكانان (بما فيهما المنتظر)، فلا يمنع حساب واحد الباقين.
+ * عند الامتلاء ينتظر الطلب دوره قبل أن يُقرأ جسمه: ازدحام لحظة لا يرد صورة حادث على مندوب في الشارع.
  */
-const MAX_UPLOADS = 4, MAX_UPLOADS_PER_USER = 2;
-const uploads = new Map<number, number>();
+const MAX_UPLOADS = 4, MAX_UPLOADS_PER_USER = 2, UPLOAD_WAIT_MS = 8_000;
+const uploads = new Map<number, number>(), queue: (() => void)[] = [];
+let active = 0;
+const uploadsBusy = () => new DomainError('ملفات أخرى تُرفع الآن. أعد المحاولة بعد لحظات.', 'Other files are being uploaded right now. Try again in a moment.', 'RATE_LIMIT');
+async function takeSlot() {
+  if (active < MAX_UPLOADS) { active++; return; }
+  // من يفرغ يسلّم مكانه لأول المنتظرين مباشرة، فلا يسبقه طلب جديد
+  await new Promise<void>((yes, no) => {
+    const turn = () => { clearTimeout(timer); yes(); };
+    const timer = setTimeout(() => { queue.splice(queue.indexOf(turn), 1); no(uploadsBusy()); }, UPLOAD_WAIT_MS);
+    queue.push(turn);
+  });
+}
+function freeSlot() { const next = queue.shift(); if (next) next(); else active--; }
 async function withUploadSlot<T>(uid: number, fn: () => Promise<T>): Promise<T> {
   const mine = uploads.get(uid) ?? 0;
-  let all = 0; for (const n of uploads.values()) all += n;
-  if (mine >= MAX_UPLOADS_PER_USER || all >= MAX_UPLOADS) throw new DomainError('ملفات أخرى تُرفع الآن. أعد المحاولة بعد لحظات.', 'Other files are being uploaded right now. Try again in a moment.', 'RATE_LIMIT');
+  if (mine >= MAX_UPLOADS_PER_USER) throw uploadsBusy();
   uploads.set(uid, mine + 1);
-  try { return await fn(); } finally { const n = (uploads.get(uid) ?? 1) - 1; if (n > 0) uploads.set(uid, n); else uploads.delete(uid); }
+  try {
+    await takeSlot();
+    try { return await fn(); } finally { freeSlot(); }
+  } finally { const n = (uploads.get(uid) ?? 1) - 1; if (n > 0) uploads.set(uid, n); else uploads.delete(uid); }
 }
 
 export function publicRoute(fn: Handler) {

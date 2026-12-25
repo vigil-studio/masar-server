@@ -21,9 +21,10 @@ describe('سقف الرفع المتزامن', () => {
     expect((await POST(form(a), P)).status).toBe(429); // الثالث للمستخدم نفسه، بعد أن اكتملت قراءة الأولين
     held.push(POST(form(people[0]), P), POST(form(people[1]), P)); // غيره ما زال يرفع
     while (reading < 4) await new Promise((r) => setTimeout(r, 5));
-    expect((await POST(form(people[2]), P)).status).toBe(429); // السقف العام
+    expect((await POST(form(people[2]), P)).status).toBe(429); // السقف العام: انتظر دوره حتى انتهت المهلة
+    held.push(POST(form(people[2]), P)); await new Promise((r) => setTimeout(r, 50)); expect(reading).toBe(4); // ينتظر ولم يُقرأ جسمه
     open();
-    expect((await Promise.all(held)).map((r) => r.status)).toEqual([200, 200, 200, 200]);
+    expect((await Promise.all(held)).map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
     expect((await POST(form(a), P)).status).toBe(200);
   }, 20000);
 
