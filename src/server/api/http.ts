@@ -1,4 +1,4 @@
-import { MAX_BODY } from '@/lib/limits';
+import { MAX_BODY, MAX_JSON } from '@/lib/limits';
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { sealData, unsealData } from 'iron-session';
@@ -163,8 +163,6 @@ export function authedRoute(fn: AuthedHandler, opts: { allowMustChange?: boolean
       return opts.multipart && (req.headers.get('content-type') ?? '').startsWith('multipart/form-data') ? withUploadSlot(ctx.user.id, req, go) : go();
     }, opts.multipart);
 }
-/** حد جسم JSON: يكفي أكبر طلب مشروع (إضافة سيارات بالجملة) ولا يسمح بطلب يملأ الذاكرة */
-const MAX_JSON = 1024 * 1024;
 /** يقرأ جسم JSON بحد أقصى، ويشترط أن يكون كائنًا: أي شكل آخر طلب غير صالح (400) لا خطأ خادم */
 export async function body<T = Record<string, unknown>>(req: Request, max = MAX_JSON): Promise<T> {
   const raw = await boundedBytes(req.body, max);

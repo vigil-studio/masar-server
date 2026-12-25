@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { boundedBytes, ReadTimeout } from '@/lib/bounded';
 import { authedRoute, fields, issueToken } from '@/server/api/http';
 import { MAX_BODY } from '@/lib/limits';
-import { PAGE_BUDGET, pageBodyVerdict } from '@/lib/body-guard';
+import { sealData } from 'iron-session';
+import { hold, PAGE_BUDGET, sessionUid, sizeVerdict } from '@/lib/body-guard';
 import { prisma } from '@/lib/db';
 import { freshDriver } from './helpers';
 
@@ -42,13 +43,18 @@ describe('سقف الرفع المتزامن', () => {
     expect(reading).toBe(8); open(); expect((await Promise.all(held)).every((r) => r.status === 200)).toBe(true);
   }, 20000);
 
-  it('أجسام الصفحات الكبيرة: بلا جلسة تُرفض قبل القراءة، ومعها سقف كلي', () => {
-    const v = (o: { len?: number; cookie?: string; url?: string; method?: string; te?: string }, busy = 0) => pageBodyVerdict({ method: o.method ?? 'POST', url: o.url ?? '/login', headers: { 'content-length': String(o.len ?? 0), cookie: o.cookie, 'transfer-encoding': o.te } }, busy);
-    const session = 'masar_lang=ar; masar_session=x', MB = 1024 * 1024;
-    expect(v({ len: 500 })).toEqual({ hold: 0 }); expect(v({ len: 24 * MB })).toEqual({ refuse: 413 }); expect(v({ len: 24 * MB, cookie: 'not_masar_session=x' })).toEqual({ refuse: 413 });
-    expect(v({ len: 24 * MB, cookie: session })).toEqual({ hold: 24 * MB }); expect(v({ len: MAX_BODY + 1, cookie: session })).toEqual({ refuse: 413 });
-    expect(v({ len: 24 * MB, cookie: session }, PAGE_BUDGET - MB)).toEqual({ refuse: 503 }); expect(v({ te: 'chunked', cookie: session })).toEqual({ refuse: 411 });
-    expect(v({ method: 'GET' })).toEqual({ hold: 0 }); expect(v({ url: '/api/v1/accidents', len: 24 * MB })).toEqual({ hold: 0 });
+  it('أجسام الصفحات الكبيرة: الحجم والمسار أولًا، ثم ختم الجلسة، ثم سقف لكل مستخدم وللجميع', async () => {
+    const MB = 1024 * 1024, v = (url: string, len: number, o: { method?: string; te?: string } = {}) => sizeVerdict({ method: o.method ?? 'POST', url, headers: { 'content-length': String(len), 'transfer-encoding': o.te } });
+    expect([v('/login', 500), v('/login', 24 * MB), v('/login', MAX_BODY + 1), v('/login', 0, { te: 'chunked' }), v('/x', 0, { method: 'GET' })]).toEqual([0, 'session', 413, 411, 0]);
+    expect([v('/api/v1/accidents', 24 * MB), v('/api/v1/documents?x=1', 24 * MB), v('/api/v1/nope', 24 * MB), v('/api/../login', 24 * MB), v('/api/v1/accidents/../../../login', 24 * MB), v('/API/v1/accidents', MAX_BODY + 1), v('/api/v1/auth/login', 900 * 1024)]).toEqual([0, 0, 413, 413, 413, 413, 0]);
+    const password = process.env.SESSION_SECRET!, seal = (d: object, p = password) => sealData(d, { password: p });
+    expect(await sessionUid(`masar_lang=ar; masar_session=${await seal({ uid: 7, sv: 1, k: 'web', sid: 'x' })}`)).toBe(7);
+    for (const bad of ['x', await seal({ uid: 7, sv: 1, k: 'api', sid: 'x' }), await seal({ uid: 7, k: 'web' }, 'another-secret-another-secret-another-1'), '%E0%A4%A']) expect(await sessionUid(`masar_session=${bad}`)).toBeNull();
+    expect(await sessionUid(undefined)).toBeNull(); expect(await sessionUid(`not_masar_session=${await seal({ uid: 7, k: 'web' })}`)).toBeNull();
+    const one = hold(1, 24 * MB), two = hold(1, MB); expect([!!one, !!two, hold(1, MB)]).toEqual([true, true, null]);
+    const three = hold(2, MAX_BODY), four = hold(3, MAX_BODY); expect([!!three, !!four]).toEqual([true, true]); expect(hold(4, MAX_BODY)).toBeNull();
+    one!.release(); one!.release(); const five = hold(4, 24 * MB); expect(!!five).toBe(true); expect(hold(5, 2 * MB)).toBeNull(); // الفك مرتين لا يحسب مرتين
+    for (const x of [two, three, four, five]) x!.release(); const all = hold(6, PAGE_BUDGET); expect(!!all).toBe(true); all!.release();
   });
 
   it('اتصال ساكن يُقطع، والبطيء المستمر يكمل', async () => {

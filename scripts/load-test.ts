@@ -107,8 +107,14 @@ async function soak({ ran, db, server, users, own, staff, drv, vid, aid, file, d
   const env = { ...process.env, DATABASE_URL: url, STORAGE_DIR: path.join(dir, 'storage'), SESSION_SECRET: SECRET, NODE_ENV: 'production' as const };
   if (arg('journal', '')) console.log('journal', await db.$queryRawUnsafe(`PRAGMA journal_mode=${arg('journal', '') === 'wal' ? 'WAL' : 'DELETE'}`));
   const server = spawn(process.execPath, [...(HEAP ? [`--max-old-space-size=${HEAP}`] : []), 'node_modules/next/dist/bin/next', 'start', '-p', String(PORT)], { env });
+  // برامج الجهاز الأخرى لا تزاحم القياس: أولوية أعلى للخادم والمحمّل فقط
+  try { os.setPriority(server.pid!, os.constants.priority.PRIORITY_HIGH); os.setPriority(os.constants.priority.PRIORITY_HIGH); } catch { /* بلا صلاحية: نقيس كما هو */ }
   let log = ''; server.stdout.on('data', (d) => (log += d)); server.stderr.on('data', (d) => (log += d));
-  const rss = () => { try { return Number(execSync(`powershell -NoProfile -Command "(Get-Process -Id ${server.pid}).WorkingSet64"`).toString().trim()) / 1048576; } catch { return 0; } };
+  // في عملية جانبية: الانتظار المتزامن هنا كان يوقف كل المستخدمين الافتراضيين ويُحسب بطئًا على الخادم
+  let mb = 0, asking = false;
+  const ask = () => { if (asking) return; asking = true; exec(`powershell -NoProfile -Command "(Get-Process -Id ${server.pid}).WorkingSet64"`, (_e, out) => { asking = false; mb = Number(out.trim()) / 1048576 || mb; }); };
+  const sampler = setInterval(ask, 5000); sampler.unref();
+  const rss = () => mb;
   try {
     for (let i = 0; ; i++) { try { if ((await fetch(`${BASE}/login`)).ok) break; } catch { /* لم يبدأ بعد */ } if (i > 60) throw new Error('server did not start\n' + log.slice(-800)); await new Promise((r) => setTimeout(r, 500)); }
     const users = await db.user.findMany({ where: { active: true }, select: { id: true, sessionVersion: true, role: { select: { kind: true } } } });

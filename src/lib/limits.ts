@@ -7,3 +7,5 @@ export const MAX_FILE = 8 * 1024 * 1024;
 export const MAX_FILES = 6;
 export const MAX_TOTAL = 24 * 1024 * 1024;
 export const MAX_BODY = MAX_TOTAL + 1024 * 1024;
+/** حد جسم JSON: يكفي أكبر طلب مشروع (إضافة سيارات بالجملة) ولا يسمح بطلب يملأ الذاكرة */
+export const MAX_JSON = 1024 * 1024;

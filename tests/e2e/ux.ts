@@ -182,9 +182,14 @@ const ok = (v: unknown, why: string) => { if (!v) throw new Error(why); };
       writeFileSync('test-results/fuzz-urls.json', JSON.stringify({ tried: all.length, bad }, null, 1));
       ok(!bad.length, `${bad.length} من ${all.length} أسقطت الصفحة: ${bad.slice(0, 6).join(' ')}`); await ctx.close(); await d.ctx.close();
     });
-    await test('دخول برسالة ضخمة بلا جلسة يُرفض قبل قراءته، والدخول العادي يعمل', async () => {
-      const r = await fetch(`${BASE}/login`, { method: 'POST', body: new Uint8Array(20 * 1024 * 1024), headers: { 'content-type': 'multipart/form-data; boundary=x' } }).then((x) => x.status, () => 'closed');
-      ok(r === 413 || r === 'closed', `الحالة ${r}`); ok((await fetch(`${BASE}/login`)).ok, 'الخادم توقف');
+    await test('رسالة ضخمة بلا جلسة أو بكوكي مزوّرة تُرفض قبل قراءتها، وصور صاحب الجلسة الكبيرة تُحفظ', async () => {
+      const big = (path: string, cookie = '') => fetch(BASE + path, { method: 'POST', body: new Uint8Array(20 * 1024 * 1024), headers: { 'content-type': 'multipart/form-data; boundary=x', cookie } }).then((x) => x.status, () => 413); // قطع الاتصال أثناء الإرسال رفض أيضًا
+      ok(await big('/login') === 413 && await big('/login', 'masar_session=x') === 413 && await big('/api/v1/nope') === 413, 'لم تُرفض'); ok((await fetch(`${BASE}/login`)).ok, 'الخادم توقف');
+      const { ctx, page } = await open('driver', { mobile: true }), before = await db.attachment.count(); await page.goto(`${BASE}/driver/issues/new`); await page.fill('textarea[name=description]', 'صور كبيرة');
+      // JPEG كبير صالح الرأس: لا يستطيع المتصفح تصغيره فيُرسل كما هو
+      const jpg = (n: number) => ({ name: `p${n}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.concat([Buffer.from('ffd8ffe000104a46494600010100000100010000', 'hex'), Buffer.alloc(6 * 1024 * 1024, n), Buffer.from('ffd9', 'hex')]) });
+      await page.setInputFiles('input[name=photos]', [jpg(1), jpg(2), jpg(3)]); await page.click('main form button[type=submit]'); await page.waitForURL((u) => !u.pathname.endsWith('/new'), { timeout: 30000 });
+      ok(await db.attachment.count() === before + 3, 'لم تُحفظ الصور'); await ctx.close();
     });
     await test('سكربت مدسوس في الصفحة لا يعمل (CSP)، ورمز كل طلب مختلف', async () => {
       const { ctx, page } = await open('owner'); await page.evaluate(() => { const s = document.createElement('script'); s.textContent = 'window.__evil=1'; document.body.appendChild(s); const i = document.createElement('img'); i.setAttribute('onerror', 'window.__evil=1'); i.src = 'data:,x'; document.body.appendChild(i); }); await page.waitForTimeout(300);
