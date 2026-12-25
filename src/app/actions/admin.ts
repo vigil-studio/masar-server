@@ -64,7 +64,8 @@ export async function markReadAction(f: FormData) {
 export async function syncFuelAction(_: ActionState) {
   return run(async (ctx, t) => {
     const r = await syncFuel(ctx);
-    return { message: t(`اكتمل الجلب: ${r.added} سجل جديد، ${r.skipped} مكرر تم تجاهله${r.unknown ? `، ${r.unknown} لوحة غير معروفة` : ''}.`, `Fetch done: ${r.added} new, ${r.skipped} duplicates skipped${r.unknown ? `, ${r.unknown} unknown plates` : ''}.`) };
+    // السجل المرفوض والتعارض عمليات مالية لم تدخل أو تنتظر قرارًا، فلا تُخفى خلف «اكتمل»
+    return { message: t(`اكتمل الجلب: ${r.added} سجل جديد، ${r.skipped} مكرر تم تجاهله${r.unknown ? `، ${r.unknown} بلا سيارة مربوطة` : ''}${r.conflicts ? `، ${r.conflicts} تعارض محتمل يحسمه المالك` : ''}.${r.invalid ? ` ${r.invalid} سجل غير صالح لم يُحفظ، راجعه في حساب المزوّد.` : ''}`, `Fetch done: ${r.added} new, ${r.skipped} duplicates skipped${r.unknown ? `, ${r.unknown} with no linked vehicle` : ''}${r.conflicts ? `, ${r.conflicts} possible conflicts for the owner to resolve` : ''}.${r.invalid ? ` ${r.invalid} invalid record(s) not saved; check them in the provider account.` : ''}`) };
   }, '/fuel');
 }
 export async function previewImportAction(_: ActionState, f: FormData): Promise<ActionState> {

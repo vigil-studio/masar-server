@@ -93,9 +93,10 @@ export async function requestReturn(ctx: Ctx, custodyId: number, i: HandoverInpu
   if (c.status !== 'ACTIVE') throw new DomainError('العهدة ليست فعلية.', 'Custody is not active.');
   await validateHandover(ctx.user.companyId, 'handover.return', i);
   return withStoredFiles(ctx, 'custody', files, async (tx, attach) => {
-    if (i.odometer != null) await recordReading(tx, ctx, c.vehicleId, i.odometer, 'RETURN');
+    const now = new Date();
+    if (i.odometer != null) await recordReading(tx, ctx, c.vehicleId, i.odometer, 'RETURN', null, now);
     await attach(c.id);
-    const r = await tx.custody.updateMany({ where: { id: c.id, status: 'ACTIVE' }, data: { status: 'RETURN_REQUESTED', returnRequestedAt: new Date(), returnOdometer: i.odometer ?? null, returnFuel: i.fuel ?? null, returnNotes: i.notes?.trim() || null } });
+    const r = await tx.custody.updateMany({ where: { id: c.id, status: 'ACTIVE' }, data: { status: 'RETURN_REQUESTED', returnRequestedAt: now, returnOdometer: i.odometer ?? null, returnFuel: i.fuel ?? null, returnNotes: i.notes?.trim() || null } });
     if (r.count !== 1) throw new DomainError('تغيّرت حالة العهدة. حدّث الصفحة.', 'Custody state changed. Refresh.', 'CONFLICT');
     await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: self ? 'custody.return_request' : 'custody.return_request_on_behalf', entity: 'custody', entityId: c.id, after: { odometer: i.odometer, fuel: i.fuel } });
     await notifyByPerm(tx, ctx.user.companyId, 'custody.manage', { kind: 'custody.return', title: `طلب تسليم السيارة ${c.vehicle.code}`, link: '/custody' }, ctx.user.id);
@@ -106,29 +107,41 @@ export async function requestReturn(ctx: Ctx, custodyId: number, i: HandoverInpu
 /**
  * رفض طلب التسليم: تعود العهدة فعلية، وتُمسح بيانات الطلب ليقدّم المندوب طلبًا جديدًا بالقراءة والصور الصحيحة.
  * بدونه يبقى خياران فقط: إغلاق عهدة سيارة لم تُسلَّم، أو طلب معلّق للأبد.
+ * وقراءة العداد التي جاءت مع الطلب تُلغى معه (تبقى في السجل مشطوبة)، وإلا منعت القراءة الصحيحة الأقل منها.
  */
-export async function rejectReturn(ctx: Ctx, custodyId: number, reason: string) {
+export async function rejectReturn(ctx: Ctx, custodyId: number, reason: string, seen?: string | null) {
   requirePerm(ctx, 'custody.manage');
   if (!reason?.trim() || reason.trim().length < 3) throw new DomainError('اكتب سبب رفض الطلب.', 'Enter the reason for rejecting the request.');
   const c = await prisma.custody.findFirst({ where: { id: custodyId, vehicle: { companyId: ctx.user.companyId } }, include: { vehicle: true } });
   if (!c) throw new NotFoundError();
   if (c.status !== 'RETURN_REQUESTED') throw new DomainError('لا يوجد طلب تسليم لرفضه.', 'No return request to reject.');
+  assertSeen(c.returnRequestedAt, seen);
   await prisma.$transaction(async (tx) => {
-    const r = await tx.custody.updateMany({ where: { id: c.id, status: 'RETURN_REQUESTED' }, data: { status: 'ACTIVE', returnRequestedAt: null, returnOdometer: null, returnFuel: null, returnNotes: null } });
+    const r = await tx.custody.updateMany({ where: { id: c.id, status: 'RETURN_REQUESTED', returnRequestedAt: c.returnRequestedAt }, data: { status: 'ACTIVE', returnRequestedAt: null, returnOdometer: null, returnFuel: null, returnNotes: null } });
     if (r.count !== 1) throw new DomainError('تغيّرت الحالة. حدّث الصفحة.', 'State changed. Refresh.', 'CONFLICT');
+    if (c.returnOdometer != null && c.startAt) {
+      const read = await tx.odometerReading.findFirst({ where: { vehicleId: c.vehicleId, source: 'RETURN', value: c.returnOdometer, supersededById: null, at: { gte: c.startAt } }, orderBy: [{ at: 'desc' }, { id: 'desc' }] });
+      if (read) await tx.odometerReading.update({ where: { id: read.id }, data: { supersededById: read.id } });
+    }
     await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'custody.return_reject', entity: 'custody', entityId: c.id, before: { odometer: c.returnOdometer, fuel: c.returnFuel, notes: c.returnNotes }, reason: reason.trim() });
     await notifyUsers(tx, ctx.user.companyId, [c.driverId], { kind: 'custody.return', title: `لم يُعتمد تسليم السيارة ${c.vehicle.code}: ${reason.trim().slice(0, 120)}`, link: '/driver' });
   });
 }
 
+/** الطلب الذي رآه المسؤول: طلب رُفض وأُعيد ببيانات أخرى لا يُعتمد من صفحة قديمة */
+function assertSeen(at: Date | null, seen?: string | null) {
+  if (seen && seen !== at?.toISOString()) throw new DomainError('وصل طلب تسليم أحدث من الذي تعرضه الصفحة. راجعه ثم قرّر.', 'A newer return request arrived after this page loaded. Review it, then decide.', 'CONFLICT');
+}
+
 /** اعتماد التسليم يغلق العهدة */
-export async function approveReturn(ctx: Ctx, custodyId: number, note?: string) {
+export async function approveReturn(ctx: Ctx, custodyId: number, note?: string, seen?: string | null) {
   requirePerm(ctx, 'custody.manage');
   const c = await prisma.custody.findFirst({ where: { id: custodyId, vehicle: { companyId: ctx.user.companyId } } });
   if (!c) throw new NotFoundError();
   if (c.status !== 'RETURN_REQUESTED') throw new DomainError('لا يوجد طلب تسليم لاعتماده.', 'No return request to approve.');
+  assertSeen(c.returnRequestedAt, seen);
   await prisma.$transaction(async (tx) => {
-    const r = await tx.custody.updateMany({ where: { id: c.id, status: 'RETURN_REQUESTED' }, data: { status: 'CLOSED', endAt: new Date(), endApprovedById: ctx.user.id } });
+    const r = await tx.custody.updateMany({ where: { id: c.id, status: 'RETURN_REQUESTED', returnRequestedAt: c.returnRequestedAt }, data: { status: 'CLOSED', endAt: new Date(), endApprovedById: ctx.user.id } });
     if (r.count !== 1) throw new DomainError('تغيّرت الحالة. حدّث الصفحة.', 'State changed. Refresh.', 'CONFLICT');
     await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'custody.close', entity: 'custody', entityId: c.id, reason: note || null });
     await notifyUsers(tx, ctx.user.companyId, [c.driverId], { kind: 'custody.closed', title: 'تم اعتماد تسليم السيارة.', link: '/driver' });

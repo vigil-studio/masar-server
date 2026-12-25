@@ -33,7 +33,7 @@ export default async function DriverAccident({ params, searchParams }: { params:
         </section>
         <section className="card"><h2>{t('المتابعة', 'Follow-up')}</h2>
           <ul className="timeline">{events.map((e) => <li key={e.id}><div>{e.kind === 'CREATED' ? t('سُجّل الحادث', 'Accident logged') : e.kind === 'STATUS' ? `${t('الحالة', 'Status')}: ${lbl(ACCIDENT_STATUS, e.toVal ?? '', locale)}` : e.kind === 'FILES' ? t(`أضفت مرفقات (${e.toVal})`, `You added files (${e.toVal})`) : <bdi>{e.note}</bdi>}</div><div className="when">{fmtTime(e.at, locale)}</div></li>)}</ul>
-          {!closed && <ActionForm action={accidentNoteAction} submit={t('إضافة', 'Add')} submitClass="btn small" resetOnSuccess><input type="hidden" name="id" value={a.id} /><textarea name="note" required placeholder={t('معلومة إضافية عن الحادث', 'More information about the accident')} aria-label={t('ملاحظة', 'Note')} /></ActionForm>}
+          {!closed && <ActionForm action={accidentNoteAction} submit={t('إضافة', 'Add')} submitClass="btn small"><input type="hidden" name="id" value={a.id} /><textarea name="note" required placeholder={t('معلومة إضافية عن الحادث', 'More information about the accident')} aria-label={t('ملاحظة', 'Note')} /></ActionForm>}
         </section>
         <section className="card"><h2>{t('الصور والمستندات', 'Photos and documents')}</h2><Attachments ctx={ctx} entity="accident" entityId={a.id} canUpload={!closed} t={t} /></section>
       </div>

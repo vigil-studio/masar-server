@@ -1,3 +1,4 @@
+import { rejectedImpact } from '@/server/rejected';
 import { describe, it, expect } from 'vitest';
 import { prisma } from '@/lib/db';
 import { closeRejected, commitImport, discardImport, previewImport } from '@/server/orders';
@@ -28,8 +29,13 @@ describe('الاستيراد', () => {
   it('الدفعة الملغاة لا تُعتمد', async () => { const o = await ops(), { code } = await open(), id = await view([`daily,,,${D},${code},5`]); await discardImport(o, id); await no(commitImport(o, id, true)); });
   it('الملف نفسه مرة ثانية مرفوض', async () => { const { code } = await open(), s = uid('م'), r = [`daily,,,${D},${code},5`]; await load('2025-03-01', E, r, s); await no(load('2025-03-01', E, r, s), 'DUPLICATE'); });
   it('تصدير جديد فيه طلب سابق: لا يُحسب مرتين', async () => { const { v, code } = await open(), s = uid('م'); await load('2025-03-01', E, [`single,R1,${D} 10:00,,${code},`], s); await load('2025-03-01', E, [`single,R1,${D} 10:00,,${code},`, `single,R2,${D} 11:00,,${code},`], s); expect((await cost(v.id, '2025-03-01', E)).orders.matched).toBe(2); });
-  it('الرقم نفسه من تطبيقين مختلفين طلبان', async () => { const { v, code } = await open(); await load('2025-03-01', E, [`single,R1,${D} 10:00,,${code},`]); await load('2025-03-01', E, [`single,R1,${D} 10:30,,${code},`]); expect((await cost(v.id, '2025-03-01', E)).orders.matched).toBe(2); });
+  it('الرقم نفسه من تطبيقين مختلفين طلبان', async () => { const { v, code } = await open(); await load('2025-03-01', E, [`single,RX1,${D} 10:00,,${code},`]); const o = await ops(), id = await view([`single,RX1,${D} 10:30,,${code},`]); await no(commitImport(o, id, true), 'CONFIRM_SOURCE'); await commitImport(o, id, true, { confirmOtherSource: true }); expect((await cost(v.id, '2025-03-01', E)).orders.matched).toBe(2); });
   it('إغلاق المرفوض يحتاج سببًا ويتم مرة', async () => { const o = await ops(), { code } = await open(), id = await load('2025-03-01', E, [`daily,,,${D},${code},5`, `daily,,,${D},ZZ-8,5`]); await no(closeRejected(o, id, ''), /سبب/); await closeRejected(o, id, 'مندوب قديم'); await no(closeRejected(o, id, 'مرة ثانية'), 'CONFLICT'); });
+  it('صف مرفوض قديم بكتابة أخرى للرقم والمصدر يسقط أثره إذا وصل الطلب', () => {
+    const batch = { id: 1, sourceName: 'جاهز ', periodStart: D, periodEnd: D, errors: [{ row: 2, ar: 'x', en: 'x', code: 'ZZ', ref: 'ord-1', day: D }] };
+    const got = (ref: string, sourceName: string) => rejectedImpact([batch], [{ importId: 2, sourceName, kind: 'SINGLE', orderRef: ref, day: D, driverCode: 'ZZ', count: 1 }], new Map(), new Map(), D, D).unattributed;
+    expect(got('ORD-1', 'جاهز')).toBe(0); expect(got('ORD-2', 'جاهز')).toBe(1); expect(got('ORD-1', 'هنقرستيشن')).toBe(1);
+  });
   it('المندوب لا يستورد', async () => { const d = await freshDriver(); await no(previewImport(d.ctx, { sourceName: 'م', periodStart: D, periodEnd: D, fileName: 'x.csv', buf: csv() }), 'FORBIDDEN'); });
 });
 
@@ -43,7 +49,7 @@ describe('نسبة الطلب للسيارة الصحيحة', () => {
     expect(await cost(a.v.id, D, D)).toMatchObject({ perOrder: null, orders: { matched: 0, status: 'INCOMPLETE', ambiguousRows: 1 } });
   });
   it('طلب بعد تسليم السيارة لا يُنسب لها', async () => { const a = await pair(at(D, 0), at(D, 12)); await load(D, D, [`single,X9,${D} 13:00,,${a.code},`]); expect((await cost(a.v.id, D, D)).orders.matched).toBe(0); });
-  it('لا تقرير للفترة: «لا يوجد تقرير» وليس صفرًا', async () => { const v = await freshVehicle(); expect(await cost(v.id, '2023-01-01', '2023-01-31')).toMatchObject({ perOrder: null, orders: { status: 'NO_REPORT' } }); });
+  it('لا تقرير للفترة: «لا يوجد تقرير» وليس صفرًا', async () => { const v = await freshVehicle(); expect(await cost(v.id, '2021-01-01', '2021-01-31')).toMatchObject({ perOrder: null, orders: { status: 'NO_REPORT' } }); });
 });
 
 describe('بيانات البداية', () => {

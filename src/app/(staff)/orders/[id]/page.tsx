@@ -8,7 +8,7 @@ import { MATCH_REASON, lbl } from '@/lib/labels';
 import { Badge, Head, VCode } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
 import { closeRejectedAction, commitImportAction, discardImportAction } from '@/app/actions/admin';
-import { otherSourceRows, replaceableRows, replacedRows } from '@/server/orders';
+import { otherSourceRows, otherSourceText, replaceableRows, replacedRows } from '@/server/orders';
 
 const SHOW = 200;
 
@@ -26,11 +26,11 @@ export default async function Batch({ params }: { params: Promise<{ id: string }
   // صفوف تخالف قيمة معتمدة: تُرفض، إلا إذا اختار المستخدم أن تحل محلها
   const replace = replaceableRows(b.errors), differs = new Set(replace.map((r) => r.row)), replaced = replacedRows(b.errors);
   const brief = (r: { orderAt: string | null; day: string; driverCode: string; count: number }) => <><span className="ltr">{r.driverCode}</span> · {r.orderAt ? fmtTime(new Date(r.orderAt), locale) : <>{fmtDay(r.day, locale)} · {r.count} {t('طلب', 'orders')}</>}</>;
-  const drivers = await prisma.user.findMany({ where: { companyId: cid, driverCode: { not: null } } });
+  const drivers = await prisma.user.findMany({ where: { companyId: cid, driverCode: { not: null } }, select: { id: true, driverCode: true } });
   const byCode = new Map(drivers.map((d) => [d.driverCode!, d]));
-  const vehicles = new Map((await prisma.vehicle.findMany({ where: { companyId: cid } })).map((v) => [v.id, v]));
+  const vehicles = new Map((await prisma.vehicle.findMany({ where: { companyId: cid }, select: { id: true, code: true } })).map((v) => [v.id, v]));
   // المطابقة تُحسب الآن من العهد الحالية (قد تتغير إن صُحّحت عهدة لاحقًا)
-  const spans = await loadSpans(cid);
+  const spans = await loadSpans(cid, undefined, { from: b.periodStart, to: b.periodEnd });
   const matched = rows.map((r) => { const d = byCode.get(r.driverCode); const s = d ? spans.get(d.id) : undefined; const m = !d ? { vehicleId: null, reason: 'UNKNOWN_DRIVER' as const } : r.kind === 'SINGLE' ? matchSingle(s, r.orderAt!) : matchDaily(s, r.day); return { r, m }; });
   const ok = matched.filter((x) => x.m.vehicleId);
   const bad = matched.filter((x) => !x.m.vehicleId);
@@ -92,7 +92,7 @@ export default async function Batch({ params }: { params: Promise<{ id: string }
           <h2>{b.status === 'COMMITTED' ? t('أُضيفت بتأكيد: صفوف لها طلبات من مصدر آخر', 'Added on confirmation: rows with orders from another source') : t('صفوف لها طلبات من مصدر آخر', 'Rows with orders from another source')} <span className="muted small">({other.length})</span></h2>
           <div className="table-wrap"><table>
             <thead><tr><th className="num">{t('الصف', 'Row')}</th><th>{t('التقاطع', 'Overlap')}</th></tr></thead>
-            <tbody>{other.slice(0, SHOW).map((e, i) => <tr key={i}><td className="num">{e.row}</td><td className="small">{locale === 'ar' ? e.ar : e.en}</td></tr>)}</tbody>
+            <tbody>{other.slice(0, SHOW).map((e, i) => <tr key={i}><td className="num">{e.row}</td><td className="small">{otherSourceText(e)[locale === 'ar' ? 'ar' : 'en']}</td></tr>)}</tbody>
           </table></div>
           {other.length > SHOW && <p className="small muted" style={{ padding: '0 18px' }}>{t(`تظهر أول ${SHOW}.`, `Showing the first ${SHOW}.`)}</p>}
         </section>

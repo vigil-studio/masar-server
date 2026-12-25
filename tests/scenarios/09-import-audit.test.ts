@@ -5,7 +5,7 @@ import { describe, it, expect, vi } from 'vitest';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { prisma } from '@/lib/db';
-import { assertSafeXlsx, buildTemplate, cleanSource, commitImport, discardImport, orderKey, orderSources, parseCsv, previewImport, readTable, replaceableRows, sourceKey, TEMPLATE_COLUMNS, type CommitOptions } from '@/server/orders';
+import { assertSafeXlsx, buildTemplate, cleanSource, commitImport, discardImport, orderKey, orderSources, otherSourceRows, otherSourceText, parseCsv, previewImport, readTable, replaceableRows, sourceKey, TEMPLATE_COLUMNS, type CommitOptions } from '@/server/orders';
 import { commitSetup, previewSetup } from '@/server/setup-import';
 import { loadCtx } from '@/lib/auth';
 import { HEAD, at, cid, cost, csv, freshDriver, no, ops, owner, pair, uid } from './kit';
@@ -75,6 +75,12 @@ describe('ملف Excel: ما يُفحص هو ما يُقرأ', () => {
     expect(await loadsOf(() => no(readTable(cells, 'x.xlsx'), 'TOO_MANY_CELLS'))).toBe(0);
     const heavy = await withSheet(' '.repeat(30 * 1024 * 1024));
     expect(await loadsOf(() => no(readTable(heavy, 'x.xlsx'), 'FILE_TOO_LARGE'))).toBe(0);
+  });
+  it('خلية في آخر عمود من كل صف لا تحجز الخادم', async () => {
+    const far = await withSheet(Array.from({ length: 20_000 }, (_, k) => `<row r="${k + 1}"><c r="A${k + 1}"><v>${k}</v></c><c r="XFD${k + 1}"><v>1</v></c></row><row r="${k + 30_001}"><c r="XFD${k + 30_001}"><v>1</v></c></row>`).join(''));
+    const spy = vi.spyOn(Object.getPrototypeOf(new ExcelJS.Workbook().addWorksheet('x')) as { eachRow: () => void }, 'eachRow'), t = performance.now();
+    try { const r = await readTable(far, 'x.xlsx'); expect(r).toHaveLength(20_000); expect(r.lines!.at(-1)).toBe(20_000); expect(spy).not.toHaveBeenCalled(); } finally { spy.mockRestore(); }
+    expect(performance.now() - t).toBeLessThan(10_000); // كانت أكثر من ذلك بكثير، والحد واسع لأن جهاز الاختبار مشترك
   });
   it('سقف الفك لا يرفض ملفًا شرعيًا بأقصى عدد صفوف', async () => {
     const line = (k: number) => `<row r="${k}" spans="1:6" ht="15.75" customHeight="1">${['A', 'B', 'C', 'D', 'E', 'F'].map((c) => `<c r="${c}${k}" s="12" t="inlineStr"><is><t>2026-12-01 13:05</t></is></c>`).join('')}</row>`;
@@ -269,6 +275,62 @@ describe('المعاينة الملغاة لا تترك صفوفًا', () => {
   });
 });
 
+describe('المطابقة بعهد فترة التقرير فقط', () => {
+  it('عهدة انتهت قبل الفترة أو بدأت بعدها لا تُنسب إليها طلبات، والعهدة المتقاطعة معها تُنسب', async () => {
+    const { v, code } = await pair(at('2025-02-01', 0), at(D2, 0)), late = await pair(at('2025-04-01', 0), at('2025-04-20', 0));
+    const id = await add(uid('م'), [`daily,,,${D},${code},5`, `daily,,,${D2},${code},6`, `single,L-${code},2025-03-09 23:59,,${code},`, `daily,,,${D},${late.code},7`]);
+    const rows = await prisma.orderRow.findMany({ where: { importId: id }, orderBy: { id: 'asc' } });
+    expect(rows.map((r) => r.vehicleId)).toEqual([v.id, null, v.id, null]);
+  });
+});
+
+describe('ملاحظات المراجعة المستقلة على الاستيراد', () => {
+  it('الطلب نفسه من CSV بثوانيه ثم من Excel بلا ثوانٍ: مكرر لا تعارض', async () => {
+    const { v, code } = await open(), s = uid('م'); await add(s, [`single,${code}-A,${D} 13:05:22,,${code},`]);
+    const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('orders'); ws.addRow([...TEMPLATE_COLUMNS]); ws.addRow(['single', `${code}-A`, new Date(`${D}T13:05:22Z`), '', code, '']); ws.addRow(['single', `${code}-B`, new Date(`${D}T14:00:00Z`), '', code, '']);
+    const id = await preview(s, [], { fileName: 'x.xlsx', buf: Buffer.from(await wb.xlsx.writeBuffer()) });
+    expect(await batch(id)).toMatchObject({ validRows: 1, errorRows: 0, conflictRows: 1 });
+    await commit(id, true); expect(await orders(v)).toMatchObject({ matched: 2, rejectedRows: 0 });
+  });
+  it('وقت يختلف بالثواني فقط: الرسالة تُظهر الفرق', async () => {
+    const { code } = await open(), s = uid('م'); await add(s, [`single,${code}-A,${D} 13:05:22,,${code},`]);
+    const e = (await notes(await preview(s, [`single,${code}-A,${D} 13:05:40,,${code},`]))).errors[0]; expect(e.en).toContain('13:05:22'); expect(e.en).toContain('13:05:40');
+  });
+  it('ملف حلّت محله قيم دفعة أخرى يُرفع ثانية ليسترجع قيمه، والملف القائم يبقى مرفوضًا', async () => {
+    const { v, code } = await open(), s = uid('م'), A = [`daily,,,${D},${code},14`], B = [`daily,,,${D},${code},17`];
+    await add(s, A); await no(preview(s, A), 'DUPLICATE'); await add(s, B, false, { replaceStored: true });
+    await add(s, A, false, { replaceStored: true }); expect((await orders(v)).matched).toBe(14); await no(preview(s, A), 'DUPLICATE');
+  });
+  it('تقاطع مع مصدر ثانٍ ظهر بعد المعاينة: يُرفض ولو كان للصف تقاطع معروض من قبل', async () => {
+    const { v, code } = await open(), b = uid('ب'), c = uid('ج'), w = await owner(); await add(b, [`daily,,,${D},${code},14`]);
+    const a = await preview(uid('أ'), [`daily,,,${D},${code},16`]);
+    const late = await previewImport(w, { sourceName: c, periodStart: F, periodEnd: E, fileName: 'c.csv', buf: csv(`daily,,,${D},${code},15`) }); await commitImport(w, late, true, { confirmOtherSource: true });
+    await no(commit(a, true, { confirmOtherSource: true }), 'CONFLICT'); expect((await orders(v)).matched).toBe(29);
+    const t = otherSourceText(otherSourceRows((await batch(await preview(uid('أ'), [`daily,,,${D},${code},13`]))).errors)[0]);
+    for (const x of [b, c, '14', '15']) { expect(t.ar).toContain(x); expect(t.en).toContain(x); }
+  });
+  it('استبدال طلب قديم خُزّن بأحرف مختلطة خارج فترة التقرير', async () => {
+    const { v, code } = await open(), s = uid('م'), ref = `${code}-aBx`, old = await add(s, [`single,${code}-T,2025-03-02 10:00,,${code},`]);
+    await prisma.orderRow.updateMany({ where: { importId: old }, data: { orderRef: ref } });
+    const id = await preview(s, [`single,${ref},${D} 11:00,,${code},`], { periodStart: D }); expect(await batch(id)).toMatchObject({ errorRows: 1, validRows: 0 });
+    await commit(id, false, { replaceStored: true }); expect((await orders(v)).matched).toBe(1);
+  });
+  it('200 ألف طلب مخزن وملف بعشرين ألف صف: معاينة واعتماد في ثوانٍ، والمكرر يُكشف', async () => {
+    const c = await prisma.company.create({ data: { name: uid('شركة'), nameEn: 'big', isDemo: false } });
+    const [role, drv] = await Promise.all([['OWNER', 'مالك'], ['DRIVER', 'مندوب']].map(([kind, nameAr]) => prisma.role.create({ data: { companyId: c.id, nameAr, nameEn: kind, kind, permissions: '[]' } })));
+    const u = await prisma.user.create({ data: { companyId: c.id, roleId: role.id, name: 'مالك', phone: uid('t'), passwordHash: 'x' } }), w = (await loadCtx(u.id))!;
+    await prisma.user.create({ data: { companyId: c.id, roleId: drv.id, name: 'م', phone: uid('t'), passwordHash: 'x', driverCode: uid('BIG-').toUpperCase() } });
+    const code = (await prisma.user.findFirstOrThrow({ where: { companyId: c.id, driverCode: { not: null } } })).driverCode!;
+    const im = await prisma.orderImport.create({ data: { companyId: c.id, sourceName: 'كبير', fileName: 'x', fileHash: uid('h'), periodStart: '2024-01-01', periodEnd: '2024-12-31', status: 'COMMITTED', totalRows: 200_000, validRows: 200_000, errorRows: 0, conflictRows: 0, errors: '{"errors":[],"conflicts":[]}', createdById: u.id } });
+    await prisma.$executeRawUnsafe(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200000) INSERT INTO "OrderRow" ("companyId","importId","kind","sourceName","orderRef","orderAt","day","driverCode","count","committed") SELECT ${c.id}, ${im.id}, 'SINGLE', 'كبير', 'ORD-' || i, 1720000000000, '2024-07-03', '${code}', 1, 1 FROM n`);
+    const rows = Array.from({ length: 20_000 }, (_, i) => `single,ORD-${199_991 + i},${D} 10:00,,${code},`);
+    const t0 = Date.now(), id = await previewImport(w, { sourceName: 'كبير', periodStart: F, periodEnd: E, fileName: 'big.csv', buf: csv(...rows) }), t1 = Date.now();
+    expect(await batch(id)).toMatchObject({ validRows: 19_990, errorRows: 10 });
+    await commitImport(w, id, true); const t2 = Date.now(); console.log(`استيراد 20 ألف فوق 200 ألف: معاينة ${t1 - t0}ms، اعتماد ${t2 - t1}ms`);
+    expect(t1 - t0).toBeLessThan(20_000); expect(t2 - t1).toBeLessThan(20_000);
+  }, 120_000);
+});
+
 describe('استيراد المناديب بين الشركات', () => {
   async function stranger() {
     const co = await prisma.company.create({ data: { name: uid('شركة أخرى '), nameEn: 'Other' } }), role = await prisma.role.create({ data: { companyId: co.id, key: 'driver', nameAr: 'مندوب', nameEn: 'Driver', kind: 'DRIVER', permissions: '[]' } });
@@ -276,6 +338,11 @@ describe('استيراد المناديب بين الشركات', () => {
     return { phone, user: await prisma.user.create({ data: { companyId: co.id, roleId: role.id, name: 'غريب', phone, driverCode: 'X-1', passwordHash: 'x' } }) };
   }
   const up = async (rows: string[]) => { const id = await previewSetup(await ops(), { kind: 'DRIVERS', fileName: 'd.csv', buf: Buffer.from(['driver_code,name,phone', ...rows].join('\n')) }); return { id, b: await prisma.setupImport.findUniqueOrThrow({ where: { id } }) }; };
+  it('رقم المندوب بأرقام عربية يُحفظ لاتينيًا كما تكتبه تقارير الطلبات', async () => {
+    const { b } = await up(['Q-٩٠٧١,مندوب,٠٥٦١١٢٢٣٣٤']);
+    expect(b).toMatchObject({ validRows: 1, errorRows: 0 });
+    await commitSetup(await ops(), b.id, false); expect(await prisma.user.count({ where: { driverCode: 'Q-9071', phone: '0561122334' } })).toBe(1);
+  });
   it('رقم مسجل في شركة أخرى يُرفض برسالة محايدة، ورقم حساب في الشركة نفسها يُذكر', async () => {
     const other = await stranger(), mine = await freshDriver(), { b } = await up([`${uid('Q-').slice(0, 20)},مندوب,${other.phone}`, `${uid('Q-').slice(0, 20)},مندوب,${mine.user.phone}`]);
     const [x, y] = JSON.parse(b.issues) as { ar: string; en: string; type: string }[];

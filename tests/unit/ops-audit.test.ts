@@ -3,13 +3,13 @@
  * كل قاعدة هنا مؤقتة داخل .tmp/ops-audit، وكل سكربت يُشغَّل بمسارات صريحة، فلا تُلمس قاعدة التشغيل ولا مرفقاتها.
  */
 import { execFile, execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { GUARD_INDEXES, applyGuardIndexes, assertGuardIndexes, bootCheck, checkEnv, checkRuntime, guardProblems, migrationState, runningServer, serverMarkerFile, sqliteFile } from '@/lib/env-check';
 import { backup, prune } from '../../scripts/backup';
-import { assertNotInUse, inspectDb, lockState, openDb, readManifest, sha256File, spaceShort, swapIn } from '../../scripts/_ops';
+import { assertNotInUse, inspectDb, lockState, openDb, readManifest, relocate, sha256File, spaceShort, swapIn } from '../../scripts/_ops';
 import { runSeed } from '../../scripts/seed';
 
 vi.setConfig({ testTimeout: 600_000, hookTimeout: 600_000 });
@@ -38,6 +38,43 @@ const script = (w: World, file: string, args: string[] = [], env: Record<string,
 const q = async <T,>(file: string, fn: (db: PrismaClient) => Promise<T>) => { const db = openDb(file); try { return await fn(db); } finally { await db.$disconnect(); } };
 /** كل ما في مجلد القاعدة عدا النسخ، للتأكد أنه لم يبقَ أثر ولم يتغير شيء */
 const snapshot = (w: World) => JSON.stringify({ top: readdirSync(w.dir).filter((f) => f !== 'backups').sort(), db: existsSync(w.db) ? sha256File(w.db) : null, files: readdirSync(w.storage).sort().map((f) => f + sha256File(path.join(w.storage, f))) });
+
+const MIGRATIONS = readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort();
+/** ينشئ قاعدة بأول count من الترحيلات فقط، كما كانت في إصدار سابق */
+const deployFirst = (w: World, count: number) => {
+  const dir = path.join(w.dir, `schema-${count}`);
+  for (const m of MIGRATIONS.slice(0, count)) cpSync(path.join('prisma/migrations', m), path.join(dir, 'migrations', m), { recursive: true });
+  cpSync('prisma/migrations/migration_lock.toml', path.join(dir, 'migrations/migration_lock.toml'));
+  cpSync('prisma/schema.prisma', path.join(dir, 'schema.prisma'));
+  execFileSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--schema', path.join(dir, 'schema.prisma')], { env: { ...process.env, ...w.env }, stdio: 'pipe' });
+  rmSync(dir, { recursive: true });
+};
+const columns = async (db: PrismaClient, table: string, schema = 'main') => (await db.$queryRawUnsafe<{ name: string }[]>(`SELECT name FROM pragma_table_info('${table}', '${schema}')`)).map((c) => c.name);
+const tablesOf = async (db: PrismaClient) => (await db.$queryRawUnsafe<{ name: string }[]>(`SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE '!_prisma%' ESCAPE '!' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name`)).map((t) => t.name);
+/** قاعدة بمخطط إصدار سابق، فيها صفوف العينة كلها (الأعمدة الموجودة وقتها فقط) وملفات مرفقاتها */
+async function olderWorld(count: number): Promise<World> {
+  const w = world(null);
+  deployFirst(w, count);
+  await q(w.db, async (db) => {
+    await db.$executeRawUnsafe(`ATTACH '${template.replace(/\\/g, '/')}' AS src`);
+    await db.$queryRawUnsafe('PRAGMA foreign_keys = OFF');
+    for (const t of await tablesOf(db)) {
+      const now = await columns(db, t, 'src'), cols = (await columns(db, t)).filter((c) => now.includes(c)).map((c) => `"${c}"`).join(',');
+      await db.$executeRawUnsafe(`INSERT INTO main."${t}" (${cols}) SELECT ${cols} FROM src."${t}"`);
+    }
+  });
+  for (const k of keys) writeFileSync(path.join(w.storage, k), `file ${k}`);
+  return w;
+}
+/** كل صف في كل جدول، بأعمدة محددة: يثبت أن الصفوف بقيت بقيمها لا بعددها فقط */
+const dump = (file: string, shape?: Record<string, string[]>) => q(file, async (db) => {
+  const out: Record<string, { cols: string[]; rows: string[] }> = {};
+  for (const t of shape ? Object.keys(shape) : await tablesOf(db)) {
+    const cols = shape?.[t] ?? await columns(db, t);
+    out[t] = { cols, rows: (await db.$queryRawUnsafe<{ r: string }[]>(`SELECT ${cols.map((c) => `quote("${c}")`).join(` || ',' || `)} AS r FROM "${t}" ORDER BY rowid`)).map((x) => x.r) };
+  }
+  return out;
+});
 
 beforeAll(async () => {
   mkdirSync(ROOT, { recursive: true });
@@ -100,6 +137,24 @@ describe('فحص الإقلاع (no-schema-check-at-start)', () => {
   });
 });
 
+describe('تبديل انقطع في منتصفه', () => {
+  it('القاعدة نُحّيت ولم توضع الجديدة: الرسالة تدل على الاسترجاع، لا على إنشاء قاعدة تجريبية مكانها', async () => {
+    const w = world(); renameSync(w.db, `${w.db}.replaced-1`); writeFileSync(`${w.db}.replaced-1-wal`, 'w');
+    const [e] = (await checkRuntime(w.env)).errors;
+    expect(e.en).toContain('.replaced-1'); expect(e.en).toContain('npm run restore'); expect(e.en + e.ar).not.toContain('setup'); expect(e.en).not.toContain('replaced-1-wal');
+  });
+  it('المرفقات نُحّيت ومجلدها فارغ أو غائب: خطأ يمنع التشغيل، ولا يُنشأ مجلد فارغ مكانها', async () => {
+    const w = world(); renameSync(w.storage, `${w.storage}.replaced-1`);
+    expect((await checkRuntime(w.env)).errors.some((e) => e.en.includes('interrupted restore'))).toBe(true); expect(existsSync(w.storage)).toBe(false);
+    mkdirSync(w.storage); expect((await checkRuntime(w.env)).errors.some((e) => e.en.includes('interrupted restore'))).toBe(true);
+    renameSync(`${w.storage}.replaced-1`, path.join(w.storage, 'x')); expect((await checkRuntime(w.env)).errors).toEqual([]);
+  });
+  it('علامة الخادم تُكتب حتى مع BOOT_CHECK=off', async () => {
+    const w = world(); await bootCheck({ ...w.env, NODE_ENV: 'production', BOOT_CHECK: 'off' });
+    expect(existsSync(`${w.db}.server-pid`)).toBe(true);
+  });
+});
+
 describe('فهارس الضمان (partial-indexes-outside-schema)', () => {
   it('الترحيلات تنشئها كلها بالتعريف نفسه، وكل فهرس ux_ معرّف في المصدر الواحد', async () => {
     await q(SRC, async (db) => {
@@ -125,14 +180,42 @@ describe('فهارس الضمان (partial-indexes-outside-schema)', () => {
 });
 
 describe('الترحيل (migrations-not-atomic)', () => {
-  /** ينشئ قاعدة بأول count من الترحيلات فقط، كما كانت في إصدار سابق */
-  const deployFirst = (w: World, count: number) => {
-    const dir = path.join(w.dir, `schema-${count}`), names = readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort().slice(0, count);
-    for (const m of names) cpSync(path.join('prisma/migrations', m), path.join(dir, 'migrations', m), { recursive: true });
-    cpSync('prisma/migrations/migration_lock.toml', path.join(dir, 'migrations/migration_lock.toml'));
-    cpSync('prisma/schema.prisma', path.join(dir, 'schema.prisma'));
-    execFileSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--schema', path.join(dir, 'schema.prisma')], { env: { ...process.env, ...w.env }, stdio: 'pipe' });
-  };
+  it.each(['scripts/migrate.ts', 'prisma migrate deploy'])('ترحيلا 25 ديسمبر على قاعدة أقدم فيها بيانات: كل صف يبقى بقيمه وكل فهرس ux_ يبقى (%s)', async (how) => {
+    const first = MIGRATIONS.indexOf('20261225090000_revoked_sessions');
+    expect(MIGRATIONS.slice(first, first + 2)).toEqual(['20261225090000_revoked_sessions', '20261225130000_audit_guards']);
+    const w = await olderWorld(first), before = await dump(w.db);
+    expect((await q(w.db, (db) => migrationState(db))).pending).toEqual(MIGRATIONS.slice(first));
+    expect(before.Expense.cols).not.toContain('rev');
+    for (const t of ['Company', 'User', 'Vehicle', 'Custody', 'Issue', 'Expense', 'OdometerReading', 'VehicleDocument', 'OrderRow', 'Attachment']) expect(before[t].rows.length, t).toBeGreaterThan(0);
+    if (how === 'scripts/migrate.ts') { const r = await script(w, 'migrate.ts'); expect(r.code, r.out).toBe(0); }
+    else execFileSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy'], { env: { ...process.env, ...w.env }, stdio: 'pipe' });
+    expect(await dump(w.db, Object.fromEntries(Object.entries(before).map(([t, d]) => [t, d.cols])))).toEqual(before);
+    await q(w.db, async (db) => {
+      expect((await migrationState(db)).pending).toEqual([]);
+      expect(await guardProblems(db)).toEqual([]);
+      expect(await db.expense.count({ where: { rev: { not: 0 } } })).toBe(0);
+      expect(await db.issue.count({ where: { clientKey: { not: null } } })).toBe(0);
+      expect(await db.revokedSession.count()).toBe(0);
+    });
+    expect(await checkRuntime(w.env)).toEqual({ errors: [], warnings: [] });
+  });
+  it('فهرس ضمان ناقص بلا ترحيل ناقص: الإقلاع يسميه، وسكربت الترحيل يعيده', async () => {
+    const w = world();
+    await q(w.db, (db) => db.$executeRawUnsafe('DROP INDEX "ux_document_current"'));
+    const { errors } = await checkRuntime(w.env);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].en).toMatch(/ux_document_current is missing.*scripts\/migrate\.ts/);
+    const r = await script(w, 'migrate.ts');
+    expect(r.code, r.out).toBe(0);
+    expect(await checkRuntime(w.env)).toEqual({ errors: [], warnings: [] });
+  });
+  it('قاعدة غائبة وبجانبها قاعدة من تبديل انقطع: لا تُنشأ قاعدة فارغة', async () => {
+    const w = world();
+    cpSync(w.db, `${w.db}.replaced-1`); rmSync(w.db);
+    const r = await script(w, 'migrate.ts');
+    expect(r.code).toBe(1); expect(r.out).toContain('app.db.replaced-1');
+    expect(existsSync(w.db)).toBe(false);
+  });
   it('فشل في منتصف ترحيل يترك القاعدة كما كانت، وبعد معالجة السبب يكتمل وتبقى البيانات', async () => {
     const w = world(null);
     deployFirst(w, 1);
@@ -167,7 +250,7 @@ describe('الترحيل (migrations-not-atomic)', () => {
   });
   it('ملفات الترحيل المتعددة الأوامر الجديدة داخل معاملة', () => {
     // القديمة مطبّقة عند العملاء فلا تُعدَّل، ويحميها scripts/migrate.ts
-    for (const m of readdirSync('prisma/migrations').filter((f) => /^\d/.test(f) && f >= '20261225100000')) {
+    for (const m of MIGRATIONS.filter((f) => f >= '20261225100000')) {
       const sql = readFileSync(path.join('prisma/migrations', m, 'migration.sql'), 'utf8').replace(/^\s*--.*$/gm, '').trim();
       expect(sql, m).toMatch(/^BEGIN;[\s\S]*COMMIT;$/);
     }
@@ -198,6 +281,8 @@ describe('النسخ الاحتياطي (backup-full-copy-no-retention)', () => 
   it('قاعدة تالفة: النسخ اليدوي يفشل بلا أثر، ونسخة الأمان تحفظ الملف الخام مع ملفاته الجانبية', async () => {
     const w = world();
     writeFileSync(w.db, Buffer.alloc(8192, 7)); writeFileSync(`${w.db}-journal`, 'j');
+    expect((await checkRuntime(w.env)).errors[0].en).toContain('damaged');
+    expect(await lockState(w.db)).toBe('damaged');
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(backup('manual')).rejects.toThrow('No backup was saved');
     expect(readdirSync(w.backups)).toEqual([]);
@@ -205,6 +290,23 @@ describe('النسخ الاحتياطي (backup-full-copy-no-retention)', () => 
     expect(readManifest(d)!.db.mode).toBe('raw-copy');
     expect(sha256File(path.join(d, 'masar.db'))).toBe(sha256File(w.db));
     expect(existsSync(path.join(d, 'masar.db-journal'))).toBe(true);
+  });
+  it('مرفق يُرفع أثناء نسخ القاعدة يدخل النسخة مع سجله', async () => {
+    const w = world(), a = await q(w.db, (db) => db.attachment.findFirstOrThrow()), { id: _id, ...row } = a, run = backup('manual');
+    // الملف يُكتب قبل سجله كما في withStoredFiles
+    writeFileSync(path.join(w.storage, 'late.pdf'), 'late');
+    await q(w.db, (db) => db.attachment.create({ data: { ...row, storageKey: 'late.pdf' } }));
+    const dir = await run;
+    expect(existsSync(path.join(dir, 'storage/late.pdf'))).toBe(true); // سواء لحق سجله بالنسخة أو لا
+    expect(readManifest(dir)!.storage.missingForAttachments).toBe(0);
+  });
+  it('مجلد النسخ على قرص آخر: يُنقل بالنسخ والمطابقة، ولا يُزال الأصل إن فشل', () => {
+    const w = world(), to = path.join(w.dir, 'far'), exdev = () => { throw Object.assign(new Error('x'), { code: 'EXDEV' }); };
+    relocate(w.storage, to, exdev);
+    expect(existsSync(w.storage)).toBe(false);
+    expect(readFileSync(path.join(to, keys[0]), 'utf8')).toBe(`file ${keys[0]}`);
+    expect(() => relocate(to, path.join(w.dir, 'x'), () => { throw Object.assign(new Error('x'), { code: 'EACCES' }); })).toThrow();
+    expect(readdirSync(to).length).toBe(keys.length);
   });
   it('هامش المساحة', () => { expect(spaceShort(100e6, 100e6)).toBe(true); expect(spaceShort(100e6, 200e6)).toBe(false); });
 });
@@ -237,13 +339,9 @@ describe('الاستعادة (restore-unsafe-nonatomic)', () => {
     expect(runningServer(w.db)).toBeNull();
   });
   it('تعمل والقاعدة الحالية تالفة: تحفظها خامًا، وتُبعد -journal/-wal/-shm معها، وتُرحّل نسخة أقدم', async () => {
-    const w = world();
     // نسخة من إصدار سابق: بلا آخر ترحيل وبلا أحد فهارس الضمان
-    const last = readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort().at(-1)!;
-    expect(last).toBe('20261225130000_audit_guards'); // ترحيل أحدث: حدّث خطوات التراجع أدناه
-    await q(w.db, async (db) => {
-      for (const s of ['DROP INDEX "Issue_companyId_clientKey_key"', 'DROP INDEX "Issue_companyId_updatedAt_idx"', 'DROP INDEX "OdometerReading_byId_at_idx"', 'ALTER TABLE "Issue" DROP COLUMN "clientKey"', 'ALTER TABLE "Expense" DROP COLUMN "rev"', `DELETE FROM "_prisma_migrations" WHERE migration_name = '${last}'`, 'DROP INDEX "ux_import_hash"']) await db.$executeRawUnsafe(s);
-    });
+    const w = await olderWorld(MIGRATIONS.length - 1), last = MIGRATIONS.at(-1)!;
+    await q(w.db, (db) => db.$executeRawUnsafe('DROP INDEX "ux_import_hash"'));
     const old = await inspectDb(w.db), copy = await backup('manual'), damaged = Buffer.alloc(20000, 9);
     writeFileSync(w.db, damaged);
     for (const s of ['-journal', '-wal', '-shm']) writeFileSync(w.db + s, `old${s}`);
@@ -253,7 +351,7 @@ describe('الاستعادة (restore-unsafe-nonatomic)', () => {
     expect(r.out).toContain(last);
     const now = await inspectDb(w.db);
     expect(now.integrity).toBe('ok');
-    expect({ ...now.tables, _prisma_migrations: 0 }).toEqual({ ...old.tables, _prisma_migrations: 0 });
+    expect({ ...now.tables, _prisma_migrations: 0 }).toMatchObject({ ...old.tables, _prisma_migrations: 0 });
     expect(await checkRuntime(w.env)).toEqual({ errors: [], warnings: [] });
     expect(readdirSync(w.dir).sort()).toEqual(['app.db', 'backups', 'storage']);
     const shelf = path.join(w.backups, readdirSync(w.backups).find((d) => d.includes('before-restore'))!);
@@ -261,6 +359,17 @@ describe('الاستعادة (restore-unsafe-nonatomic)', () => {
     expect(readFileSync(path.join(shelf, 'replaced/masar.db')).equals(damaged)).toBe(true);
     for (const s of ['-journal', '-wal', '-shm']) expect(readFileSync(path.join(shelf, `replaced/masar.db${s}`), 'utf8')).toBe(`old${s}`);
     expect(readdirSync(path.join(shelf, 'storage')).length).toBe(keys.length - 1);
+  });
+  it('تعمل والقاعدة الحالية تُفتح لكن صفحاتها تالفة', async () => {
+    const w = world(), copy = await backup('manual'), good = await dump(w.db), raw = readFileSync(w.db);
+    raw.fill(0xaa, 4096 * 3, 4096 * 40);
+    writeFileSync(w.db, raw);
+    const r = await script(w, 'restore.ts', [copy, '--yes']);
+    expect(r.code, r.out).toBe(0);
+    expect(await dump(w.db)).toEqual(good);
+    const shelf = path.join(w.backups, readdirSync(w.backups).find((d) => d.includes('before-restore'))!);
+    expect(readManifest(shelf)!.db.mode).toBe('raw-copy');
+    expect(readFileSync(path.join(shelf, 'masar.db')).equals(raw)).toBe(true);
   });
   it('ترفض نسخة تغيّر ملفها أو نقصت مرفقاتها، ولا تغيّر شيئًا', async () => {
     const w = world(), copy = await backup('manual'), before = snapshot(w);

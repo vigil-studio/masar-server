@@ -70,7 +70,7 @@ export default async function MyCar() {
               <h2>{t('العداد', 'Odometer')}</h2>
               <p className="muted">{last ? <>{t('آخر قراءة', 'Last reading')} <b className="strong">{N.format(last.value)} {t('كم', 'km')}</b> · {fmtTime(last.at, locale)}</> : t('لا قراءة مسجلة بعد.', 'No reading yet.')}</p>
               {stale && <div className="notice warn">{t(`لم يُحدّث العداد منذ أكثر من ${staleDays} أيام. حدّثه الآن.`, `Odometer not updated for over ${staleDays} days. Update it now.`)}</div>}
-              <ActionForm action={driverOdometerAction} submit={t('حفظ القراءة', 'Save reading')} submitClass="btn block" resetOnSuccess>
+              <ActionForm action={driverOdometerAction} submit={t('حفظ القراءة', 'Save reading')} submitClass="btn block">
                 <label className="field"><span>{t('القراءة الجديدة (كم)', 'New reading (km)')}</span><input name="odometer" inputMode="numeric" required aria-label={t('قراءة العداد', 'Odometer reading')} dir="ltr" /></label>
               </ActionForm>
             </section>

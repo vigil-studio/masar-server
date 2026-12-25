@@ -1,3 +1,4 @@
+import { canSeeRent } from '@/lib/perms';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
 import { getT, fmtTime } from '@/lib/i18n';
@@ -18,11 +19,15 @@ function diff(before: string | null, after: string | null) {
     return keys.filter((k) => JSON.stringify(b?.[k]) !== JSON.stringify(a?.[k])).slice(0, 8).map((k) => ({ k, b: b?.[k], a: a?.[k] }));
   } catch { return []; }
 }
+const RENT = ['rentAmount'], MONEY = ['amount', 'net', 'vat', 'total', 'allocations', 'archivedNet'];
+/** السجل يحفظ المبالغ كاملة، وعرضها يتبع صلاحية التكاليف والإيجار نفسها في بقية الصفحات */
+const hide = (v: unknown, keys: string[]): unknown => Array.isArray(v) ? v.map((x) => hide(x, keys)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => !keys.includes(k)).map(([k, x]) => [k, hide(x, keys)])) : v;
 const show = (v: unknown) => (v == null ? '—' : typeof v === 'object' ? JSON.stringify(v).slice(0, 80) : String(v).slice(0, 80));
 
 export default async function Activity({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await staffCtx();
   if (!ctx.perms.has('audit.view')) notFound();
+  const hidden = [...(canSeeRent(ctx.perms) ? [] : RENT), ...(ctx.perms.has('costs.view') ? [] : MONEY)];
   const { t, locale } = await getT();
   const sp = await searchParams;
   const cid = ctx.user.companyId;
@@ -47,7 +52,7 @@ export default async function Activity({ searchParams }: { searchParams: Promise
         {list.length === 0 ? <Empty title={t('لا يوجد نشاط', 'No activity')} /> : <div className="table-wrap"><table>
           <thead><tr><th>{t('الوقت', 'Time')}</th><th>{t('المنفّذ', 'Actor')}</th><th>{t('الإجراء', 'Action')}</th><th>{t('التغييرات', 'Changes')}</th><th>{t('السبب', 'Reason')}</th></tr></thead>
           <tbody>{list.map((a) => {
-            const d = diff(a.before, a.after);
+            const d = diff(a.before, a.after).filter((x) => !hidden.includes(x.k)).map((x) => ({ k: x.k, b: hide(x.b, hidden), a: hide(x.a, hidden) }));
             return (
               <tr key={a.id}>
                 <td className="small nowrap">{fmtTime(a.at, locale)}</td>

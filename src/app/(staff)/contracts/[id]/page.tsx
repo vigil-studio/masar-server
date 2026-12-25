@@ -71,7 +71,7 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
             <section className="card">
               <h2>{t('إعداد سجل إيجار', 'Prepare a rent record')}</h2>
               <p className="tiny muted">{t('يُعدّ بمبلغ وفترة خدمة محددين، ولا يُحسب قبل اعتماد المالك. لا توجد قاعدة تلقائية لحساب جزء من الشهر.', 'Uses a stated amount and service period, and does not count before owner approval. No automatic rule for partial months.')}</p>
-              <ActionForm action={prepareRentAction} submit={t('إعداد وإرسال للاعتماد', 'Prepare and send for approval')} resetOnSuccess>
+              <ActionForm action={prepareRentAction} submit={t('إعداد وإرسال للاعتماد', 'Prepare and send for approval')}>
                 <input type="hidden" name="contractId" value={c.id} />
                 <div className="stack">
                   <select name="vehicleId" required defaultValue="" aria-label={t('السيارة', 'Vehicle')}><option value="" disabled>{t('السيارة', 'Vehicle')}</option>{c.vehicles.map((v) => <option key={v.vehicleId} value={v.vehicleId}>{v.vehicle.code} — {fmtSar(v.rentAmount, locale)}</option>)}</select>

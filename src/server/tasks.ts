@@ -60,7 +60,7 @@ export async function loadTasks(ctx: Ctx, t: TT, locale: 'ar' | 'en'): Promise<T
   }
   if (ctx.kind === 'OWNER') {
     const n = await prisma.fuelTransaction.count({ where: { companyId: cid, conflictState: 'OPEN' } });
-    if (n) out.push({ sev: 'mid', kind: 'conflict', href: '/integrations#conflicts', act: t('مراجعة', 'Review'), text: t('تعارض محتمل بين مزوّدي الوقود', 'Possible conflict between fuel providers') });
+    if (n) out.push({ sev: 'mid', kind: 'conflict', href: '/integrations#conflicts', act: t('مراجعة', 'Review'), text: t('تعارض محتمل في عمليات الوقود', 'Possible conflict in fuel transactions') });
   }
   const kinds = { CONTRACT_END: 'contract', KM_LIMIT: 'km', ODOMETER_STALE: 'odometer', UNUSABLE: 'unusable' } as const;
   const codes = new Map((await prisma.vehicle.findMany({ where: { companyId: cid }, select: { id: true, code: true } })).map((v) => [v.id, v.code]));

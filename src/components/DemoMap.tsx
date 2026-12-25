@@ -44,7 +44,7 @@ export function DemoMap({ points, t, carHref }: { points: P[]; t: Record<string,
         setReady((n) => n + 1);
         timer = setTimeout(() => { if (!cancelled && tileOk === 0) setState((s) => (s === 'loading' ? 'fail' : s)); }, 8000);
       } catch {
-        setState('fail');
+        if (!cancelled) setState('fail');
       }
     })();
     return () => { cancelled = true; if (timer) clearTimeout(timer); inst.current?.map.remove(); inst.current = null; fitted.current = false; };

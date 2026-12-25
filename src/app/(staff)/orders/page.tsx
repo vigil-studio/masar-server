@@ -14,8 +14,8 @@ export default async function Orders() {
   if (!ctx.perms.has('orders.import') && !ctx.perms.has('reports.view')) notFound();
   const { t, locale } = await getT();
   const cid = ctx.user.companyId;
-  const batches = await prisma.orderImport.findMany({ where: { companyId: cid, status: { in: ['COMMITTED', 'PREVIEW'] } }, orderBy: { createdAt: 'desc' }, take: 50 });
-  const users = new Map((await prisma.user.findMany({ where: { companyId: cid } })).map((u) => [u.id, u.name]));
+  const batches = await prisma.orderImport.findMany({ where: { companyId: cid, status: { in: ['COMMITTED', 'PREVIEW'] } }, orderBy: { createdAt: 'desc' }, omit: { errors: true }, take: 50 });
+  const users = new Map((await prisma.user.findMany({ where: { companyId: cid, id: { in: [...new Set(batches.map((b) => b.createdById))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   // المصدر الافتراضي آخر مصدر معتمد للشركة، وهو نفسه بأي لغة للواجهة (اسم يختلف بين اللغتين كان يحسب الطلب نفسه مرتين)
   const sources = ctx.perms.has('orders.import') ? await orderSources(cid) : [];
   const today = todayRiyadh(), m = monthRange(today), yesterday = addDays(today, -1), end = yesterday < m.from ? today : yesterday;

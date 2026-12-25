@@ -6,7 +6,7 @@ import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
 import { isDay } from '@/lib/time';
 import { effectivePerms } from '@/lib/perms';
 import { notifyByPerm, notifyUsers } from './notify';
-import { withStoredFiles, type CheckedFile } from './files';
+import { alreadySaved, sameFiles, withStoredFiles, type CheckedFile } from './files';
 
 const DONE = ['CLOSED', 'CANCELLED'];
 const isClosed = () => new DomainError('البلاغ مغلق.', 'Issue is closed.', 'CLOSED');
@@ -25,9 +25,13 @@ export async function createIssue(ctx: Ctx, input: { vehicleId?: number; type: s
   const cid = ctx.user.companyId;
   // مفتاح النموذج: إعادة الإرسال بعد انقطاع الرد ترجع البلاغ نفسه ولا تنشئ بلاغًا ثانيًا
   const clientKey = input.clientKey ? `${ctx.user.id}:${String(input.clientKey).slice(0, 60)}` : null;
+  const resent = async <T extends { id: number; number: number; type: string; description: string; unusable: boolean }>(x: T) => {
+    if (x.type === input.type && x.description === String(input.description ?? '').trim() && x.unusable === !!input.unusable && (await sameFiles(cid, 'issue', x.id, files))) return x;
+    throw alreadySaved(x.number, 'issue');
+  };
   if (clientKey) {
     const same = await prisma.issue.findUnique({ where: { companyId_clientKey: { companyId: cid, clientKey } } });
-    if (same) return same;
+    if (same) return resent(same);
   }
   let vehicleId: number, custodyId: number | null = null;
   if (ctx.kind === 'DRIVER') {
@@ -68,7 +72,7 @@ export async function createIssue(ctx: Ctx, input: { vehicleId?: number; type: s
   }).catch(async (e: unknown) => {
     // إرسالان في اللحظة نفسها: الفهرس الفريد يردّ الثاني، فنرجع البلاغ الذي حُفظ
     const same = clientKey && (e as { code?: string })?.code === 'P2002' ? await prisma.issue.findUnique({ where: { companyId_clientKey: { companyId: cid, clientKey } } }) : null;
-    if (same) return same;
+    if (same) return resent(same);
     throw e;
   });
 }
@@ -135,7 +139,7 @@ export async function updateIssueDetails(ctx: Ctx, id: number, input: { coverage
   if (expectedAt && !isDay(expectedAt)) throw new DomainError('تاريخ غير صحيح.', 'Invalid date.');
   await prisma.$transaction(async (tx) => {
     if (input.coverage === 'COVERED' && (await tx.expense.count({ where: { issueId: id, status: { not: 'REJECTED' } } }))) {
-      throw new DomainError('يوجد مصروف إصلاح مسجّل على البلاغ. ارفضه أو أعده للمراجعة قبل اعتباره مشمولًا.', 'A repair expense exists on this issue. Reject it before marking as covered.');
+      throw new DomainError('يوجد مصروف إصلاح مسجّل على البلاغ. يجب رفضه قبل اعتبار الإصلاح مشمولًا.', 'A repair expense exists on this issue. Reject it before marking as covered.');
     }
     const r = await tx.issue.updateMany({ where: { id, stageId: issue.stageId }, data: { coverage: input.coverage, repairParty: input.repairParty?.trim() || null, expectedAt } });
     if (r.count !== 1) throw moved();

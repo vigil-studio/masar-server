@@ -79,7 +79,7 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
           {manage && (
             <section className="card">
               <h2>{t('إضافة مستخدم', 'Add user')}</h2>
-              <ActionForm action={createUserAction} submit={t('إنشاء الحساب', 'Create account')} resetOnSuccess tempLabel={tempLabel}>
+              <ActionForm action={createUserAction} submit={t('إنشاء الحساب', 'Create account')} tempLabel={tempLabel}>
                 <div className="stack">
                   <input name="name" placeholder={t('الاسم', 'Name')} aria-label={t('الاسم', 'Name')} required />
                   <input name="phone" placeholder="05XXXXXXXX" aria-label={t('رقم الجوال', 'Mobile number')} inputMode="tel" dir="ltr" required />

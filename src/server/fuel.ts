@@ -43,11 +43,14 @@ export async function syncFuel(ctx: Ctx, until = new Date()) {
   requirePerm(ctx, 'fuel.sync');
   const provider = await activeFuelProviders(ctx.user.companyId);
   if (!provider.length) throw new DomainError('لا يوجد مزوّد وقود مربوط. فعّل الربط من صفحة «الربط» بعد استلام بيانات المزوّد.', 'No fuel provider is connected. Enable one from the Integrations page after receiving the provider details.', 'NOT_CONNECTED');
-  let added = 0, skipped = 0, unknown = 0;
+  let added = 0, skipped = 0, unknown = 0, invalid = 0, conflicts = 0;
   for (const p of provider) {
     const r = await runSync(ctx, p, { now: until });
-    if (r.result === 'FAILED') throw new DomainError(SYNC_ERROR[r.errorCode!]?.ar ?? 'فشلت المزامنة.', SYNC_ERROR[r.errorCode!]?.en ?? 'Sync failed.', r.errorCode ?? 'FAILED');
-    added += r.added; skipped += r.duplicates; unknown += r.unmatched;
+    added += r.added; skipped += r.duplicates; unknown += r.unmatched; invalid += r.invalid; conflicts += r.conflicts;
+    if (r.result === 'FAILED') {
+      const e = SYNC_ERROR[r.errorCode ?? 'INTERNAL'] ?? SYNC_ERROR.INTERNAL;
+      throw new DomainError(e.ar + (added ? ` ما وصل قبل الخطأ محفوظ: ${added} عملية جديدة.` : ''), e.en + (added ? ` What arrived before the error is saved: ${added} new.` : ''), r.errorCode ?? 'FAILED');
+    }
   }
-  return { added, skipped, unknown, today: todayRiyadh() };
+  return { added, skipped, unknown, invalid, conflicts, today: todayRiyadh() };
 }

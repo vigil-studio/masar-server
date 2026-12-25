@@ -1,3 +1,4 @@
+import { orderKey, sourceKey } from '@/lib/order-keys';
 import { maxDay, minDay } from '@/lib/time';
 import { vehiclesOnDay, type CustodySpan } from './matching';
 
@@ -20,13 +21,16 @@ export function parseRejected(json: string): { errors: RejectedRow[]; closed: Cl
  */
 export function rejectedImpact(batches: RejectBatch[], committed: CommittedRow[], idOf: Map<string, number>, spans: Map<number, CustodySpan[]>, from: string, to: string) {
   const refs = new Set<string>(), refsAny = new Set<string>(), total = new Map<string, number>(), rowsOf = new Map<string, { id: number; day: string }[]>();
+  const keys = new Map<string, string>(), key = (name: string) => keys.get(name) ?? keys.set(name, sourceKey(name)).get(name)!;
   // دفعة لاحقة فيها صفوف للمندوب نفسه داخل المدة المقصودة نفسها
   const later = (k: string, id: number, a: string, z: string) => !!rowsOf.get(k)?.some((r) => r.id > id && r.day >= a && r.day <= z);
   for (const r of committed) {
-    if (r.orderRef) { refs.add(`${r.sourceName}|${r.driverCode}|${r.orderRef}`); refsAny.add(`${r.sourceName}|${r.orderRef}`); }
-    const d = `${r.sourceName}|${r.driverCode}|${r.day}`;
+    // المقارنة بالمفتاح الموحّد كما في الاستيراد: «ord-1» و«ORD-1» طلب واحد
+    const src = key(r.sourceName);
+    if (r.orderRef) { const ref = orderKey(r.orderRef); refs.add(`${src}|${r.driverCode}|${ref}`); refsAny.add(`${src}|${ref}`); }
+    const d = `${src}|${r.driverCode}|${r.day}`;
     total.set(d, (total.get(d) ?? 0) + r.count);
-    const k = `${r.sourceName}|${r.driverCode}`;
+    const k = `${src}|${r.driverCode}`;
     (rowsOf.get(k) ?? rowsOf.set(k, []).get(k)!).push({ id: r.importId, day: r.day });
   }
   const perVehicle = new Map<number, number>(), batchIds = new Set<number>();
@@ -41,14 +45,14 @@ export function rejectedImpact(batches: RejectBatch[], committed: CommittedRow[]
     }
     const code = e.code || null, did = code ? idOf.get(code) : undefined;
     if (did === undefined) {
-      if (e.ref && refsAny.has(`${b.sourceName}|${e.ref}`)) continue;
+      if (e.ref && refsAny.has(`${key(b.sourceName)}|${orderKey(e.ref)}`)) continue;
       unattributed++; batchIds.add(b.id);
       continue;
     }
-    const key = `${b.sourceName}|${code}`;
-    const solved = e.ref ? refs.has(`${key}|${e.ref}`)
-      : e.day ? (e.count != null && total.get(`${key}|${e.day}`) === e.count) || later(key, b.id, e.day, e.day)
-        : later(key, b.id, b.periodStart, b.periodEnd);
+    const who = `${key(b.sourceName)}|${code}`;
+    const solved = e.ref ? refs.has(`${who}|${orderKey(e.ref)}`)
+      : e.day ? (e.count != null && total.get(`${who}|${e.day}`) === e.count) || later(who, b.id, e.day, e.day)
+        : later(who, b.id, b.periodStart, b.periodEnd);
     if (solved) continue;
     const s = spans.get(did), a = e.day ?? maxDay(b.periodStart, from), z = e.day ?? minDay(b.periodEnd, to);
     for (const vid of vehiclesOnDay(s, a, z)) perVehicle.set(vid, (perVehicle.get(vid) ?? 0) + 1);

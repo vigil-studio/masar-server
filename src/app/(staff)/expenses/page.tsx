@@ -94,7 +94,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
           <section className="card">
             <h2>{t('تسجيل تسوية', 'Record a settlement')}</h2>
             <p className="tiny muted">{t('تُخصم من التكلفة بعد اعتماد المالك، ولا تعدّل المصروف الأصلي.', 'Deducted after owner approval; the original expense is never changed.')}</p>
-            <ActionForm action={createSettlementAction} submit={t('حفظ', 'Save')} resetOnSuccess>
+            <ActionForm action={createSettlementAction} submit={t('حفظ', 'Save')}>
               <div className="stack">
                 <select name="vehicleId" required defaultValue="" aria-label={t('السيارة', 'Vehicle')}><option value="" disabled>{t('السيارة', 'Vehicle')}</option>{vehicles.map((v) => <option key={v.id} value={v.id}>{v.code} — {v.plate}</option>)}</select>
                 <select name="kind" aria-label={t('النوع', 'Type')}><option value="DISCOUNT">{t('خصم', 'Discount')}</option><option value="REFUND">{t('استرداد', 'Refund')}</option></select>

@@ -5,10 +5,10 @@
 import './_env';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { PrismaClient } from '@prisma/client';
-import { applyGuardIndexes, assertGuardIndexes, runningServer, sqliteFile } from '../src/lib/env-check';
+import { applyGuardIndexes, assertGuardIndexes, notSqlite, runningServer, sqliteFile } from '../src/lib/env-check';
 
 /** خطأ متوقع برسالة للمشغّل بالعربية والإنجليزية. غيره خطأ برمجي يُطبع كاملًا. */
 export class OpsError extends Error {
@@ -23,7 +23,7 @@ export function run(main: () => Promise<void>) {
     process.exit(1);
   });
 }
-export const short = (e: unknown) => String((e as { meta?: { message?: string } })?.meta?.message ?? (e as Error)?.message ?? e).replace(/\s+/g, ' ').trim().slice(0, 300);
+export const short = (e: unknown) => e instanceof OpsError ? e.en : String((e as { meta?: { message?: string } })?.meta?.message ?? (e as Error)?.message ?? e).replace(/\s+/g, ' ').trim().slice(0, 300);
 export const flagValue = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3).trim();
 /** يرفض أي خيار غير معروف: خطأ إملائي في خيار أمان لا يجوز أن يمرّ بصمت. */
 export function checkFlags(known: string[]) {
@@ -46,8 +46,11 @@ export const SIDECARS = ['-journal', '-wal', '-shm'];
 export const mb = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MB`;
 
 // ---- القاعدة
-/** اتصال واحد بملف محدد. لا يُستدعى على ملف غير موجود: Prisma ينشئه فارغًا. */
-export const openDb = (file: string) => new PrismaClient({ datasources: { db: { url: `file:${file.replace(/\\/g, '/')}?connection_limit=1` } } });
+/** اتصال واحد بملف محدد. لا يُستدعى على ملف غير موجود: Prisma ينشئه فارغًا. وملف تالف البداية لا يُفتح: فتحه يحذف ملفاته الجانبية. */
+export function openDb(file: string) {
+  if (notSqlite(file)) throw new OpsError(`الملف تالف وليس قاعدة SQLite: ${file}`, `The file is damaged and is not a SQLite database: ${file}`);
+  return new PrismaClient({ datasources: { db: { url: `file:${file.replace(/\\/g, '/')}?connection_limit=1` } } });
+}
 const sqliteCode = (e: unknown) => String((e as { meta?: { code?: unknown } })?.meta?.code ?? '');
 
 export type DbInfo = { integrity: string; fk: number; tables: Record<string, number>; keys: string[] };
@@ -72,6 +75,7 @@ export const missingFiles = (keys: string[], storage: string) => keys.filter((k)
  */
 export async function lockState(file: string): Promise<'free' | 'busy' | 'damaged'> {
   if (!existsSync(file)) return 'free';
+  if (notSqlite(file)) return 'damaged';
   const db = openDb(file);
   try {
     await db.$queryRawUnsafe('PRAGMA busy_timeout = 0');
@@ -127,6 +131,22 @@ export function rename(from: string, to: string) {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
     }
   }
+}
+
+const digest = (p: string) => (statSync(p).isDirectory()
+  ? readdirSync(p, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)).map((f) => `${path.relative(p, f)} ${sha256File(f)}`).sort().join('\n')
+  : sha256File(p));
+/** نقل ملف أو مجلد. BACKUP_DIR على قرص آخر لا تصله إعادة التسمية (EXDEV)، فيُنسخ ويُطابق ملفًا ملفًا، ولا يُزال الأصل إلا بعد المطابقة. */
+export function relocate(from: string, to: string, move: (a: string, b: string) => void = rename) {
+  try { return move(from, to); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e; }
+  if (spaceShort(statSync(from).isDirectory() ? dirStats(from).bytes : statSync(from).size, freeBytes(path.dirname(to)))) throw new Error('not enough free space');
+  const part = `${to}.copying`;
+  try {
+    cpSync(from, part, { recursive: true });
+    if (digest(from) !== digest(part)) throw new Error('copy differs from the original');
+    rename(part, to);
+  } catch (e) { rmSync(part, { recursive: true, force: true }); throw e; }
+  rmSync(from, { recursive: true, force: true });
 }
 
 // ---- الترحيل
@@ -199,7 +219,7 @@ export function shelve(r: Replaced, shelf: string): void {
     ...r.sidecars.map((f) => ({ from: f, to: path.join(shelf, 'replaced', `masar.db${SIDECARS.find((s) => f.endsWith(s))}`) })),
   ];
   for (const { from, to } of items) {
-    try { mkdirSync(path.dirname(to), { recursive: true }); rename(from, to); } catch { left.push(from); }
+    try { mkdirSync(path.dirname(to), { recursive: true }); relocate(from, to); } catch { left.push(from); }
   }
   const m = readManifest(shelf);
   if (m && r.storage && !left.includes(r.storage)) writeFileSync(path.join(shelf, 'manifest.json'), JSON.stringify({ ...m, storage: { ...m.storage, included: true, ...dirStats(path.join(shelf, 'storage')), movedFromLive: true } }, null, 2), 'utf8');

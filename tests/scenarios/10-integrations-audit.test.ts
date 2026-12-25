@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { prisma } from '@/lib/db';
 import { loadCtx, type Ctx } from '@/lib/auth';
 import { MAX_AMOUNT } from '@/lib/money';
+import { decideExpense, reopenFuel } from '@/server/expenses';
 import { clearCredentials, loadCredentials, saveCredentials } from '@/server/integrations/credentials';
 import { keepRecordLabel } from '@/server/integrations/conflict-label';
 import { retryAfter } from '@/server/integrations/http';
@@ -241,6 +242,65 @@ describe('تعارض داخل المصدر نفسه', () => {
   });
 });
 
+describe('حسم التعارض: عملية واحدة تُحسب مرة واحدة، لا صفرًا ولا مرتين', () => {
+  const at = new Date(Date.now() - 5 * 3600_000);
+  const ver = (amount: number) => item({ externalId: uid('h'), at, amount, quantityMl: null });
+  /** سيارة مربوطة ومزوّد بلا أرقام عمليات. push: مزامنة تجلب نسخة جديدة وتعيد سجلها */
+  async function bed() {
+    const { id, w, v } = await real(); let next: FuelItem[] = [];
+    const a = fuel(async () => next, { provider: 'PETROAPP', syntheticIds: true }); await on(w, a); await mapVehicle(w, 'PETROAPP', v.id, '7');
+    const push = async (...items: FuelItem[]) => { next = items; await runSync(w, 'PETROAPP', { adapter: a, sleep }); return prisma.fuelTransaction.findMany({ where: { companyId: id, externalId: { in: items.map((i) => i.externalId) } }, orderBy: { id: 'asc' } }); };
+    const row = (x: { id: number }) => prisma.fuelTransaction.findUniqueOrThrow({ where: { id: x.id }, include: { expense: true } });
+    const live = async () => (await prisma.expense.findMany({ where: { companyId: id, status: { not: 'REJECTED' } } })).map((e) => e.total);
+    return { w, push, row, live };
+  }
+  it('إبقاء سجل رُفض مصروفه من قبل يُمنع من الجهتين، ولا يتغير شيء، وإبقاء الآخر يعمل', async () => {
+    for (const from of [0, 1]) {
+      const { w, push, row, live } = await bed(), pair = await push(ver(10000), ver(12000)), [x, y] = pair;
+      await decideExpense(w, x.expenseId!, false, 'رُفض بالخطأ');
+      const e = await no(resolveConflict(w, pair[from].id, 'SAME', x.id), 'KEEP_REJECTED'); expect(e.ar).toContain('أبقِ السجل الآخر');
+      expect([(await row(x)).conflictState, (await row(y)).conflictState]).toEqual(['OPEN', 'OPEN']); expect(await live()).toEqual([12000]);
+      await resolveConflict(w, pair[from].id, 'SAME', y.id);
+      expect(await live()).toEqual([12000]); expect((await row(x)).conflictState).toBe('SAME');
+    }
+  });
+  it('أو يُعاد فتح المرفوض أولًا ثم يُبقى هو', async () => {
+    const { w, push, live } = await bed(), [x] = await push(ver(10000), ver(12000));
+    await decideExpense(w, x.expenseId!, false, 'رُفض بالخطأ'); await reopenFuel(w, x.expenseId!, 'هو الصحيح');
+    await resolveConflict(w, x.id, 'SAME', x.id);
+    expect(await live()).toEqual([10000]);
+  });
+  it('مصروفان رفضهما المالك معًا: التعارض يُحسم ولا يُحبس، ويُعاد فتح واحد فقط', async () => {
+    const { w, push, live } = await bed(), [x, y] = await push(ver(10000), ver(12000));
+    for (const t of [x, y]) await decideExpense(w, t.expenseId!, false, 'ليست لنا');
+    await resolveConflict(w, x.id, 'SAME', x.id); expect(await live()).toEqual([]);
+    await reopenFuel(w, x.expenseId!, 'لنا فعلًا'); await no(reopenFuel(w, y.expenseId!, 'لنا فعلًا'), 'DUPLICATE');
+    expect(await live()).toEqual([10000]);
+  });
+  it('ثلاث نسخ: استبعاد نسخة ينقل تعارضها المفتوح للباقية، ولا تُحسب إلا واحدة', async () => {
+    const { w, push, row, live } = await bed(), [x] = await push(ver(10000)), [y] = await push(ver(12000)), [z] = await push(ver(14000));
+    expect((await row(z)).conflictWithId).toBe(x.id);
+    await resolveConflict(w, y.id, 'SAME', y.id);
+    expect(await row(x)).toMatchObject({ conflictState: 'SAME', conflictWithId: y.id }); expect(await row(z)).toMatchObject({ conflictState: 'OPEN', conflictWithId: y.id });
+    await no(reopenFuel(w, x.expenseId!, 'محاولة'), 'DUPLICATE');
+    await resolveConflict(w, z.id, 'SAME', z.id);
+    expect(await live()).toEqual([14000]);
+    for (const t of [x, y]) await no(reopenFuel(w, t.expenseId!, 'محاولة'), 'DUPLICATE');
+  });
+  it('نسخة تصل بعد الحسم تُقارن بالسجل القائم، لا بالمستبعد', async () => {
+    const { w, push, row } = await bed(), [x, y] = await push(ver(10000), ver(12000));
+    await resolveConflict(w, x.id, 'SAME', y.id);
+    const [z] = await push(ver(14000));
+    expect(await row(z)).toMatchObject({ conflictState: 'OPEN', conflictWithId: y.id });
+  });
+  it('استبعاد معتمد يُمنع ولا يتغير شيء', async () => {
+    const { w, push, row, live } = await bed(), [x] = await push(ver(10000));
+    await decideExpense(w, x.expenseId!, true); const [y] = await push(ver(12000));
+    await no(resolveConflict(w, y.id, 'SAME', y.id), 'APPROVED');
+    expect([(await row(x)).conflictState, (await row(y)).conflictState]).toEqual(['OPEN', 'OPEN']); expect((await live()).sort()).toEqual([10000, 12000]);
+  });
+});
+
 describe('قفل المزامنة وسجلها', () => {
   const running = (companyId: number) => prisma.syncRun.create({ data: { companyId, provider: 'WAIE', trigger: 'MANUAL', result: 'RUNNING' } });
   const result = async (id: number) => (await prisma.syncRun.findUniqueOrThrow({ where: { id } })).result;
@@ -296,6 +356,43 @@ describe('قفل المزامنة وسجلها', () => {
     await prisma.providerLink.update({ where: { id: l.id }, data: { cursor: TODAY } });
     expect((await runSync(w, 'WAIE', { adapter: a, sleep })).errorCode).toBe('BAD_RESPONSE');
     expect((await link(l.id)).cursor).toBe(TODAY);
+  });
+});
+
+describe('نسخ متعددة تصل معًا', () => {
+  const synth = (items: () => FuelItem[]) => fuel(async () => items(), { provider: 'PETROAPP', syntheticIds: true });
+  const all = (companyId: number) => prisma.fuelTransaction.findMany({ where: { companyId }, include: { expense: true }, orderBy: { id: 'asc' } });
+  const three = () => { const at = new Date(Date.now() - 5 * 3600_000); return [10000, 12000, 14000].map((amount) => item({ at, amount })); };
+  /** يحسم المالك كل المفتوح ويُبقي أول نسخة قائمة، ثم يعتمد كل ما بقي معلّقًا */
+  const settle = async (w: Ctx, cid: number) => {
+    for (let k = 0; k < 5; k++) { const o = (await all(cid)).find((r) => r.conflictState === 'OPEN'); if (!o) break; await resolveConflict(w, o.id, 'SAME', o.conflictWithId!); }
+    for (const r of await all(cid)) if (r.expense?.status === 'PENDING') await decideExpense(w, r.expenseId!, true);
+    return (await all(cid)).filter((r) => r.expense?.status === 'APPROVED').length;
+  };
+  it('ثلاث نسخ في مزامنة واحدة: كلها تُنبّه، ولا تُعتمد إلا واحدة', async () => {
+    const { id, w, v } = await real(), a = synth(three); await on(w, a); await mapVehicle(w, 'PETROAPP', v.id, '7');
+    expect(await runSync(w, 'PETROAPP', { adapter: a, sleep })).toMatchObject({ added: 3, conflicts: 2 });
+    expect((await all(id)).map((r) => r.conflictState)).toEqual(['OPEN', 'OPEN', 'OPEN']);
+    expect(await settle(w, id)).toBe(1);
+  });
+  it('وصلت قبل ربط السيارة ثم رُبطت: الحكم نفسه', async () => {
+    const { id, w, v } = await real(), a = synth(three); await on(w, a); await runSync(w, 'PETROAPP', { adapter: a, sleep });
+    await mapVehicle(w, 'PETROAPP', v.id, '7');
+    expect((await all(id)).map((r) => r.conflictState)).toEqual(['OPEN', 'OPEN', 'OPEN']); expect(await settle(w, id)).toBe(1);
+  });
+  it('حسمان في اللحظة نفسها على نسخ مترابطة: لا تبقى نسختان تُحسبان', async () => {
+    const { id, w, v } = await real(), a = synth(three); await on(w, a); await mapVehicle(w, 'PETROAPP', v.id, '7'); await runSync(w, 'PETROAPP', { adapter: a, sleep });
+    const [x, y, z] = await all(id); expect(z.conflictWithId).toBe(x.id);
+    await Promise.allSettled([resolveConflict(w, x.id, 'SAME', y.id), resolveConflict(w, z.id, 'SAME', z.id)]);
+    expect(await settle(w, id)).toBe(1);
+  });
+  it('سجل حُكم بأنه مختلف لا يتغير رابطه عند حسم تعارض آخر', async () => {
+    const { id, w, v } = await real(), at = new Date(Date.now() - 5 * 3600_000); let next = [item({ at, amount: 10000 }), item({ at, amount: 12000 })];
+    const a = synth(() => next); await on(w, a); await mapVehicle(w, 'PETROAPP', v.id, '7'); await runSync(w, 'PETROAPP', { adapter: a, sleep });
+    const [x, y] = await all(id); await resolveConflict(w, x.id, 'DIFFERENT');
+    const c = await prisma.fuelTransaction.create({ data: { companyId: id, provider: 'WAIE', externalId: uid('f'), externalVehicleId: '7', vehicleId: v.id, at, amount: 12100, conflictState: 'OPEN', conflictWithId: y.id } });
+    await resolveConflict(w, c.id, 'SAME', c.id);
+    expect(await prisma.fuelTransaction.findUnique({ where: { id: x.id } })).toMatchObject({ conflictState: 'DIFFERENT', conflictWithId: y.id });
   });
 });
 

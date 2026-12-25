@@ -34,9 +34,10 @@ const text = (v: unknown, max: number, ar: string, en: string) => {
 const badPeriod = () => new DomainError('فترة الخدمة غير صحيحة. تأكد من السنة، وأن الفترة لا تتجاوز ثلاث سنوات.', 'Invalid service period. Check the year, and keep it within three years.');
 
 /** تحقق مشترك من التواريخ والمبلغ والضريبة لكل إدخال أو تصحيح */
-function checkAmounts(i: { docDate: string; serviceStart: string; serviceEnd: string; vatMode: VatMode; vatRateBp: number; amount: number }) {
+function checkAmounts(i: { docDate: string; serviceStart: string; serviceEnd: string; vatMode: VatMode; vatRateBp: number; amount: number }, boundedByContract = false) {
   if (!isDay(i.docDate) || i.docDate < '2000-01-01' || i.docDate > '2100-12-31') throw new DomainError('تاريخ المستند غير صحيح.', 'Invalid document date.');
-  if (!isServicePeriod(i.serviceStart, i.serviceEnd)) throw badPeriod();
+  // فترة الإيجار حدّها مدة العقد، وقد تزيد على ثلاث سنوات
+  if (boundedByContract ? !(isDay(i.serviceStart) && isDay(i.serviceEnd) && i.serviceStart <= i.serviceEnd) : !isServicePeriod(i.serviceStart, i.serviceEnd)) throw badPeriod();
   if (!['INCLUSIVE', 'EXCLUSIVE', 'EXEMPT'].includes(i.vatMode)) throw new DomainError('اختر أساس الضريبة.', 'Choose the VAT basis.');
   if (!Number.isInteger(i.vatRateBp) || i.vatRateBp < 0 || i.vatRateBp > 5000) throw new DomainError('نسبة الضريبة غير صحيحة.', 'Invalid VAT rate.');
   if (!Number.isInteger(i.amount) || i.amount <= 0) throw new DomainError('المبلغ مطلوب.', 'Amount is required.');
@@ -49,6 +50,41 @@ function checkAmounts(i: { docDate: string; serviceStart: string; serviceEnd: st
 async function assertOneInvoice(db: Tx, issueId: number, exceptId?: number) {
   const dup = await db.expense.findFirst({ where: { issueId, status: { not: 'REJECTED' }, category: { key: 'repair' }, id: exceptId ? { not: exceptId } : undefined } });
   if (dup) throw new DomainError('يوجد فاتورة مسجلة لهذا البلاغ. صحّحها بدل إضافة أخرى.', 'An invoice already exists for this issue. Correct it instead.');
+}
+
+/**
+ * ربط المصروف ببلاغه أو حادثه: المرحلة والشمول والتقدير المعتمد وفاتورة واحدة للبلاغ.
+ * تُستدعى قبل المعاملة لرسالة مبكرة، وتُعاد داخلها: بلاغ أُلغي أو صار مشمولًا في اللحظة نفسها لا تُسجّل عليه فاتورة.
+ */
+async function linkTo(db: Tx, cid: number, i: { catKey: string | null; vehicleId: number | null; total: number; issueId?: number | null; accidentId?: number | null }, existingId?: number) {
+  let issueId: number | null = null, estimateId: number | null = null, overrun = false;
+  if (i.catKey === 'repair') {
+    if (!i.issueId) throw new DomainError('فاتورة الإصلاح ترتبط ببلاغ.', 'A repair invoice must be linked to an issue.');
+    const issue = await db.issue.findFirst({ where: { id: i.issueId, companyId: cid }, include: { stage: true } });
+    if (!issue) throw new NotFoundError();
+    if (issue.stage.kind === 'CANCELLED' && !existingId) throw new DomainError('البلاغ ملغى، فلا تُسجّل عليه فاتورة.', 'The issue is cancelled: no invoice can be recorded on it.');
+    if (issue.coverage === 'COVERED') throw new DomainError('الإصلاح مشمول بالعقد، فلا يُسجّل تكلفة إضافية على الشركة.', 'Covered by the contract: not recorded as extra cost.');
+    if (i.vehicleId !== issue.vehicleId) throw new DomainError('السيارة لا تطابق البلاغ.', 'Vehicle does not match the issue.');
+    const est = await db.repairEstimate.findFirst({ where: { issueId: issue.id, status: 'APPROVED' }, orderBy: { id: 'desc' } });
+    if (!est) throw new DomainError('لا يوجد تقدير معتمد من المالك لهذا الإصلاح.', 'There is no owner-approved estimate for this repair.');
+    await assertOneInvoice(db, issue.id, existingId);
+    issueId = issue.id; estimateId = est.id; overrun = i.total > est.amount;
+  } else if (i.issueId) {
+    const issue = await db.issue.findFirst({ where: { id: i.issueId, companyId: cid } });
+    if (!issue) throw new NotFoundError();
+    if (i.vehicleId !== issue.vehicleId) throw new DomainError('السيارة لا تطابق البلاغ.', 'Vehicle does not match the issue.');
+    issueId = issue.id;
+  }
+  // إذا كان البلاغ مرتبطًا بحادث فالمصروف يظهر في الحادث عبر بلاغه، فلا نربطه مرة ثانية
+  let accidentId: number | null = null;
+  if (i.accidentId && !issueId) {
+    const acc = await db.accident.findFirst({ where: { id: i.accidentId, companyId: cid } });
+    if (!acc) throw new NotFoundError();
+    if (i.vehicleId !== acc.vehicleId) throw new DomainError('السيارة لا تطابق الحادث.', 'Vehicle does not match the accident.');
+    if (acc.status === 'CLOSED' && !existingId) throw new DomainError('الحادث مغلق. أعد فتحه لإضافة مصروف.', 'The accident is closed. Reopen it to add an expense.', 'CLOSED');
+    accidentId = acc.id;
+  }
+  return { issueId, estimateId, overrun, accidentId };
 }
 
 async function validateInput(ctx: Ctx, i: ExpenseInput, existingId?: number) {
@@ -83,43 +119,18 @@ async function validateInput(ctx: Ctx, i: ExpenseInput, existingId?: number) {
     vehicleId = veh.id;
   }
 
-  let issueId: number | null = null, estimateId: number | null = null, overrun = false;
-  if (cat.key === 'repair') {
-    if (!i.issueId) throw new DomainError('فاتورة الإصلاح ترتبط ببلاغ.', 'A repair invoice must be linked to an issue.');
-    const issue = await prisma.issue.findFirst({ where: { id: i.issueId, companyId: cid }, include: { stage: true } });
-    if (!issue) throw new NotFoundError();
-    if (issue.stage.kind === 'CANCELLED' && !existingId) throw new DomainError('البلاغ ملغى، فلا تُسجّل عليه فاتورة.', 'The issue is cancelled: no invoice can be recorded on it.');
-    if (issue.coverage === 'COVERED') throw new DomainError('الإصلاح مشمول بالعقد، فلا يُسجّل تكلفة إضافية على الشركة.', 'Covered by the contract: not recorded as extra cost.');
-    if (vehicleId !== issue.vehicleId) throw new DomainError('السيارة لا تطابق البلاغ.', 'Vehicle does not match the issue.');
-    const est = await prisma.repairEstimate.findFirst({ where: { issueId: issue.id, status: 'APPROVED' }, orderBy: { id: 'desc' } });
-    if (!est) throw new DomainError('لا يوجد تقدير معتمد من المالك لهذا الإصلاح.', 'There is no owner-approved estimate for this repair.');
-    await assertOneInvoice(prisma, issue.id, existingId);
-    issueId = issue.id; estimateId = est.id; overrun = v.total > est.amount;
-  } else if (i.issueId) {
-    const issue = await prisma.issue.findFirst({ where: { id: i.issueId, companyId: cid } });
-    if (!issue) throw new NotFoundError();
-    if (vehicleId !== issue.vehicleId) throw new DomainError('السيارة لا تطابق البلاغ.', 'Vehicle does not match the issue.');
-    issueId = issue.id;
-  }
-  // إذا كان البلاغ مرتبطًا بحادث فالمصروف يظهر في الحادث عبر بلاغه، فلا نربطه مرة ثانية
-  let accidentId: number | null = null;
-  if (i.accidentId && !issueId) {
-    const acc = await prisma.accident.findFirst({ where: { id: i.accidentId, companyId: cid } });
-    if (!acc) throw new NotFoundError();
-    if (vehicleId !== acc.vehicleId) throw new DomainError('السيارة لا تطابق الحادث.', 'Vehicle does not match the accident.');
-    if (acc.status === 'CLOSED' && !existingId) throw new DomainError('الحادث مغلق. أعد فتحه لإضافة مصروف.', 'The accident is closed. Reopen it to add an expense.', 'CLOSED');
-    accidentId = acc.id;
-  }
-  return { cat, description, v, vehicleId, allocations, issueId, estimateId, overrun, accidentId };
+  const link = await linkTo(prisma, cid, { catKey: cat.key, vehicleId, total: v.total, issueId: i.issueId, accidentId: i.accidentId }, existingId);
+  return { cat, description, v, vehicleId, allocations, ...link };
 }
 
 /** المصروف ومستنده يُحفظان معًا أو لا يُحفظ شيء */
 export async function createExpense(ctx: Ctx, i: ExpenseInput, files: CheckedFile[] = []) {
   requirePerm(ctx, 'expenses.create');
-  const d = await validateInput(ctx, i);
+  const base = await validateInput(ctx, i);
   const cid = ctx.user.companyId;
   return withStoredFiles(ctx, 'expense', files, async (tx, attach) => {
-    if (d.issueId && d.cat.key === 'repair') await assertOneInvoice(tx, d.issueId); // إرسالان معًا لا ينشئان فاتورتين
+    // داخل المعاملة: إرسالان معًا لا ينشئان فاتورتين، والبلاغ قد يتغيّر بعد الفحص الأول
+    const d = { ...base, ...(await linkTo(tx, cid, { catKey: base.cat.key, vehicleId: base.vehicleId, total: base.v.total, issueId: i.issueId, accidentId: i.accidentId })) };
     const e = await tx.expense.create({
       data: {
         companyId: cid, vehicleId: d.vehicleId, categoryId: d.cat.id, description: d.description, source: d.issueId && d.cat.key === 'repair' ? 'ISSUE' : 'MANUAL',
@@ -143,7 +154,7 @@ async function getExpense(ctx: Ctx, id: number) {
   return e;
 }
 
-const changed = () => new DomainError('تغيّر المصروف بعد أن عرضته الصفحة. حدّثها وراجع المبلغ قبل القرار.', 'The expense changed after this page showed it. Refresh and review the amount before deciding.', 'CONFLICT');
+const changed = () => new DomainError('تغيّر المصروف بعد أن عرضته الصفحة. حدّثها وراجع المبلغ ثم أعد المحاولة.', 'The expense changed after this page showed it. Refresh, review the amount and try again.', 'CONFLICT');
 
 /**
  * قرار واحد داخل معاملة: كل ما يُبنى عليه القرار (الحالة، والنسخة، والتجاوز، والتعارض) يُقرأ فيها.
@@ -159,7 +170,7 @@ async function decideIn(tx: Tx, ctx: Ctx, id: number, approve: boolean, note: st
     throw new DomainError('الفاتورة أعلى من التقدير المعتمد. اعتمادها يحتاج موافقة صريحة على الفرق.', 'The invoice exceeds the approved estimate. Approving it needs explicit consent to the difference.', 'OVERRUN');
   }
   if (approve && e.source === 'FUEL_PROVIDER' && (await tx.fuelTransaction.count({ where: { expenseId: id, conflictState: 'OPEN' } }))) {
-    throw new DomainError('هذه العملية قد تكون مكررة بين مزوّدين. احسم التعارض من صفحة الربط قبل الاعتماد.', 'This transaction may be a duplicate across providers. Resolve the conflict on the Integrations page before approving.', 'FUEL_CONFLICT');
+    throw new DomainError('هذه العملية قد تكون مكررة أو معدّلة لدى المزوّد. احسم التعارض من صفحة الربط قبل الاعتماد.', 'This transaction may be a duplicate or an edited copy. Resolve the conflict on the Integrations page before approving.', 'FUEL_CONFLICT');
   }
   if (approve && e.vehicleId == null && e.allocations.reduce((s, x) => s + x.total, 0) !== e.total) throw new DomainError('التوزيع لا يطابق الإجمالي.', 'Allocation does not match total.');
   const r = await tx.expense.updateMany({
@@ -216,8 +227,16 @@ export async function reopenFuel(ctx: Ctx, id: number, reason: string) {
     if (!e) throw new NotFoundError();
     if (e.source !== 'FUEL_PROVIDER' || e.status !== 'REJECTED') throw new DomainError('إعادة الفتح لعملية وقود مرفوضة فقط.', 'Only a rejected fuel transaction can be reopened.');
     if (e.fuelTx?.conflictState === 'SAME') {
-      const twin = await tx.fuelTransaction.findFirst({ where: { companyId: ctx.user.companyId, id: { not: e.fuelTx.id }, OR: [{ id: e.fuelTx.conflictWithId ?? -1 }, { conflictWithId: e.fuelTx.id }] }, include: { expense: { select: { status: true } } } });
-      if (!twin || twin.expense?.status !== 'REJECTED') throw new DomainError('رُفضت لأنها نسخة مكررة من عملية أخرى مسجلة. إعادتها تحسب المبلغ مرتين.', 'It was rejected as a duplicate of another recorded transaction. Reopening it would count the amount twice.', 'DUPLICATE');
+      // العملية نفسها قد تُسجَّل ثلاث مرات أو أكثر، وكل نسخة تشير إلى واحدة فقط: نتبع الروابط في الاتجاهين حتى تكتمل المجموعة
+      const group = new Map<number, string | undefined>([[e.fuelTx.id, undefined]]);
+      let edge = [{ id: e.fuelTx.id, conflictWithId: e.fuelTx.conflictWithId }];
+      while (edge.length) {
+        const next = await tx.fuelTransaction.findMany({ where: { companyId: ctx.user.companyId, id: { notIn: [...group.keys()] }, OR: [{ id: { in: edge.map((f) => f.conflictWithId).filter((n): n is number => n != null) } }, { conflictState: { in: ['SAME', 'OPEN'] }, conflictWithId: { in: edge.map((f) => f.id) } }] }, select: { id: true, conflictState: true, conflictWithId: true, expense: { select: { status: true } } } });
+        for (const f of next) group.set(f.id, f.expense?.status);
+        edge = next.map((f) => ({ id: f.id, conflictWithId: f.conflictState === 'SAME' ? f.conflictWithId : null }));
+      }
+      group.delete(e.fuelTx.id);
+      if (!group.size || [...group.values()].some((st) => st !== 'REJECTED')) throw new DomainError('رُفضت لأنها نسخة مكررة من عملية أخرى مسجلة. إعادتها تحسب المبلغ مرتين.', 'It was rejected as a duplicate of another recorded transaction. Reopening it would count the amount twice.', 'DUPLICATE');
     }
     const r = await tx.expense.updateMany({ where: { id, status: 'REJECTED', rev: e.rev }, data: { status: 'PENDING', rev: { increment: 1 }, decidedById: null, decidedAt: null, reviewNote: null } });
     if (r.count !== 1) throw changed();
@@ -246,7 +265,7 @@ function snapshot(e: Awaited<ReturnType<typeof getExpense>>) {
 
 /** الإيجار والوقود: النوع والسيارة ثابتان، والمبلغ والفترة يُتحقق منهما كأي مصروف، مع حدود العقد أو يوم التعبئة */
 async function validateLocked(e: Awaited<ReturnType<typeof getExpense>>, i: { docDate: string; serviceStart: string; serviceEnd: string; vatMode: VatMode; vatRateBp: number; amount: number }) {
-  const v = checkAmounts(i);
+  const v = checkAmounts(i, e.source === 'CONTRACT' && !!e.contractId);
   if (e.source === 'FUEL_PROVIDER' && i.serviceStart !== i.serviceEnd) throw new DomainError('عملية الوقود ليوم واحد. اكتب اليوم نفسه في البداية والنهاية.', 'A fuel transaction is for one day. Use the same start and end day.');
   if (e.source === 'FUEL_PROVIDER') {
     const tx = await prisma.fuelTransaction.findUnique({ where: { expenseId: e.id }, select: { at: true } });
@@ -260,9 +279,11 @@ async function validateLocked(e: Awaited<ReturnType<typeof getExpense>>, i: { do
 }
 
 /** تصحيح مصروف معلّق أو مُعاد للمراجعة. يعود للاعتماد ويحفظ القيمة السابقة. */
-export async function correctExpense(ctx: Ctx, id: number, i: Omit<ExpenseInput, 'categoryId' | 'hasDocument'> & { reason: string }) {
+export async function correctExpense(ctx: Ctx, id: number, i: Omit<ExpenseInput, 'categoryId' | 'hasDocument'> & { reason: string }, rev?: number | null) {
   requirePerm(ctx, 'expenses.create');
   const e = await getExpense(ctx, id);
+  // النسخة التي عرضتها الصفحة: نموذج قديم لا يكتب فوق تصحيح أحدث منه
+  if (rev != null && rev !== e.rev) throw changed();
   if (!['PENDING', 'RETURNED'].includes(e.status)) throw new DomainError('أعد المصروف للمراجعة أولًا.', 'Return the expense for review first.');
   if (text(i.reason, 500, 'السبب', 'Reason').length < 3) throw new DomainError('اكتب سبب التعديل.', 'Enter the reason for the change.');
   const isLocked = e.category.key === 'rent' || e.category.key === 'fuel';
@@ -274,6 +295,7 @@ export async function correctExpense(ctx: Ctx, id: number, i: Omit<ExpenseInput,
     // النسخة نفسها التي بُني عليها التصحيح: اعتماد أو تصحيح آخر سبقه يوقفه
     const mine = await tx.expense.updateMany({ where: { id, status: e.status, rev: e.rev }, data: { rev: { increment: 1 } } });
     if (mine.count !== 1) throw changed();
+    if (!isLocked) Object.assign(d, await linkTo(tx, ctx.user.companyId, { catKey: e.category.key, vehicleId: d.vehicleId, total: d.v.total, issueId: e.issueId, accidentId: e.accidentId }, id));
     await tx.expenseRevision.create({ data: { expenseId: id, before: snapshot(e), reason: i.reason.trim(), byId: ctx.user.id } });
     await tx.expenseAllocation.deleteMany({ where: { expenseId: id } });
     await tx.expense.update({

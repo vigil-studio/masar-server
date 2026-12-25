@@ -260,7 +260,9 @@ async function flagConflicts(tx: DbTx, cid: number, rows: TxRow[], windowMin: nu
   const mine = rows.filter((r) => r.vehicleId);
   if (!mine.length) return 0;
   const ts = mine.map((r) => r.at.getTime()), pad = windowMin * 60_000;
-  const others = await tx.fuelTransaction.findMany({ where: { companyId: cid, vehicleId: { in: [...new Set(mine.map((r) => r.vehicleId!))] }, at: { gte: new Date(Math.min(...ts) - pad), lte: new Date(Math.max(...ts) + pad) }, ...(sameSource ? {} : { provider: { not: mine[0].provider } }) } });
+  const others = await tx.fuelTransaction.findMany({ where: { companyId: cid, vehicleId: { in: [...new Set(mine.map((r) => r.vehicleId!))] }, at: { gte: new Date(Math.min(...ts) - pad), lte: new Date(Math.max(...ts) + pad) }, ...(sameSource ? {} : { provider: { not: mine[0].provider } }) }, include: { expense: { select: { status: true } } }, orderBy: { id: 'asc' } });
+  // السجل القائم أولًا: مقارنة الجديد بنسخة مرفوضة وترك الأصل الذي يُحسب تُدخل المبلغ مرتين
+  others.sort((x, y) => Number(x.expense?.status === 'REJECTED') - Number(y.expense?.status === 'REJECTED'));
   const byV = new Map<number, typeof others>();
   for (const x of others) byV.set(x.vehicleId!, [...(byV.get(x.vehicleId!) ?? []), x]);
   let n = 0;
@@ -268,10 +270,12 @@ async function flagConflicts(tx: DbTx, cid: number, rows: TxRow[], windowMin: nu
   for (const r of mine) {
     if (done.has(r.id)) continue;
     // بين مزوّدين: تقارب. داخل المصدر نفسه بلا رقم عملية: نفس اللحظة تمامًا بقيم مختلفة = تعديل محتمل.
-    const hit = (byV.get(r.vehicleId!) ?? []).find((x) => x.id !== r.id && !done.has(x.id) && (x.provider !== r.provider ? looksSame(x, r, windowMin) : x.at.getTime() === r.at.getTime()));
+    // نسخة ثالثة من المصدر نفسه لا تجد سجلًا حرًّا: تُربط بنسخة سبق ربطها، وإلا دخلت بلا تنبيه وحُسبت العملية مرتين.
+    const near = byV.get(r.vehicleId!) ?? [], twin = (x: (typeof near)[number]) => x.id !== r.id && x.provider === r.provider && x.at.getTime() === r.at.getTime();
+    const hit = near.find((x) => !done.has(x.id) && (twin(x) || (x.provider !== r.provider && looksSame(x, r, windowMin)))) ?? near.find(twin);
     if (!hit) continue;
     await tx.fuelTransaction.update({ where: { id: r.id }, data: { conflictState: 'OPEN', conflictWithId: hit.id } });
-    if (hit.conflictState === 'NONE') await tx.fuelTransaction.update({ where: { id: hit.id }, data: { conflictState: 'OPEN', conflictWithId: r.id } });
+    if (hit.conflictState === 'NONE' && !done.has(hit.id)) await tx.fuelTransaction.update({ where: { id: hit.id }, data: { conflictState: 'OPEN', conflictWithId: r.id } });
     done.add(r.id).add(hit.id); n++;
   }
   return n;
@@ -342,6 +346,7 @@ export async function unmapVehicle(ctx: Ctx, id: number) {
 /**
  * حسم التعارض قرار مالي للمالك. DIFFERENT: عمليتان مستقلتان، وتبقى كل واحدة بانتظار الاعتماد.
  * SAME: عملية واحدة، فيُرفض مصروف النسخة الثانية مع السبب، ولا يُحذف أي سجل.
+ * النسخة الباقية يجب أن يكون مصروفها قائمًا: إبقاء سجل رُفض مصروفه من قبل يعني ألا تُحسب العملية أبدًا، فيُمنع برسالة واضحة.
  */
 export async function resolveConflict(ctx: Ctx, txId: number, decision: string, keepId?: number, note?: string) {
   requireOwner(ctx);
@@ -353,15 +358,23 @@ export async function resolveConflict(ctx: Ctx, txId: number, decision: string, 
   if (!b) throw new NotFoundError();
   if (decision !== 'SAME' && decision !== 'DIFFERENT') throw new DomainError('اختر القرار.', 'Choose a decision.');
   if (decision === 'SAME' && keepId !== a.id && keepId !== b.id) throw new DomainError('اختر العملية التي تبقى.', 'Choose which transaction to keep.');
-  const drop = decision === 'SAME' ? (keepId === a.id ? b : a) : null;
+  const drop = decision === 'SAME' ? (keepId === a.id ? b : a) : null, keep = drop && (drop.id === a.id ? b : a);
   // سبب الرفض يصف الحالة الفعلية: سجلان من المصدر نفسه (تعديل لدى المزوّد) غير عملية مكررة بين مزوّدين
   const sameSource = a.provider === b.provider;
   const why = sameSource ? 'سجل آخر للعملية نفسها من المصدر ذاته (تعديل لدى المزوّد)' : 'عملية وقود مكررة بين مزوّدين';
   await prisma.$transaction(async (tx) => {
     const data = { conflictState: decision, conflictNote: note?.trim().slice(0, 500) || null, resolvedById: ctx.user.id, resolvedAt: new Date() };
-    const r = await tx.fuelTransaction.updateMany({ where: { id: a.id, conflictState: 'OPEN' }, data });
+    const r = await tx.fuelTransaction.updateMany({ where: { id: a.id, conflictState: 'OPEN', conflictWithId: b.id }, data }); // حسم آخر غيّر طرف التعارض: لا يُبنى القرار على زوج قديم
     if (r.count !== 1) throw new DomainError('تم حسم هذا التعارض.', 'This conflict is already resolved.', 'CONFLICT');
-    if (b.conflictState === 'OPEN' && b.conflictWithId === a.id) await tx.fuelTransaction.update({ where: { id: b.id }, data });
+    await tx.fuelTransaction.updateMany({ where: { id: b.id, conflictState: 'OPEN', conflictWithId: a.id }, data });
+    if (drop && keep) {
+      const statusOf = async (id: number | null) => (id == null ? null : (await tx.expense.findUnique({ where: { id }, select: { status: true } }))?.status ?? null);
+      // إن رُفض المصروفان معًا من قبل فالقرار لا يُسقط شيئًا جديدًا، وأي منهما يُعاد فتحه لاحقًا
+      if ((await statusOf(keep.expenseId)) === 'REJECTED' && (await statusOf(drop.expenseId)) !== 'REJECTED') throw new DomainError('السجل الذي اخترته مصروفه مرفوض، فلن تُحسب العملية أبدًا. أبقِ السجل الآخر، أو أعد فتح المصروف المرفوض أولًا.', 'The expense of the record you chose is rejected, so the transaction would never be counted. Keep the other record, or reopen the rejected expense first.', 'KEEP_REJECTED');
+      // قد يكون للنسخة المستبعدة تعارض مع سجل ثالث: يصير مع النسخة الباقية، وتُختم المستبعدة «مكررة» فلا يُعاد فتحها ولا يُختار إبقاؤها لاحقًا
+      await tx.fuelTransaction.update({ where: { id: drop.id }, data: { ...data, conflictWithId: keep.id } });
+      await tx.fuelTransaction.updateMany({ where: { companyId: cid, conflictWithId: drop.id, conflictState: { in: ['OPEN', 'SAME'] }, id: { not: keep.id } }, data: { conflictWithId: keep.id } });
+    }
     if (drop?.expenseId) {
       const e = await tx.expense.updateMany({ where: { id: drop.expenseId, status: { in: ['PENDING', 'RETURNED'] } }, data: { status: 'REJECTED', reviewNote: why, decidedById: ctx.user.id, decidedAt: new Date() } });
       if (e.count !== 1) {
@@ -369,7 +382,7 @@ export async function resolveConflict(ctx: Ctx, txId: number, decision: string, 
         if (cur.status === 'APPROVED') throw new DomainError('العملية الأخرى معتمدة. أعد مصروفها للمراجعة أولًا أو أبقِها هي.', 'The other transaction is approved. Return its expense for review first, or keep it.', 'APPROVED');
       }
     }
-    await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'fuel.conflict', entity: 'integration', after: { decision, sameSource, transactions: [a.id, b.id], kept: drop ? (drop.id === a.id ? b.id : a.id) : null, droppedExpense: drop?.expenseId ?? null }, reason: note || null });
+    await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'fuel.conflict', entity: 'integration', after: { decision, sameSource, transactions: [a.id, b.id], kept: keep?.id ?? null, droppedExpense: drop?.expenseId ?? null }, reason: note || null });
   });
 }
 

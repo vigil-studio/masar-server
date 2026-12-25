@@ -14,8 +14,9 @@ import { OpsError, assertNotInUse, backupRoot, checkFlags, dbFile, flagValue, in
 /** null: قاعدة فارغة أو تجريبية بالكامل. غير ذلك: سبب الرفض. */
 async function notDemo(file: string): Promise<[string, string] | null> {
   if (!existsSync(file)) return null;
-  const db = openDb(file);
+  let db: ReturnType<typeof openDb> | undefined;
   try {
+    db = openDb(file);
     if (!(await db.$queryRawUnsafe<unknown[]>(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'Company'`)).length) {
       const other = await db.$queryRawUnsafe<unknown[]>(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '!_prisma%' ESCAPE '!' AND name NOT LIKE 'sqlite!_%' ESCAPE '!'`);
       return other.length ? ['القاعدة ليست قاعدة مسار', 'this is not a MASAR database'] : null;
@@ -24,7 +25,7 @@ async function notDemo(file: string): Promise<[string, string] | null> {
     return real ? [`فيها ${real} شركة فعلية (غير تجريبية)`, `it holds ${real} real (non-demo) company(ies)`] : null;
   } catch (e) {
     return [`تعذر التأكد أنها تجريبية (${short(e)})`, `could not confirm that it is a demo database (${short(e)})`];
-  } finally { await db.$disconnect().catch(() => {}); }
+  } finally { await db?.$disconnect().catch(() => {}); }
 }
 
 run(async () => {

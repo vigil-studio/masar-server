@@ -30,7 +30,7 @@ const DateField = ({ name, label, t }: { name: 'issue' | 'expiry'; label: string
 /** نموذج رفع وثيقة. المطلوب: السيارة والنوع والملف فقط. */
 export function DocumentForm({ t, locale, vehicleId, type, vehicles, back, replacing }: { t: TT; locale: Locale; vehicleId?: number; type?: string; vehicles?: { id: number; code: string; plate: string }[]; back?: 'vehicle'; replacing?: boolean }) {
   return (
-    <ActionForm action={uploadDocumentAction} submit={replacing ? t('رفع النسخة الجديدة', 'Upload new version') : t('رفع الوثيقة', 'Upload document')} pending={t('جارٍ الرفع…', 'Uploading…')} submitClass="btn small primary" resetOnSuccess>
+    <ActionForm action={uploadDocumentAction} submit={replacing ? t('رفع النسخة الجديدة', 'Upload new version') : t('رفع الوثيقة', 'Upload document')} pending={t('جارٍ الرفع…', 'Uploading…')} submitClass="btn small primary">
       {back && <input type="hidden" name="back" value={back} />}
       <div className="form-grid">
         {vehicles ? <label className="field"><span>{t('السيارة', 'Vehicle')} *</span><select name="vehicleId" defaultValue={vehicleId ?? ''} required><option value="" disabled>{t('اختر', 'Choose')}</option>{vehicles.map((v) => <option key={v.id} value={v.id}>{v.code} — {v.plate}</option>)}</select></label> : <input type="hidden" name="vehicleId" value={vehicleId} />}

@@ -80,7 +80,7 @@ async function checkDrivers(tx: Tx, cid: number, raw: Raw[]): Promise<Checked<Dr
   const issues: SetupIssue[] = [], ok: { row: number; d: Driver }[] = [];
   const err = (row: number, ar: string, en: string) => issues.push({ row, type: 'error', ar, en });
   for (const { row, v } of raw) {
-    const driverCode = v[0], name = v[1].replace(/\s+/g, ' '), phone = normalizePhone(v[2]);
+    const driverCode = digits(v[0]), name = v[1].replace(/\s+/g, ' '), phone = normalizePhone(v[2]);
     if (!/^[A-Za-z0-9-]{2,20}$/.test(driverCode)) err(row, 'رقم المندوب: من 2 إلى 20 من الحروف الإنجليزية والأرقام والشرطة.', 'Driver ID: 2 to 20 letters, digits or dashes.');
     else if (name.length < 2 || name.length > 80) err(row, 'اسم المندوب مطلوب.', 'Driver name is required.');
     else if (!phone) err(row, 'رقم الجوال غير صحيح. الصيغة: 05XXXXXXXX', 'Invalid mobile number. Format: 05XXXXXXXX');

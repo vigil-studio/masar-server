@@ -9,6 +9,7 @@ import { parsePeriod, todayRiyadh, addDays, dayStart, dayOf } from '@/lib/time';
 import { getSetting } from '@/lib/settings';
 import { lbl, OWNERSHIP, OP_STATUS, CUSTODY_STATUS, READING_SOURCE, SERVICE, ISSUE_TYPE, ACCIDENT_STATUS, DOC_TYPE, DOC_STATUS, STAGE_KIND_TONE, EXP_STATUS, SETTLE_KIND, PRICING, KM_SCOPE, AUDIT_ACTION, ORDERS_STATUS } from '@/lib/labels';
 import { computeCosts } from '@/server/costs';
+import { custodyPhotos } from '@/server/files';
 import { activeContractFor } from '@/server/views';
 import { listAccidents } from '@/server/accidents';
 import { vehicleDocuments } from '@/server/documents';
@@ -20,7 +21,7 @@ import { ArrowLeft, Info } from 'lucide-react';
 import { PLink } from '@/components/PLink';
 import { Period, periodLabel } from '@/components/Period';
 import { ActionForm } from '@/components/ActionForm';
-import { Attachments } from '@/components/Attachments';
+import { Attachments, HandoverPhotos } from '@/components/Attachments';
 import { fmtDuration } from '@/components/CostCard';
 import { setStatusAction, manualReadingAction, correctReadingAction } from '@/app/actions/vehicles';
 
@@ -191,7 +192,7 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
         {tab === 'custody' && (
           <section className="panel-x lst" aria-labelledby="cu-t">
             <PanelHead id="cu-t" title={t('سجل العهد', 'Custody history')}>{ctx.perms.has('custody.manage') && <Link className="btn small" href={`/custody?vehicle=${id}`}>{t('إدارة العهدة', 'Manage custody')}</Link>}</PanelHead>
-            <CustodyTab id={id} locale={locale} t={t} />
+            <CustodyTab ctx={ctx} id={id} locale={locale} t={t} />
           </section>
         )}
         {tab === 'odometer' && (
@@ -203,7 +204,7 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
                   <tr key={r.id} style={r.supersededById ? { opacity: 0.55 } : undefined}>
                     <td className="small">{fmtTime(r.at, locale)}</td>
                     <td className="num">{r.supersededById ? <s>{r.value.toLocaleString('en-US')}</s> : r.value.toLocaleString('en-US')}</td>
-                    <td className="small">{lbl(READING_SOURCE, r.source, locale)}{r.supersededById && <> · <Badge tone="info">{t('مصححة', 'Corrected')}</Badge></>}</td>
+                    <td className="small">{lbl(READING_SOURCE, r.source, locale)}{r.supersededById && <> · <Badge tone="info">{r.supersededById === r.id ? t('ملغاة', 'Voided') : t('مصححة', 'Corrected')}</Badge></>}</td>
                     <td className="small">{r.note ?? ''} <span className="muted tiny">#{r.id}</span></td>
                   </tr>))}</tbody>
               </table></div>
@@ -212,7 +213,7 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
               <div className="stack">
                 <div className="card">
                   <h3>{t('إدخال قراءة', 'Enter reading')}</h3>
-                  <ActionForm action={manualReadingAction} submit={t('حفظ', 'Save')} resetOnSuccess>
+                  <ActionForm action={manualReadingAction} submit={t('حفظ', 'Save')}>
                     <input type="hidden" name="id" value={id} />
                     <div className="stack">
                       <label className="field"><span>{t('القراءة (كم)', 'Reading (km)')}</span><input name="value" inputMode="numeric" required /></label>
@@ -222,7 +223,7 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
                 </div>
                 <div className="card">
                   <h3>{t('تصحيح قراءة خاطئة', 'Correct a wrong reading')}</h3>
-                  <ActionForm action={correctReadingAction} submit={t('تصحيح', 'Correct')} resetOnSuccess>
+                  <ActionForm action={correctReadingAction} submit={t('تصحيح', 'Correct')}>
                     <div className="stack">
                       <label className="field"><span>{t('رقم القراءة (#)', 'Reading no. (#)')}</span><input name="readingId" inputMode="numeric" required /></label>
                       <label className="field"><span>{t('القيمة الصحيحة', 'Correct value')}</span><input name="value" inputMode="numeric" required /></label>
@@ -290,10 +291,11 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
 
 type TT = (a: string, e: string) => string;
 
-async function CustodyTab({ id, locale, t }: { id: number; locale: 'ar' | 'en'; t: TT }) {
+async function CustodyTab({ ctx, id, locale, t }: { ctx: Ctx; id: number; locale: 'ar' | 'en'; t: TT }) {
   const list = await prisma.custody.findMany({ where: { vehicleId: id }, include: { driver: true }, orderBy: { assignedAt: 'desc' }, take: 50 });
   const users = new Map((await prisma.user.findMany({ where: { id: { in: list.flatMap((c) => [c.pickupById, c.endApprovedById].filter(Boolean) as number[]) } } })).map((u) => [u.id, u.name]));
   if (!list.length) return <Empty title={t('لا توجد عهد مسجلة', 'No custody records')} />;
+  const photos = await custodyPhotos(ctx, list);
   // قراءة واحدة تُذكر مناسبتها، والقراءتان بترتيبهما
   const odo = (a: number | null, b: number | null) => {
     const n = (x: number) => x.toLocaleString('en-US');
@@ -305,7 +307,7 @@ async function CustodyTab({ id, locale, t }: { id: number; locale: 'ar' | 'en'; 
       <thead><tr><th>{t('المندوب', 'Driver')}</th><th>{t('الحالة', 'Status')}</th><th>{t('الاستلام', 'Pickup')}</th><th>{t('التسليم', 'Return')}</th><th className="num">{t('العداد', 'Odometer')}</th></tr></thead>
       <tbody>{list.map((c) => (
         <tr key={c.id}>
-          <td className="m-t"><b>{c.driver.name}</b>{c.shiftLabel && <div className="muted tiny">{t('وردية', 'Shift')}: {c.shiftLabel}</div>}</td>
+          <td className="m-t"><b>{c.driver.name}</b>{c.shiftLabel && <div className="muted tiny">{t('وردية', 'Shift')}: {c.shiftLabel}</div>}<HandoverPhotos list={photos.get(c.id)} t={t} /></td>
           <td className="m-s"><Badge tone={CUSTODY_STATUS[c.status].tone}>{lbl(CUSTODY_STATUS, c.status, locale)}</Badge></td>
           <td className="small" data-k={t('الاستلام', 'Pickup')}>{c.startAt ? fmtTime(c.startAt, locale) : '—'}{c.pickupOnBehalf && <div className="tiny warn-t">{t('بالنيابة عن المندوب بواسطة', 'On behalf of the driver by')} {users.get(c.pickupById!)}</div>}</td>
           <td className="small" data-k={t('التسليم', 'Return')}>{c.endAt ? fmtTime(c.endAt, locale) : c.returnRequestedAt ? t('طُلب ', 'Requested ') + fmtTime(c.returnRequestedAt, locale) : '—'}{c.endApprovedById && <div className="muted tiny">{t('اعتمد', 'Approved by')} {users.get(c.endApprovedById)}</div>}</td>

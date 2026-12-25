@@ -26,7 +26,11 @@ export async function run(fn: (ctx: Ctx, t: (ar: string, en: string) => string) 
   } catch (e) {
     unstable_rethrow(e);
     // تعارض: الصفحة المعروضة قديمة، فنحدّثها مع الرسالة ليرى الحالة الفعلية
-    if (e instanceof DomainError && e.code === 'CONFLICT') for (const p of Array.isArray(revalidate) ? revalidate : [revalidate]) revalidatePath(p, 'layout');
+    // والرسالة تظهر أيضًا أعلى الصفحة: التحديث قد يزيل النموذج نفسه فتختفي معه، ويظن المستخدم أن قراره نُفّذ
+    if (e instanceof DomainError && e.code === 'CONFLICT') {
+      (await cookies()).set('masar_flash', encodeURIComponent(`!${Date.now()}|${locale === 'ar' ? e.ar : e.en}`), { path: '/', maxAge: 30, sameSite: 'strict', httpOnly: false });
+      for (const p of Array.isArray(revalidate) ? revalidate : [revalidate]) revalidatePath(p, 'layout');
+    }
     if (e instanceof DomainError) return { ok: false, error: locale === 'ar' ? e.ar : e.en, data: { code: e.code }, at: Date.now() };
     console.error('[action]', e instanceof Error ? e.message : e);
     return { ok: false, error: t('حدث خطأ غير متوقع. لم يُحفظ شيء.', 'Unexpected error. Nothing was saved.'), at: Date.now() };

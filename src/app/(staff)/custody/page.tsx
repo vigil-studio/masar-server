@@ -1,3 +1,5 @@
+import { HandoverPhotos } from '@/components/Attachments';
+import { custodyPhotos } from '@/server/files';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
@@ -27,6 +29,7 @@ export default async function CustodyPage({ searchParams }: { searchParams: Prom
   const freeD = drivers.filter((d) => !busyD.has(d.id));
   const pickupReq = await getSetting(cid, 'handover.pickup'), returnReq = await getSetting(cid, 'handover.return');
   const closed = await prisma.custody.findMany({ where: { vehicle: { companyId: cid }, status: { in: ['CLOSED', 'CANCELLED'] } }, include: { vehicle: true, driver: true }, orderBy: { assignedAt: 'desc' }, take: 20 });
+  const photos = await custodyPhotos(ctx, open.filter((c) => c.status !== 'PENDING_PICKUP'));
   const q = (sp.q ?? '').trim().slice(0, 60).toLowerCase();
   const match = (c: (typeof open)[number]) => !q || `${c.vehicle.code} ${c.vehicle.plate} ${c.driver.name} ${c.driver.driverCode ?? ''}`.toLowerCase().includes(q);
   const groups = [
@@ -61,18 +64,19 @@ export default async function CustodyPage({ searchParams }: { searchParams: Prom
                           {c.status === 'RETURN_REQUESTED' && (
                             <div className="small mt-s">{t('عند التسليم', 'At return')}: {t('العداد', 'odometer')} <b className="num">{c.returnOdometer?.toLocaleString('en-US') ?? '—'}</b> · {t('الوقود', 'fuel')} <b>{c.returnFuel ?? '—'}%</b>{c.returnNotes && <> · {c.returnNotes}</>}</div>
                           )}
+                          <HandoverPhotos list={photos.get(c.id)} t={t} />
                         </div>
                         <div style={{ minWidth: 260 }}>
                           {c.status === 'RETURN_REQUESTED' && (
                             <>
                               <ActionForm action={approveReturnAction} submit={t('اعتماد التسليم', 'Approve return')}>
-                                <input type="hidden" name="custodyId" value={c.id} />
+                                <input type="hidden" name="custodyId" value={c.id} /><input type="hidden" name="requestedAt" value={c.returnRequestedAt?.toISOString() ?? ''} />
                                 <input name="note" placeholder={t('ملاحظة (اختياري)', 'Note (optional)')} aria-label={t('ملاحظة', 'Note')} />
                               </ActionForm>
                               <details className="mt-s">
                                 <summary className="btn small">{t('السيارة لم تُسلَّم؟ ارفض الطلب', 'Car not returned? Reject the request')}</summary>
                                 <ActionForm action={rejectReturnAction} submit={t('رفض الطلب وإبقاء العهدة', 'Reject and keep custody')} submitClass="btn small danger" className="mt-s">
-                                  <input type="hidden" name="custodyId" value={c.id} />
+                                  <input type="hidden" name="custodyId" value={c.id} /><input type="hidden" name="requestedAt" value={c.returnRequestedAt?.toISOString() ?? ''} />
                                   <input name="reason" placeholder={t('السبب (يصل للمندوب)', 'Reason (sent to the driver)')} aria-label={t('سبب الرفض', 'Reason')} required minLength={3} />
                                 </ActionForm>
                               </details>

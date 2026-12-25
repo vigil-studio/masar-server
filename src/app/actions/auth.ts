@@ -38,8 +38,10 @@ export async function loginAction(_: ActionState, f: FormData): Promise<ActionSt
 
 async function revokeSession(sid: string, ttl: number) {
   const now = Date.now();
-  await prisma.revokedSession.deleteMany({ where: { expiresAt: { lt: new Date(now) } } });
-  await prisma.revokedSession.upsert({ where: { sid }, create: { sid, expiresAt: new Date(now + ttl * 1000) }, update: {} });
+  await prisma.$transaction(async (tx) => {
+    await tx.revokedSession.deleteMany({ where: { expiresAt: { lt: new Date(now) } } });
+    await tx.revokedSession.upsert({ where: { sid }, create: { sid, expiresAt: new Date(now + ttl * 1000) }, update: {} });
+  });
 }
 
 export async function logoutAction() {

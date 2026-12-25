@@ -5,7 +5,7 @@
  * لا يستورد شيئًا من التطبيق، حتى تستعمله السكربتات دون تحميل الخادم.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PrismaClient } from '@prisma/client';
@@ -19,6 +19,18 @@ type Raw = Pick<PrismaClient, '$queryRawUnsafe' | '$executeRawUnsafe'>;
 export function sqliteFile(url: string | undefined, schemaDir = path.resolve('prisma')): string | null {
   if (!url || !url.startsWith('file:')) return null;
   return path.resolve(schemaDir, url.slice(5).split('?')[0]);
+}
+/**
+ * ملف فيه محتوى وليس قاعدة SQLite (بدايته تالفة). لا يُفتح بـ SQLite أبدًا: مجرد فتحه يحذف ملفاته الجانبية (-journal/-wal/-shm)،
+ * وهي مع الملف كل ما بقي لمحاولة استرجاعه. ملف فارغ قاعدة جديدة صالحة، وما تعذرت قراءته يُترك لـ SQLite ليعطي سببه.
+ */
+export function notSqlite(file: string): boolean {
+  let fd: number;
+  try { fd = openSync(file, 'r'); } catch { return false; }
+  try {
+    const head = Buffer.alloc(16), n = readSync(fd, head, 0, 16, 0);
+    return n > 0 && head.toString('latin1') !== 'SQLite format 3\0';
+  } catch { return false; } finally { closeSync(fd); }
 }
 const fileUrl = (file: string) => `file:${file.replace(/\\/g, '/')}`;
 
@@ -143,11 +155,20 @@ export function checkEnv(env: Env = process.env): Report {
   return { errors, warnings };
 }
 
+/** ما تركه تبديل انقطع في منتصفه (‎.replaced-‎) بجانب القاعدة أو مجلد المرفقات. الأسماء فقط، بلا الملفات الجانبية. */
+export function leftAside(target: string): string[] {
+  const dir = path.dirname(target);
+  return existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith(`${path.basename(target)}.replaced-`) && !/-(journal|wal|shm)$/.test(f)) : [];
+}
+
 /** فحص القرص والقاعدة: المرفقات قابلة للكتابة، والقاعدة موجودة ومرحّلة، وفهارس الضمان في مكانها. يقرأ فقط، ولا ينشئ قاعدة. */
 export async function checkRuntime(env: Env = process.env, migrationsDir?: string): Promise<Report> {
   const errors: Note[] = [], warnings: Note[] = [];
   const storage = path.resolve(env.STORAGE_DIR || './storage');
-  try {
+  // قبل إنشاء المجلد: مجلد فارغ جديد مكان مرفقات نُحّيت يُخفي أن الاستعادة لم تكتمل
+  const oldFiles = leftAside(storage);
+  if (oldFiles.length && (!existsSync(storage) || !readdirSync(storage).length)) errors.push({ ar: `مجلد المرفقات ${storage} غير موجود أو فارغ، وبجانبه مرفقات من استعادة لم تكتمل: ${oldFiles.join('، ')}. لا تحذف شيئًا. أعد الاستعادة نفسها: npm run restore`, en: `The attachments folder ${storage} is missing or empty, and next to it are attachments from an interrupted restore: ${oldFiles.join(', ')}. Do not delete anything. Run the same restore again: npm run restore` });
+  else try {
     mkdirSync(storage, { recursive: true });
     const probe = path.join(storage, `.write-check-${process.pid}`);
     writeFileSync(probe, ''); rmSync(probe);
@@ -157,13 +178,19 @@ export async function checkRuntime(env: Env = process.env, migrationsDir?: strin
   const file = sqliteFile(env.DATABASE_URL);
   if (!file) return { errors, warnings }; // بلّغ عنه checkEnv
   if (!existsSync(file)) {
-    errors.push({ ar: `ملف قاعدة البيانات غير موجود: ${file} (مجلد التشغيل: ${process.cwd()}). شغّل الخادم من مجلد المشروع، أو صحّح DATABASE_URL، أو جهّز القاعدة: npm run setup`, en: `Database file not found: ${file} (working directory: ${process.cwd()}). Start the server from the project folder, fix DATABASE_URL, or prepare the database: npm run setup` });
+    const aside = leftAside(file), name = path.basename(file);
+    if (aside.length) errors.push({ ar: `القاعدة ${file} غير موجودة، وبجانبها قاعدة من تبديل لم يكتمل: ${aside.join('، ')}. لا تنشئ قاعدة جديدة. أعد تسميتها إلى ${name} (ومعها ملفاتها الجانبية إن وُجدت)، أو استعد نسخة: npm run restore`, en: `Database ${file} is missing, and next to it is one left by an interrupted swap: ${aside.join(', ')}. Do not create a new database. Rename it back to ${name} (with its side files, if any), or restore a backup: npm run restore` });
+    else errors.push({ ar: `ملف قاعدة البيانات غير موجود: ${file} (مجلد التشغيل: ${process.cwd()}). شغّل الخادم من مجلد المشروع، أو صحّح DATABASE_URL، أو أنشئ القاعدة: npm run company:init لشركة حقيقية، أو npm run setup لبيانات تجريبية`, en: `Database file not found: ${file} (working directory: ${process.cwd()}). Start the server from the project folder, fix DATABASE_URL, or create the database: npm run company:init for a real company, or npm run setup for demo data` });
+    return { errors, warnings };
+  }
+  if (notSqlite(file)) {
+    errors.push({ ar: `ملف قاعدة البيانات تالف (ليس ملف SQLite): ${file}. استعد آخر نسخة احتياطية: npm run restore`, en: `The database file is damaged (not a SQLite file): ${file}. Restore the last backup: npm run restore` });
     return { errors, warnings };
   }
   const db = new PrismaClient({ datasources: { db: { url: fileUrl(file) } } });
   try {
     const m = await migrationState(db, migrationsDir);
-    if (m.noTable) errors.push({ ar: `القاعدة ${file} بلا سجل ترحيلات (فارغة أو لم تُبنَ بالترحيلات). جهّزها: npm run setup`, en: `Database ${file} has no migration history (empty or not built from migrations). Prepare it: npm run setup` });
+    if (m.noTable) errors.push({ ar: `القاعدة ${file} بلا سجل ترحيلات (فارغة أو لم تُبنَ بالترحيلات). جهّزها: npm run company:init لشركة حقيقية، أو npm run setup لبيانات تجريبية`, en: `Database ${file} has no migration history (empty or not built from migrations). Prepare it: npm run company:init for a real company, or npm run setup for demo data` });
     else {
       if (m.failed.length) errors.push({ ar: `ترحيل لم يكتمل في القاعدة: ${m.failed.join(', ')}. استعد آخر نسخة احتياطية (npm run restore) ثم أعد الترحيل.`, en: `A migration did not finish: ${m.failed.join(', ')}. Restore the last backup (npm run restore), then migrate again.` });
       if (m.bundled === null) warnings.push({ ar: 'مجلد prisma/migrations غير موجود مع التشغيل، فلم تُقارن الترحيلات المطبّقة بنسخة الكود.', en: 'prisma/migrations is not available at runtime, so applied migrations were not compared with this release.' });
@@ -219,6 +246,13 @@ const lines = (mark: string, notes: Note[]) => notes.map((n) => `  ${mark} ${n.a
  * عطل في الفحص نفسه لا يوقف الخادم: الإيقاف لمشكلة مؤكدة فقط.
  */
 export async function bootCheck(env: Env = process.env): Promise<Report | null> {
+  const report = await check(env);
+  // العلامة تُكتب متى بدأ الخادم، ولو أُوقف الفحص أو تعطّل: هي ما يمنع استبدال القاعدة تحته
+  const file = sqliteFile(env.DATABASE_URL);
+  if (file && existsSync(file)) writeServerMarker(file);
+  return report;
+}
+async function check(env: Env): Promise<Report | null> {
   const mode = env.BOOT_CHECK ?? '';
   if (mode === 'off') return null;
   const production = env.NODE_ENV === 'production';
@@ -240,7 +274,5 @@ export async function bootCheck(env: Env = process.env): Promise<Report | null> 
       process.exit(1);
     }
   }
-  const file = sqliteFile(env.DATABASE_URL);
-  if (file && existsSync(file)) writeServerMarker(file);
   return report;
 }

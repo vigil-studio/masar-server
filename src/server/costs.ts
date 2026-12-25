@@ -1,3 +1,4 @@
+import { orderKey, sourceKey } from '@/lib/order-keys';
 import { prisma } from '@/lib/db';
 import { dayShare } from '@/lib/money';
 import { addDays, dayOf, daysInclusive, dayStart, dayEndExclusive, maxDay, minDay, overlapMs, todayRiyadh } from '@/lib/time';
@@ -104,7 +105,10 @@ type Coverage = Awaited<ReturnType<typeof loadCoverage>>;
  * فلا توصف بالنقص لمجرد أن أيامها القادمة لم تأتِ بعد. أما يوم ناقص في وسطها فنقص حقيقي.
  */
 async function loadCoverage(companyId: number, from: string, to: string, now: Date) {
-  const imports = await prisma.orderImport.findMany({ where: { companyId, status: 'COMMITTED', periodStart: { lte: to }, periodEnd: { gte: from } }, select: { id: true, sourceName: true, periodStart: true, periodEnd: true, createdAt: true, errorRows: true, errors: true } });
+  const imports = await prisma.orderImport.findMany({ where: { companyId, status: 'COMMITTED', periodStart: { lte: to }, periodEnd: { gte: from } }, select: { id: true, sourceName: true, periodStart: true, periodEnd: true, createdAt: true, errorRows: true } });
+  // نص الصفوف المرفوضة للدفعات التي فيها مرفوض فقط، وهي قليلة
+  const withErrors = imports.filter((i) => i.errorRows > 0).map((i) => i.id);
+  const errorsOf = new Map((withErrors.length ? await prisma.orderImport.findMany({ where: { id: { in: withErrors } }, select: { id: true, errors: true } }) : []).map((i) => [i.id, i.errors]));
   const today = todayRiyadh(now), open = to >= today, lastPast = minDay(to, addDays(today, -1));
   const covered = new Set<string>();
   for (const im of imports) {
@@ -114,7 +118,7 @@ async function loadCoverage(companyId: number, from: string, to: string, now: Da
   const last = [...covered].sort().at(-1) ?? null;
   const end = open && last ? last : to;
   const uncovered = last ? daysInclusive(from, end) - covered.size : 0;
-  return { imports, open, last, end, uncovered, tail: open && last && last < lastPast ? daysInclusive(last, lastPast) - 1 : 0 };
+  return { imports, errorsOf, open, last, end, uncovered, tail: open && last && last < lastPast ? daysInclusive(last, lastPast) - 1 : 0 };
 }
 
 /** حالة تقارير الطلبات ومؤشر التكلفة لكل طلب */
@@ -141,16 +145,20 @@ async function computeOrders(companyId: number, from: string, cov: Coverage, map
     const did = byCode.get(g.driverCode);
     if (!vehiclesOnDay(did ? spans.get(did) : undefined, g.day).length) orphan += g._sum.count ?? 0;
   }
-  const parsed = cov.imports.filter((i) => i.errorRows > 0).map((i) => ({ ...i, ...parseRejected(i.errors) }));
+  const parsed = cov.imports.filter((i) => i.errorRows > 0).map((i) => ({ ...i, ...parseRejected(cov.errorsOf.get(i.id) ?? '{}') }));
   const batches = parsed.filter((i) => !i.closed), closed = parsed.filter((i) => i.closed);
   // البدائل: صفوف المندوب في فترة الدفعة، وفي أيام صفوفها المرفوضة خارجها، وأي صف بالمرجع نفسه
   const done = new Map<number, CommittedRow>();
   if (batches.length) {
     const errs = batches.flatMap((x) => x.errors), uniq = (v: (string | null | undefined)[]) => [...new Set(v.filter((x): x is string => !!x))];
-    const base = { companyId, committed: true, sourceName: { in: uniq(batches.map((x) => x.sourceName)) } }, select = { id: true, importId: true, sourceName: true, kind: true, orderRef: true, day: true, driverCode: true, count: true };
+    // المصدر نفسه قد يكون مسجلًا قديمًا بكتابات مختلفة، والمقارنة بالمفتاح الموحّد
+    const keyed = new Map<string, Set<string>>();
+    for (const i of cov.imports) { const k = sourceKey(i.sourceName); keyed.set(k, (keyed.get(k) ?? new Set()).add(i.sourceName)); }
+    const spelled = (name: string) => [...(keyed.get(sourceKey(name)) ?? [name])];
+    const base = { companyId, committed: true, sourceName: { in: uniq(batches.flatMap((x) => spelled(x.sourceName))) } }, select = { id: true, importId: true, sourceName: true, kind: true, orderRef: true, day: true, driverCode: true, count: true };
     const load = async (where: object) => { for (const r of await prisma.orderRow.findMany({ where: { ...base, ...where }, select })) done.set(r.id, r); };
-    for (const x of batches) await load({ sourceName: x.sourceName, day: { gte: x.periodStart, lte: x.periodEnd } });
-    for (const [field, list] of [['day', uniq(errs.map((e) => e.day))], ['orderRef', uniq(errs.map((e) => e.ref))]] as const) for (let i = 0; i < list.length; i += 500) await load({ [field]: { in: list.slice(i, i + 500) } });
+    for (const x of batches) await load({ sourceName: { in: spelled(x.sourceName) }, day: { gte: x.periodStart, lte: x.periodEnd } });
+    for (const [field, list] of [['day', uniq(errs.map((e) => e.day))], ['orderRef', uniq(errs.flatMap((e) => (e.ref ? [e.ref, orderKey(e.ref)] : [])))]] as const) for (let i = 0; i < list.length; i += 500) await load({ [field]: { in: list.slice(i, i + 500) } });
   }
   const rejected = rejectedImpact(batches, [...done.values()], byCode, spans, from, to);
   for (const c of map.values()) {

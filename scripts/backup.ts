@@ -75,7 +75,7 @@ export async function backup(label = 'manual', opts: { storage?: boolean; rawFal
   const hasDb = existsSync(source), withStorage = opts.storage !== false && existsSync(live);
   if (!hasDb && !opts.rawFallback) throw new OpsError(`لا توجد قاعدة بيانات في ${source}. لا شيء يُنسخ.`, `No database at ${source}. Nothing to back up.`);
   mkdirSync(root, { recursive: true });
-  const items = withStorage ? plan(live) : [];
+  let items = withStorage ? plan(live) : [];
   requireSpace(root, (hasDb ? statSync(source).size : 0) + items.reduce((n, i) => n + (i.prior ? 0 : i.bytes), 0), 'للنسخة الاحتياطية', 'the backup');
   const dir = reserve(root, label), work = `${dir}.partial`, copy = path.join(work, 'masar.db');
   try {
@@ -100,6 +100,7 @@ export async function backup(label = 'manual', opts: { storage?: boolean; rawFal
     }
     let files = { files: 0, bytes: 0 }, linked = 0, missing: number | null = null;
     if (withStorage) {
+      items = plan(live); // من جديد بعد نسخ القاعدة: مرفق رُفع أثناءه مسجّل فيها، فيجب أن يكون ملفه في النسخة
       linked = copyStorage(live, path.join(work, 'storage'), items);
       files = dirStats(path.join(work, 'storage'));
       if (info) missing = missingFiles(info.keys, path.join(work, 'storage')).length;

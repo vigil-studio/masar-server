@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useActionState, useContext, useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
+import { createContext, Fragment, useActionState, useContext, useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
 import { useFormStatus } from 'react-dom';
 import type { ActionState } from '@/app/actions/_run';
 import { MAX_FILE, MAX_FILES, MAX_TOTAL } from '@/lib/limits';
@@ -10,8 +10,8 @@ type Props = {
   submit?: string;
   pending?: string;
   className?: string;
-  /** أُبقيت للتوافق: النموذج يُفرَّغ بعد النجاح دائمًا، ولا يُفرَّغ عند الخطأ أبدًا */
-  resetOnSuccess?: boolean;
+  /** لا يُعاد بناء الحقول بعد النجاح: لقائمة اختيار يجب أن يبقى ما استبعده المستخدم مستبعدًا */
+  keepOnSuccess?: boolean;
   submitClass?: string;
   confirm?: string;
   hideSubmit?: boolean;
@@ -43,7 +43,9 @@ async function shrink(file: File): Promise<File> {
     const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
     const c = document.createElement('canvas');
     c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-    c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); // JPEG بلا شفافية: بلا خلفية يصير الشفاف أسود ويختفي الحبر
+    g.drawImage(bmp, 0, 0, c.width, c.height);
     bmp.close();
     const blob = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.85));
     if (!blob || blob.size >= file.size) return file;
@@ -73,25 +75,30 @@ async function prepareFiles(data: FormData): Promise<string | null> {
   return null;
 }
 
-export function ActionForm({ action, children, submit, pending, className, submitClass, confirm, hideSubmit, tempLabel }: Props) {
+export function ActionForm({ action, children, submit, pending, className, submitClass, confirm, hideSubmit, tempLabel, keepOnSuccess }: Props) {
   const [state, formAction, sending] = useActionState(action, null);
   const [, startTransition] = useTransition();
   const [working, setWorking] = useState(false); // تجهيز الملفات قبل الإرسال
   const [local, setLocal] = useState<string | null>(null);
-  const ref = useRef<HTMLFormElement>(null);
   const lock = useRef(false);
   const busy = sending || working;
 
   useEffect(() => { if (!sending) lock.current = false; }, [sending, state]);
-  // بعد النجاح فقط نفرّغ النموذج. عند الخطأ يبقى ما كتبه المستخدم وصوره كما هي ليصحّح ويعيد الإرسال.
-  useEffect(() => { if (state?.ok) ref.current?.reset(); }, [state]);
+  // بعد النجاح فقط تُبنى الحقول من جديد فتأخذ القيم المحفوظة. عند الخطأ يبقى ما كتبه المستخدم وصوره كما هي ليصحّح ويعيد الإرسال.
+  // form.reset() لا يكفي: يعيد كل قائمة اختيار إلى خيارها عند أول عرض، فيكتب الحفظ التالي القيمة القديمة فوق الجديدة.
+  // المفتاح يتغير عند النجاح، ومرة ثانية إن وصل محتوى الصفحة المحدّث بعده ولم يبدأ المستخدم الكتابة من جديد.
+  const touched = useRef(false);
+  const touch = () => { touched.current = true; };
+  const [fresh, setFresh] = useState<{ at: unknown; children: ReactNode; n: number }>({ at: null, children, n: 0 });
+  if (!keepOnSuccess && state?.ok && fresh.at !== state) setFresh({ at: state, children, n: fresh.n + 1 });
+  else if (fresh.at && fresh.at === state && fresh.children !== children && !touched.current) setFresh({ at: fresh.at, children, n: fresh.n + 1 });
 
   // بلا JavaScript يُرسل النموذج عبر action مباشرة. معه نرسل نحن: حتى لا يمسح React الحقول عند الخطأ، ولا يُرسل النموذج مرتين.
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (lock.current) return;
     if (confirm && !window.confirm(confirm)) return;
-    lock.current = true;
+    lock.current = true; touched.current = false;
     setLocal(null);
     const form = e.currentTarget, by = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
     const data = new FormData(form);
@@ -105,9 +112,9 @@ export function ActionForm({ action, children, submit, pending, className, submi
 
   const error = local ?? (state && !state.ok ? state.error : null);
   return (
-    <form ref={ref} action={formAction} className={className} onSubmit={onSubmit} aria-busy={busy}>
+    <form action={formAction} className={className} onSubmit={onSubmit} onInputCapture={touch} onClickCapture={touch} aria-busy={busy}>
       <Pending.Provider value={busy}>
-        {children}
+        <Fragment key={fresh.n}>{children}</Fragment>
         {error && <div role="alert" className="notice bad mt-s" key={local ? 'local' : state?.at}>{error}</div>}
         {state?.ok && tempLabel && typeof state.data?.temp === 'string' && (
           <div className="notice warn mt-s" data-testid="temp-password">

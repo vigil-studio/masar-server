@@ -57,7 +57,8 @@ export async function saveContract(ctx: Ctx, i: ContractInput, files: CheckedFil
   const vs = await prisma.vehicle.findMany({ where: { id: { in: ids }, companyId: cid } });
   if (vs.length !== ids.length) throw new NotFoundError();
   if (vs.some((v) => v.ownership !== 'RENTED')) throw new DomainError('السيارة المملوكة لا تحتاج عقد إيجار.', 'Owned vehicles do not need a rental contract.');
-  for (const v of i.vehicles) if (!Number.isInteger(v.rentAmount) || v.rentAmount <= 0 || v.rentAmount > MAX_AMOUNT) throw new DomainError('مبلغ الإيجار لكل سيارة مطلوب.', 'Rent amount per vehicle is required.');
+  for (const v of i.vehicles) if (!Number.isInteger(v.rentAmount) || v.rentAmount <= 0) throw new DomainError('مبلغ الإيجار لكل سيارة مطلوب.', 'Rent amount per vehicle is required.');
+  if (i.vehicles.some((v) => v.rentAmount > MAX_AMOUNT)) throw amountTooBig();
   for (const v of i.vehicles) if (v.startOdometer != null && (!Number.isInteger(v.startOdometer) || v.startOdometer < 0 || v.startOdometer > 2_000_000)) throw new DomainError('عداد البداية غير صحيح. اكتبه بالأرقام.', 'Invalid start odometer. Enter digits only.');
   if (i.alertDays != null && (!Number.isInteger(i.alertDays) || i.alertDays < 1 || i.alertDays > 180)) throw new DomainError('أيام التنبيه قبل النهاية: من 1 إلى 180.', 'Alert days before the end: 1 to 180.');
   const services = i.services.filter((s) => SERVICE_TYPES.includes(s.type as never));
@@ -120,6 +121,7 @@ export async function prepareRent(ctx: Ctx, input: { contractId: number; vehicle
   if (!Number.isInteger(input.amount) || input.amount <= 0) throw new DomainError('المبلغ مطلوب.', 'Amount is required.');
   if (input.amount > MAX_AMOUNT) throw amountTooBig();
   if (!isDay(input.docDate)) throw new DomainError('تاريخ المستند غير صحيح.', 'Invalid document date.');
+  if ((input.note ?? '').trim().length > 200) throw new DomainError('الملاحظة طويلة جدًا (الحد 200 حرف).', 'Note is too long (max 200 characters).');
   const base = `${c.number}:${input.vehicleId}:${input.serviceStart}:${input.serviceEnd}`;
   const rent = await prisma.expenseCategory.findFirst({ where: { companyId: cid, key: 'rent' } });
   const rate = await getSetting(cid, 'vat.defaultRateBp');

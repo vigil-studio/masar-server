@@ -1,12 +1,12 @@
 import { Prisma } from '@prisma/client';
-import { prisma } from '@/lib/db';
+import { prisma, type Tx } from '@/lib/db';
 import { audit } from '@/lib/audit';
 import { type Ctx, requirePerm } from '@/lib/auth';
 import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
 import { effectivePerms } from '@/lib/perms';
 import { dayEndExclusive, dayStart } from '@/lib/time';
 import { notifyByPerm, notifyUsers } from './notify';
-import { withStoredFiles, type CheckedFile } from './files';
+import { alreadySaved, sameFiles, withStoredFiles, type CheckedFile } from './files';
 import { ISSUE_TYPES } from './issues';
 
 /**
@@ -52,9 +52,13 @@ export async function createAccident(ctx: Ctx, i: AccidentInput, files: CheckedF
   const driver = ctx.kind === 'DRIVER';
   if (driver ? !ctx.perms.has('driver.accidents') : !ctx.perms.has('accidents.manage')) throw new ForbiddenError();
   const clientKey = i.clientKey ? `${ctx.user.id}:${text(i.clientKey, 60)}` : null;
+  const resent = async <T extends { id: number; number: number; place: string; description: string; unusable: boolean; occurredAt: Date }>(x: T) => {
+    if (x.place === text(i.place, 300) && x.description === text(i.description, 2000) && x.unusable === !!i.unusable && Math.floor(x.occurredAt.getTime() / MINUTE) === Math.floor((i.occurredAt?.getTime() ?? 0) / MINUTE) && (await sameFiles(cid, 'accident', x.id, files))) return x;
+    throw alreadySaved(x.number, 'accident');
+  };
   if (clientKey) {
     const same = await prisma.accident.findUnique({ where: { companyId_clientKey: { companyId: cid, clientKey } } });
-    if (same) return same;
+    if (same) return resent(same);
   }
   const core = validateCore(i);
   let vehicleId: number, custody: Awaited<ReturnType<typeof custodyAt>>;
@@ -101,7 +105,7 @@ export async function createAccident(ctx: Ctx, i: AccidentInput, files: CheckedF
       if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')) throw e;
       if (clientKey) {
         const same = await prisma.accident.findUnique({ where: { companyId_clientKey: { companyId: cid, clientKey } } });
-        if (same) return same;
+        if (same) return resent(same);
       }
       if (attempt >= 4) throw new DomainError('تسجيل متزامن. حاول مرة أخرى.', 'Concurrent save. Try again.', 'CONFLICT');
     }
@@ -120,6 +124,10 @@ export async function getAccidentForCtx(ctx: Ctx, id: number) {
   return a;
 }
 const closed = () => new DomainError('الحادث مغلق. أعد فتحه أولًا.', 'The accident is closed. Reopen it first.', 'CLOSED');
+/** داخل كل معاملة تكتب على الحادث: إغلاق سبقها بلحظة يوقفها */
+async function stillOpen(tx: Tx, id: number) {
+  if ((await tx.accident.updateMany({ where: { id, status: { not: 'CLOSED' } }, data: { updatedAt: new Date() } })).count !== 1) throw closed();
+}
 
 export async function changeAccidentStatus(ctx: Ctx, id: number, to: string, note?: string) {
   requirePerm(ctx, 'accidents.manage');
@@ -158,6 +166,7 @@ export async function assignAccident(ctx: Ctx, id: number, assigneeId: number | 
     name = u.name;
   }
   await prisma.$transaction(async (tx) => {
+    await stillOpen(tx, id);
     await tx.accident.update({ where: { id }, data: { assigneeId } });
     await tx.accidentEvent.create({ data: { accidentId: id, kind: 'ASSIGN', fromVal: a.assignee?.name ?? null, toVal: name, byId: ctx.user.id } });
     await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'accident.assign', entity: 'accident', entityId: id, before: { assigneeId: a.assigneeId }, after: { assigneeId } });
@@ -181,6 +190,7 @@ export async function updateAccident(ctx: Ctx, id: number, i: { occurredAt: Date
   const changed = keys.filter((k) => k in data && String(data[k] ?? '') !== String(a[k] ?? ''));
   if (!changed.length) return;
   await prisma.$transaction(async (tx) => {
+    await stillOpen(tx, id);
     await tx.accident.update({ where: { id }, data });
     await tx.accidentEvent.create({ data: { accidentId: id, kind: 'UPDATE', note: changed.join(','), byId: ctx.user.id } });
     await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'accident.update', entity: 'accident', entityId: id, before: Object.fromEntries(changed.map((k) => [k, a[k]])), after: Object.fromEntries(changed.map((k) => [k, data[k]])) });
@@ -193,10 +203,10 @@ export async function addAccidentNote(ctx: Ctx, id: number, note: string) {
   const n = text(note, 2000);
   if (!n) throw new DomainError('اكتب الملاحظة.', 'Enter a note.');
   if (a.status === 'CLOSED') throw closed();
-  await prisma.$transaction([
-    prisma.accidentEvent.create({ data: { accidentId: id, kind: 'NOTE', note: n, byId: ctx.user.id } }),
-    prisma.accident.update({ where: { id }, data: { updatedAt: new Date() } }),
-  ]);
+  await prisma.$transaction(async (tx) => {
+    await stillOpen(tx, id);
+    await tx.accidentEvent.create({ data: { accidentId: id, kind: 'NOTE', note: n, byId: ctx.user.id } });
+  });
 }
 
 export async function addAccidentFiles(ctx: Ctx, id: number, files: CheckedFile[]) {
@@ -205,6 +215,7 @@ export async function addAccidentFiles(ctx: Ctx, id: number, files: CheckedFile[
   if (a.status === 'CLOSED') throw closed();
   if (!files.length) return;
   await withStoredFiles(ctx, 'accident', files, async (tx, attach) => {
+    await stillOpen(tx, id);
     await attach(id);
     await tx.accidentEvent.create({ data: { accidentId: id, kind: 'FILES', toVal: String(files.length), byId: ctx.user.id } });
     await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'accident.files', entity: 'accident', entityId: id, after: { files: files.length } });
@@ -221,6 +232,7 @@ export async function createRepairIssue(ctx: Ctx, id: number, i: { type: string;
   if (description.length < 5) throw new DomainError('اكتب المطلوب إصلاحه.', 'Describe what needs repair.');
   const cid = ctx.user.companyId;
   return prisma.$transaction(async (tx) => {
+    await stillOpen(tx, id);
     // بلاغ مغلق لا يُعاد فتحه، فلا يمنع بلاغًا جديدًا لضرر ظهر بعد إعادة فتح الحادث
     const open = await tx.issue.findFirst({ where: { accidentId: id, stage: { kind: { in: ['OPEN', 'WORKING'] } } } });
     if (open) throw new DomainError(`يوجد بلاغ إصلاح مرتبط (#${open.number}). تابعه بدل إنشاء آخر.`, `A repair issue is already linked (#${open.number}). Use it instead of creating another.`, 'ALREADY_LINKED');

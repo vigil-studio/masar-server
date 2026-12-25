@@ -81,7 +81,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
               ))}
             </ul>
             {(manage || ctx.user.id === issue.assigneeId) && !closed && (
-              <ActionForm action={issueNoteAction} submit={t('إضافة', 'Add')} submitClass="btn small" resetOnSuccess>
+              <ActionForm action={issueNoteAction} submit={t('إضافة', 'Add')} submitClass="btn small">
                 <input type="hidden" name="id" value={id} />
                 <textarea name="note" placeholder={t('ملاحظة متابعة', 'Follow-up note')} aria-label={t('ملاحظة', 'Note')} />
               </ActionForm>
@@ -108,7 +108,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
                       </tr>))}</tbody></table>
                   )}
                   {ctx.perms.has('expenses.create') && manage && !closed && !estimates.some((e) => e.status === 'PENDING') && !hasInvoice && (
-                    <ActionForm action={estimateAction} submit={t('إرسال تقدير للمالك', 'Send estimate to owner')} submitClass="btn small" resetOnSuccess className="mt-s">
+                    <ActionForm action={estimateAction} submit={t('إرسال تقدير للمالك', 'Send estimate to owner')} submitClass="btn small" className="mt-s">
                       <input type="hidden" name="id" value={id} />
                       <div className="row"><input name="amount" inputMode="decimal" placeholder={t('المبلغ شامل الضريبة', 'Amount incl. VAT')} aria-label={t('المبلغ', 'Amount')} style={{ width: 170 }} required /><input name="note" placeholder={t('وصف الإصلاح', 'Repair description')} aria-label={t('الوصف', 'Description')} style={{ flex: 1, minWidth: 160 }} /></div>
                     </ActionForm>
@@ -138,7 +138,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
               </ActionForm>
             </section>
           )}
-          {manage && (
+          {manage && !closed && (
             <section className="card">
               <h2>{t('المسؤول المكلّف', 'Assignee')}</h2>
               <ActionForm action={assignIssueAction} submit={t('إسناد', 'Assign')} submitClass="btn small">
@@ -147,7 +147,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
               </ActionForm>
             </section>
           )}
-          {manage && (
+          {manage && !closed && (
             <section className="card">
               <h2>{t('الشمول وجهة الإصلاح', 'Coverage & repair')}</h2>
               <ActionForm action={issueDetailsAction} submit={t('حفظ', 'Save')} submitClass="btn small">

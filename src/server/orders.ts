@@ -10,34 +10,27 @@ import { isDay, riyadhLocalToDate, dayOf, todayRiyadh, toRiyadhLocalInput } from
 import { loadSpans, matchDaily, matchSingle } from './matching';
 import type { ClosedInfo, RejectedRow } from './rejected';
 import { isOnlineDemo } from '@/lib/online';
+import { cell, cleanSource, latinDigits, orderKey, sourceKey } from '@/lib/order-keys';
+
+export { cleanSource, latinDigits, orderKey, sourceKey };
 
 export const TEMPLATE_COLUMNS = ['row_type', 'order_id', 'order_datetime', 'date', 'driver_code', 'orders_count'] as const;
 export type RowError = { row: number; ar: string; en: string };
 /** صف صالح له طلبات مستوردة من مصدر آخر: لا يُضاف إلا بتأكيد صريح. key يعرّف الصف عند إعادة الفحص وقت الاعتماد */
-export type OtherSourceRow = RowError & { key: string };
+export type OtherSourceRow = { row: number; key: string; kind: 'SINGLE' | 'DAILY'; ref: string | null; day: string; driver: string; /** المتقاطع كما عُرض: المصدر، ومجموع طلباته، وهل هو إجمالي يومي */ by: { source: string; n: number; daily: boolean }[] };
+/** نص التقاطع. يُبنى وقت العرض ولا يُخزَّن: آلاف الصفوف المؤكدة كانت تحفظ ميجابايتات من نص متكرر */
+export function otherSourceText(x: OtherSourceRow): { ar: string; en: string } {
+  const ar = x.by.map((b) => `«${b.source}» (${b.n})`).join('، '), en = x.by.map((b) => `"${b.source}" (${b.n})`).join(', ');
+  const what = x.kind === 'SINGLE' && !x.by.some((b) => b.daily)
+    ? { ar: `الطلب ${x.ref} مستورد مسبقًا من مصدر آخر: ${ar}`, en: `Order ${x.ref} was already imported from another source: ${en}` }
+    : { ar: `للمندوب ${x.driver} طلبات مستوردة ليوم ${x.day} من مصدر آخر: ${ar}`, en: `${x.driver} already has orders imported for ${x.day} from another source: ${en}` };
+  return { ar: `${what.ar}. إن كان هذا التقرير نفسه فلا تعتمده.`, en: `${what.en}. If this is the same report, do not commit it.` };
+}
 /** صف في الملف يخالف قيمة معتمدة من المصدر نفسه، ويمكن أن يحل محلها بقرار صريح. old: الصفوف المعتمدة كما كانت وقت المعاينة */
-export type ReplaceRow = { row: number; kind: 'SINGLE' | 'DAILY'; orderRef: string | null; orderAt: string | null; day: string; driverCode: string; count: number; old: { id: number; orderAt: string | null; day: string; driverCode: string; count: number }[] };
+export type ReplaceRow = { row: number; kind: 'SINGLE' | 'DAILY'; orderRef: string | null; /** كتابة الملف إن اختلفت عن الموحّدة: صف قديم خُزّن بها */ rawRef?: string; orderAt: string | null; day: string; driverCode: string; count: number; old: { id: number; orderAt: string | null; day: string; driverCode: string; count: number }[] };
 /** صفوف نصية، و lines[k] هو رقم الصف table[k] الحقيقي في الملف (الصفوف الفارغة تُتخطى ولا تغيّر الترقيم) */
 export type Table = string[][] & { lines?: number[] };
 type Parsed = { row: number; kind: 'SINGLE' | 'DAILY'; orderRef: string | null; rawRef?: string; orderAt: Date | null; day: string; driverCode: string; count: number };
-
-const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
-/** الأرقام العربية (٠-٩) والفارسية (۰-۹) إلى لاتينية */
-export const latinDigits = (s: string) => s.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) & 0xf));
-/** خلية من ملف الطلبات قبل أي تحقق: شكل واحد للحروف (NFKC) وأرقام لاتينية */
-const cell = (s: string | undefined) => latinDigits((s ?? '').normalize('NFKC')).replace(INVISIBLE, '').trim();
-/**
- * معرّف الطلب بشكل واحد قبل التحقق والتخزين: ord-٥٠٠٠١ و ORD-50001 طلب واحد، و 50001.0 هو 50001، و 00123 هو 123 (Excel يحذف الأصفار من أول الرقم).
- * الحروف تُوحَّد كبيرة لأن المعرّفات المخزنة سابقًا كُتبت هكذا في الغالب، فتبقى مطابقة كما هي.
- */
-export function orderKey(raw: string): string {
-  const s = latinDigits(String(raw ?? '').normalize('NFKC')).replace(INVISIBLE, '').replace(/\s+/g, '').toUpperCase();
-  return /^\d+(\.0+)?$/.test(s) ? s.replace(/\.0+$/, '').replace(/^0+(?=\d)/, '') : s;
-}
-/** اسم المصدر كما يُخزَّن لمصدر جديد: كما كتبه المستخدم، بلا مسافات زائدة ولا محارف مخفية */
-export const cleanSource = (s: string) => String(s ?? '').normalize('NFKC').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
-/** مفتاح المقارنة بين أسماء المصادر: يتجاهل حالة الأحرف والتشكيل والتطويل واختلاف كتابة الألف والياء والتاء المربوطة */
-export const sourceKey = (s: string) => latinDigits(cleanSource(s)).toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
 
 function cellText(v: unknown): string {
   if (v == null) return '';
@@ -58,6 +51,9 @@ const unzipCap = (maxRows: number, cols: number) => (maxRows + 1) * (cols * 128 
 const XLSX_MAX_UNCOMPRESSED = unzipCap(MAX_ORDER_ROWS, TEMPLATE_COLUMNS.length);
 /** لا نحتاج إلا قيم الخلايا. هذه العناصر تُوسَّع داخل المكتبة حسب مدى يكتبه الملف، فملف صغير قد يستهلك كل الذاكرة. */
 const IGNORED_NODES = ['cols', 'mergeCells', 'dataValidations', 'conditionalFormatting', 'autoFilter', 'extLst'];
+
+/** صف كل قيمه بعد هذا العمود ليس من القالب ويُعد فارغًا */
+const SCAN_COLS = 64;
 
 const badXlsx = () => new DomainError('ملف Excel غير صالح. احفظه من جديد أو استخدم القالب.', 'Invalid Excel file. Save it again or use the template.', 'BAD_FILE');
 const bigXlsx = () => new DomainError('ملف Excel أكبر من المسموح بعد فك الضغط. احذف الأوراق والأعمدة الزائدة، أو قسّمه على أكثر من ملف.', 'The Excel file is too large when uncompressed. Remove extra sheets and columns, or split it into several files.', 'FILE_TOO_LARGE');
@@ -177,7 +173,13 @@ async function readXlsx(buf: Buffer, o: ReadOptions, maxRows: number): Promise<T
   const ws = wb.worksheets.find((w) => w.name === o.sheet) ?? wb.worksheets[0];
   if (!ws) return out;
   if (ws.rowCount > 1_048_576) throw badXlsx(); // رقم صف خيالي يجعل المرور على الصفوف بلا نهاية
-  ws.eachRow({ includeEmpty: false }, (row, n) => {
+  // لا نستعمل eachRow: تمر على كل عمود حتى آخر خلية في الصف، فخلية في آخر عمود (XFD) من كل صف تحجز المعالج ثواني كثيرة
+  for (let n = 1; n <= ws.rowCount; n++) {
+    const row = ws.findRow(n);
+    if (!row) continue;
+    let filled = false;
+    for (let c = 1; c <= Math.max(o.cols, SCAN_COLS) && !filled; c++) { const x = row.findCell(c); filled = !!x && x.type !== ExcelJS.ValueType.Null; }
+    if (!filled) continue;
     if (out.length > maxRows) throw tooManyRows(maxRows);
     const vals: string[] = [];
     for (let c = 1; c <= o.cols; c++) {
@@ -185,7 +187,7 @@ async function readXlsx(buf: Buffer, o: ReadOptions, maxRows: number): Promise<T
       vals.push(v instanceof Date ? excelDate(v, o.timeCols.includes(c) && !(o.midnightAsDay && v.getTime() % 86400_000 === 0)) : cellText(v));
     }
     out.push(vals); out.lines!.push(n); // n رقم الصف في الورقة كما يراه المستخدم
-  });
+  }
   return out;
 }
 
@@ -356,7 +358,10 @@ async function resolveSource(db: Tx, cid: number, raw: string, except = 0) {
 }
 
 const rowKey = (r: { kind: string; orderRef: string | null; day: string; driverCode: string }) => (r.kind === 'SINGLE' ? `S:${r.orderRef}` : `D:${r.day}:${r.driverCode}`);
-const when = (d: Date | null) => (d ? toRiyadhLocalInput(d).replace('T', ' ') : '?');
+const when = (d: Date | null, seconds = false) => (d ? toRiyadhLocalInput(d).replace('T', ' ') + (seconds ? `:${String(d.getUTCSeconds()).padStart(2, '0')}` : '') : '?');
+const minuteOf = (d: Date) => Math.floor(d.getTime() / 60_000);
+/** الوقت نفسه. خلية تاريخ في Excel تُقرأ بلا ثوانٍ وCSV يحفظها، فالدقيقة تكفي إذا كان أحدهما بلا ثوانٍ */
+const sameTime = (a: Date, b: Date) => a.getTime() === b.getTime() || (minuteOf(a) === minuteOf(b) && (a.getTime() % 60_000 === 0 || b.getTime() % 60_000 === 0));
 /**
  * يقارن صفوفًا صالحة بما هو معتمد الآن. يُستعمل عند المعاينة، ويُعاد داخل معاملة الاعتماد لأن البيانات قد تتغير بينهما.
  * - المصدر نفسه (same: كل كتاباته): المطابق تمامًا مكرر لا يُضاف ولا يضر. المخالف (عدد آخر لليوم، أو مندوب أو وقت آخر للطلب) خطأ يذكر القيمتين، لأن أحدهما خاطئ ولا نختار.
@@ -370,7 +375,15 @@ async function findClashes(db: Tx, cid: number, same: string[], rows: Parsed[], 
   for (const x of await db.orderRow.findMany({ where: { companyId: cid, committed: true, day: { gte: from, lte: to } }, select })) got.set(x.id, x);
   // الطلب نفسه قد يكون مستوردًا في فترة أخرى. المعرّف يُبحث عنه موحّدًا وكما كُتب في الملف (صفوف قديمة خُزّنت قبل التوحيد)
   const refs = [...new Set(rows.flatMap((r) => (r.kind === 'SINGLE' ? [r.orderRef!, r.orderRef!.toLowerCase(), ...(r.rawRef ? [r.rawRef] : [])] : [])))];
-  for (let i = 0; i < refs.length; i += 900) for (const x of await db.orderRow.findMany({ where: { companyId: cid, committed: true, kind: 'SINGLE', orderRef: { in: refs.slice(i, i + 900) } }, select })) got.set(x.id, x);
+  // الفهرس مذكور صراحةً: Prisma يمرر committed و kind كمتغيرات فلا يستطيع SQLite استعمال الفهرس الجزئي، ويمسح كل طلبات الشركة لكل دفعة أرقام.
+  // مع 200 ألف طلب مخزن كانت المعاينة تأخذ أكثر من دقيقة والاعتماد يتجاوز مهلته. ux_order_single مضمون: فحص الإقلاع يمنع التشغيل بدونه.
+  const sources = refs.length ? (await orderSources(cid, db)).map((x) => x.name) : [], qs = (a: unknown[]) => a.map(() => '?').join(',');
+  const ids: number[] = [];
+  if (sources.length) for (let i = 0; i < refs.length; i += 900) {
+    const part = refs.slice(i, i + 900);
+    for (const x of await db.$queryRawUnsafe<{ id: number | bigint }[]>(`SELECT "id" FROM "OrderRow" INDEXED BY "ux_order_single" WHERE "companyId" = ? AND "sourceName" IN (${qs(sources)}) AND "orderRef" IN (${qs(part)}) AND "committed" = 1 AND "kind" = 'SINGLE'`, cid, ...sources, ...part)) if (!got.has(Number(x.id))) ids.push(Number(x.id));
+  }
+  for (let i = 0; i < ids.length; i += 900) for (const x of await db.orderRow.findMany({ where: { id: { in: ids.slice(i, i + 900) } }, select })) got.set(x.id, x);
   const mine = (x: Stored) => same.includes(x.sourceName);
   const byRef = new Map<string, Stored[]>(), byDay = new Map<string, Stored[]>();
   const put = (m: Map<string, Stored[]>, k: string, x: Stored) => { (m.get(k) ?? m.set(k, []).get(k)!).push(x); };
@@ -380,27 +393,32 @@ async function findClashes(db: Tx, cid: number, same: string[], rows: Parsed[], 
   }
   const ok: Parsed[] = [], errors: RejectedRow[] = [], conflicts: RowError[] = [], other: OtherSourceRow[] = [], replace: ReplaceRow[] = [];
   const iso = (x: Date | null) => x?.toISOString() ?? null;
-  const canReplace = (r: Parsed, old: Stored[]) => replace.push({ row: r.row, kind: r.kind, orderRef: r.orderRef, orderAt: iso(r.orderAt), day: r.day, driverCode: r.driverCode, count: r.count, old: old.map((x) => ({ id: x.id, orderAt: iso(x.orderAt), day: x.day, driverCode: x.driverCode, count: x.count })).sort((a, b) => a.id - b.id) });
+  const canReplace = (r: Parsed, old: Stored[]) => replace.push({ row: r.row, kind: r.kind, orderRef: r.orderRef, ...(r.rawRef ? { rawRef: r.rawRef } : {}), orderAt: iso(r.orderAt), day: r.day, driverCode: r.driverCode, count: r.count, old: old.map((x) => ({ id: x.id, orderAt: iso(x.orderAt), day: x.day, driverCode: x.driverCode, count: x.count })).sort((a, b) => a.id - b.id) });
   for (const r of rows) {
     const here = byDay.get(`${r.day}:${r.driverCode}`) ?? [], c = r.driverCode, d = r.day;
     const meta = { code: c, day: d, kind: r.kind, ref: r.orderRef, count: r.kind === 'DAILY' ? r.count : null };
-    const far = (x: Stored, ar: string, en: string) => other.push({ row: r.row, key: rowKey(r), ar: `${ar} من المصدر «${x.sourceName}». إن كان هذا التقرير نفسه فلا تعتمده.`, en: `${en} from the source "${x.sourceName}". If this is the same report, do not commit it.` });
+    // كل المصادر المتقاطعة بمجاميعها، لا أولها فقط: الاعتماد يقارنها بما رآه المستخدم
+    const far = (list: Stored[]) => {
+      const by = new Map<string, { source: string; n: number; daily: boolean }>();
+      for (const x of list) { const k = `${x.sourceName}|${x.kind}`, cur = by.get(k) ?? { source: x.sourceName, n: 0, daily: x.kind === 'DAILY' }; cur.n += x.count; by.set(k, cur); }
+      other.push({ row: r.row, key: rowKey(r), kind: r.kind, ref: r.orderRef, day: d, driver: c, by: [...by.entries()].sort((p, q) => (p[0] < q[0] ? -1 : 1)).map((e) => e[1]) });
+    };
     if (r.kind === 'SINGLE') {
       const twins = byRef.get(r.orderRef!) ?? [], olds = twins.filter(mine), old = olds[0];
-      if (olds.some((x) => x.driverCode === c && x.orderAt?.getTime() === r.orderAt!.getTime())) { conflicts.push({ row: r.row, ar: `الطلب ${r.orderRef} مستورد مسبقًا من نفس المصدر.`, en: `Order ${r.orderRef} already imported from this source.` }); continue; }
+      if (olds.some((x) => x.driverCode === c && !!x.orderAt && sameTime(x.orderAt, r.orderAt!))) { conflicts.push({ row: r.row, ar: `الطلب ${r.orderRef} مستورد مسبقًا من نفس المصدر.`, en: `Order ${r.orderRef} already imported from this source.` }); continue; }
       if (old) {
         // المندوب نفسه بوقت آخر: لا نحفظ المرجع مع الرفض، وإلا عُدّ الصف المعتمد المخالف بديلًا له وسقط أثره
         // لا يُعرض الاستبدال إن كان ينقل الطلب إلى يوم له إجمالي يومي، أو يجعله نسخة من طلب في مصدر آخر (يُحسب مرتين)
         const moved = old.driverCode !== c || old.day !== d;
         if (!moved || (!here.some((x) => x.kind === 'DAILY') && !twins.some((x) => !mine(x) && (x.driverCode === c || x.day === d)))) canReplace(r, olds);
-        errors.push({ row: r.row, ar: `الطلب ${r.orderRef} مستورد مسبقًا من نفس المصدر بقيم مختلفة: المسجل للمندوب ${old.driverCode} في ${when(old.orderAt)}، وفي الملف للمندوب ${c} في ${when(r.orderAt)}. لم يتغير المسجل.`, en: `Order ${r.orderRef} was already imported from this source with different values: stored for ${old.driverCode} at ${when(old.orderAt)}, in the file for ${c} at ${when(r.orderAt)}. The stored order was not changed.`, ...meta, ref: old.driverCode === c ? null : r.orderRef });
+        const sec = !!old.orderAt && minuteOf(old.orderAt) === minuteOf(r.orderAt!);
+        errors.push({ row: r.row, ar: `الطلب ${r.orderRef} مستورد مسبقًا من نفس المصدر بقيم مختلفة: المسجل للمندوب ${old.driverCode} في ${when(old.orderAt, sec)}، وفي الملف للمندوب ${c} في ${when(r.orderAt, sec)}. لم يتغير المسجل.`, en: `Order ${r.orderRef} was already imported from this source with different values: stored for ${old.driverCode} at ${when(old.orderAt, sec)}, in the file for ${c} at ${when(r.orderAt, sec)}. The stored order was not changed.`, ...meta, ref: old.driverCode === c ? null : r.orderRef });
         continue;
       }
       if (here.some((x) => mine(x) && x.kind === 'DAILY')) { conflicts.push({ row: r.row, ar: `الطلب ${r.orderRef} في يوم له إجمالي يومي مستورد للمندوب ${c}.`, en: `Order ${r.orderRef} falls on a day that already has a daily total for ${c}.` }); continue; }
       // رقم الطلب وحده قد يتكرر بين تطبيقين؛ نعدّه الطلب نفسه إذا كان للمندوب نفسه أو في اليوم نفسه
-      const twin = twins.find((x) => !mine(x) && (x.driverCode === c || x.day === d)), total = here.find((x) => !mine(x) && x.kind === 'DAILY');
-      if (twin) far(twin, `الطلب ${r.orderRef} مستورد مسبقًا`, `Order ${r.orderRef} was already imported`);
-      else if (total) far(total, `للمندوب ${c} إجمالي يومي (${total.count}) مستورد ليوم ${d}`, `${c} already has a daily total (${total.count}) imported for ${d}`);
+      const twin = twins.filter((x) => !mine(x) && (x.driverCode === c || x.day === d)), total = here.filter((x) => !mine(x) && x.kind === 'DAILY');
+      if (twin.length + total.length) far([...twin, ...total]);
     } else {
       if (here.some((x) => mine(x) && x.kind === 'SINGLE')) { errors.push({ row: r.row, ar: `للمندوب ${c} طلبات مفردة مستوردة في ${d}، فلا يُضاف إجمالي يومي فوقها.`, en: `${c} already has single orders on ${d}; a daily total cannot be added on top.`, ...meta }); continue; }
       const old = here.filter((x) => mine(x) && x.kind === 'DAILY');
@@ -412,7 +430,7 @@ async function findClashes(db: Tx, cid: number, same: string[], rows: Parsed[], 
         continue;
       }
       const others = here.filter((x) => !mine(x));
-      if (others.length) far(others[0], `للمندوب ${c} ${others.reduce((s, x) => s + x.count, 0)} طلب مستورد ليوم ${d}`, `${c} already has ${others.reduce((s, x) => s + x.count, 0)} order(s) imported for ${d}`);
+      if (others.length) far(others);
     }
     ok.push(r);
   }
@@ -448,7 +466,8 @@ export async function previewImport(ctx: Ctx, input: { sourceName: string; perio
   const dupFile = same.at(-1);
   // ملف سبق وفيه صفوف مرفوضة يُقبل ثانية (مثلًا بعد تسجيل مندوب كان ناقصًا)؛ صفوفه المستوردة سابقًا تُعلَّم مكررة ولا تُضاف
   const fileHash = same.length ? `${hash}:${same.length + 1}` : hash;
-  if (dupFile && dupFile.errorRows === 0) throw new DomainError(`هذا الملف مستورد مسبقًا (دفعة رقم ${dupFile.id}).`, `This file was already imported (batch ${dupFile.id}).`, 'DUPLICATE');
+  // وكذلك ملف حلّت محل صفوفه قيم دفعة لاحقة: إعادة رفعه هي طريق استرجاع قيمه
+  if (dupFile && dupFile.errorRows === 0 && (await prisma.orderRow.count({ where: { importId: dupFile.id, committed: true } })) >= dupFile.validRows) throw new DomainError(`هذا الملف مستورد مسبقًا (دفعة رقم ${dupFile.id}).`, `This file was already imported (batch ${dupFile.id}).`, 'DUPLICATE');
   const table = await readTable(input.buf, input.fileName);
   if (table.length > MAX_ORDER_ROWS + 1) throw tooManyRows(MAX_ORDER_ROWS);
   const drivers = await prisma.user.findMany({ where: { companyId: cid, driverCode: { not: null } }, select: { id: true, driverCode: true } });
@@ -456,7 +475,7 @@ export async function previewImport(ctx: Ctx, input: { sourceName: string; perio
   // تعارض مع ما سبق استيراده، من المصدر نفسه أو من غيره
   const found = await findClashes(prisma, cid, src.same, checked.rows, input.periodStart, input.periodEnd);
   const ok = found.ok, errors = [...checked.errors, ...found.errors], conflicts = found.conflicts;
-  const spans = await loadSpans(cid);
+  const spans = await loadSpans(cid, undefined, { from: input.periodStart, to: input.periodEnd });
   const byCode = new Map(drivers.map((d) => [d.driverCode!, d.id]));
   const batch = await prisma.$transaction(async (tx) => {
     await dropPreviews(tx, cid, { OR: [{ createdById: ctx.user.id }, { createdAt: { lt: new Date(Date.now() - STALE_PREVIEW_MS) } }] });
@@ -524,8 +543,8 @@ export async function commitImport(ctx: Ctx, batchId: number, acceptRejected: bo
       const mine = await tx.orderRow.findMany({ where: { importId: b.id, committed: false }, select: { kind: true, orderRef: true, orderAt: true, day: true, driverCode: true, count: true } });
       if (mine.length !== b.validRows) throw changed();
       const now = await findClashes(tx, cid, src.same, mine.map((x) => ({ ...x, row: 0, kind: x.kind as Parsed['kind'] })), b.periodStart, b.periodEnd);
-      const known = new Set(shown.map((x) => x.key));
-      if (now.errors.length || now.conflicts.length || now.other.some((x) => !known.has(x.key))) throw changed();
+      const known = new Map(shown.map((x) => [x.key, JSON.stringify(x.by)]));
+      if (now.errors.length || now.conflicts.length || now.other.some((x) => known.get(x.key) !== JSON.stringify(x.by))) throw changed();
       if (swap.length) {
         // لا نستبدل إلا القيمة التي رآها المستخدم في المعاينة
         const again = await findClashes(tx, cid, src.same, swap.map(({ old: _, ...x }) => ({ ...x, orderAt: x.orderAt ? new Date(x.orderAt) : null })), b.periodStart, b.periodEnd);

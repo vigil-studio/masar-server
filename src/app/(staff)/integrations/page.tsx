@@ -5,6 +5,7 @@ import { getT, fmtTime } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
 import { fmtSar } from '@/lib/money';
 import { paging, type SP } from '@/lib/paging';
+import { byCode } from '@/lib/sort';
 import { EXP_STATUS, PROVIDER, SYNC_ERROR, SYNC_RESULT, lbl } from '@/lib/labels';
 import { integrationOverview, type LinkState } from '@/server/integrations/runner';
 import { credentialViews } from '@/server/integrations/credentials';
@@ -31,7 +32,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
   ]);
   const pg = paging(sp, mapCount, 25);
   const maps = await prisma.providerVehicle.findMany({ where: { companyId: cid }, include: { vehicle: true }, orderBy: { id: 'desc' }, skip: pg.skip, take: pg.take });
-  const vehicles = manage ? (await prisma.vehicle.findMany({ where: { companyId: cid, archived: false }, select: { id: true, code: true, plate: true } })).sort((a, b) => a.code.localeCompare(b.code, 'en', { numeric: true })) : [];
+  const vehicles = manage ? (await prisma.vehicle.findMany({ where: { companyId: cid, archived: false }, select: { id: true, code: true, plate: true } })).sort(byCode) : [];
   const other = new Map((await prisma.fuelTransaction.findMany({ where: { companyId: cid, id: { in: openConflicts.map((c) => c.conflictWithId).filter((x): x is number => x != null) } }, include: { expense: { select: { id: true, status: true } } } })).map((x) => [x.id, x]));
   const shown = new Set<number>();
   const pairs = openConflicts.flatMap((a) => { const b = a.conflictWithId ? other.get(a.conflictWithId) : null; if (!b || shown.has(a.id)) return []; shown.add(a.id).add(b.id); return [[a, b] as const]; });
@@ -94,7 +95,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
         <h2>{t('مطابقة السيارات بأرقام المزوّد', 'Vehicle to provider ID mapping')} <span className="px-sub">{mapCount}</span></h2>
         <p className="small muted">{t('المزوّد الحقيقي لا يُطابق بالتخمين: كل سيارة تُربط برقمها لديه. العملية غير المطابقة لا تتحول لمصروف حتى تُربط.', 'Real providers are never matched by guessing: each vehicle is linked to its ID there. An unmatched transaction becomes an expense only after mapping.')}</p>
         {unmatched.length > 0 && <div className="notice warn"><b>{t('أرقام وصلت بلا سيارة مربوطة:', 'IDs received with no mapped vehicle:')}</b> {unmatched.map((u) => <span key={`${u.provider}-${u.externalVehicleId}-${u.externalPlate}`} className="chip"><bdi>{u.externalVehicleId}</bdi>{u.externalPlate && u.externalPlate !== u.externalVehicleId && <> (<bdi>{u.externalPlate}</bdi>)</>} · {lbl(PROVIDER, u.provider, locale)} · {u._count}</span>)}</div>}
-        {manage && <ActionForm action={mapVehicleAction} submit={t('ربط', 'Map')} submitClass="btn small" resetOnSuccess><div className="row">
+        {manage && <ActionForm action={mapVehicleAction} submit={t('ربط', 'Map')} submitClass="btn small"><div className="row">
           <select name="provider" required aria-label={t('المزوّد', 'Provider')}>{real.map((p) => <option key={p.provider} value={p.provider}>{lbl(PROVIDER, p.provider, locale)}</option>)}</select>
           <select name="vehicleId" required defaultValue="" aria-label={t('السيارة', 'Vehicle')}><option value="" disabled>{t('السيارة', 'Vehicle')}</option>{vehicles.map((v) => <option key={v.id} value={v.id}>{v.code} — {v.plate}</option>)}</select>
           <input name="externalId" required dir="ltr" placeholder={t('رقم السيارة لدى المزوّد', 'Vehicle ID at provider')} aria-label={t('رقم السيارة لدى المزوّد', 'Vehicle ID at provider')} />
@@ -104,7 +105,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
       </section>
       <section className="card flush mt">
         <h2>{t('سجل المزامنة', 'Sync log')}</h2>
-        {runs.some((r) => r.invalid > 0) && <p className="small muted pad">{t('«غير صالح»: سجلات وصلت من المزوّد ولم تُحفظ لأن تاريخها أو مبلغها غير مقروء، أو مبلغها صفر أو سالب (مثل عملية معكوسة). راجعها في حساب المزوّد، فهي لا تغيّر ما سُجّل هنا.', '“Invalid”: records received from the provider and not saved because the date or amount was unreadable, or the amount was zero or negative (such as a reversed fill). Check them in the provider account; they do not change what is recorded here.')}</p>}
+        {runs.some((r) => r.invalid > 0) && <p className="small muted pad">{t('«غير صالح»: سجلات وصلت من المزوّد ولم تُحفظ لأن تاريخها أو مبلغها غير مقروء، أو مبلغها صفر أو سالب (مثل عملية معكوسة) أو أعلى من حد السجل الواحد. راجعها في حساب المزوّد، فهي لا تغيّر ما سُجّل هنا.', '“Invalid”: records received from the provider and not saved because the date or amount was unreadable, or the amount was zero, negative (such as a reversed fill) or above the limit for one record. Check them in the provider account; they do not change what is recorded here.')}</p>}
         {runs.length === 0 ? <Empty title={t('لا مزامنات بعد', 'No syncs yet')} /> : <div className="table-wrap"><table className="m-rec"><thead><tr><th>{t('الوقت', 'Time')}</th><th>{t('المزوّد', 'Provider')}</th><th>{t('النتيجة', 'Result')}</th><th className="num">{t('جديد', 'New')}</th><th className="num">{t('مكرر', 'Duplicate')}</th><th className="num">{t('غير مطابق', 'Unmatched')}</th><th className="num">{t('تعارض', 'Conflicts')}</th><th className="num">{t('غير صالح', 'Invalid')}</th><th className="num">{t('محاولات', 'Attempts')}</th></tr></thead>
           <tbody>{runs.map((r) => <tr key={r.id}><td className="small nowrap m-t">{fmtTime(r.startedAt, locale)}</td><td className="small" data-k={t('المزوّد', 'Provider')}>{lbl(PROVIDER, r.provider, locale)}</td><td className="m-s"><Badge tone={SYNC_RESULT[r.result]?.tone}>{lbl(SYNC_RESULT, r.result, locale)}</Badge>{r.errorCode && <div className="tiny">{lbl(SYNC_ERROR, r.errorCode, locale)}</div>}</td><td className="num" data-k={t('جديد', 'New')}>{r.added}</td><td className="num" data-k={t('مكرر', 'Duplicate')}>{r.duplicates}</td><td className="num" data-k={t('غير مطابق', 'Unmatched')}>{r.unmatched}</td><td className="num" data-k={t('تعارض', 'Conflicts')}>{r.conflicts}</td><td className="num" data-k={t('غير صالح', 'Invalid')}>{r.invalid > 0 ? <b className="warn-t">{r.invalid}</b> : 0}</td><td className="num" data-k={t('محاولات', 'Attempts')}>{r.attempts}</td></tr>)}</tbody></table></div>}
       </section>

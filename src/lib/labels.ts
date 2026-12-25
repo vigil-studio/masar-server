@@ -60,7 +60,7 @@ export const SYNC_ERROR: Record<string, L> = {
   RATE_LIMIT: m('تجاوزنا حد الطلبات لدى المزوّد. سنحاول لاحقًا.', 'Provider rate limit reached. Will retry later.'),
   TIMEOUT: m('لم يرد المزوّد في الوقت المحدد.', 'The provider did not respond in time.'),
   UNAVAILABLE: m('خدمة المزوّد غير متاحة الآن.', 'The provider service is unavailable right now.'),
-  BAD_RESPONSE: m('رد المزوّد بصيغة غير متوقعة، ولم يُحفظ شيء.', 'Unexpected provider response. Nothing was saved.'),
+  BAD_RESPONSE: m('رد المزوّد بصيغة غير متوقعة، فتوقفت المزامنة.', 'Unexpected provider response, so the sync stopped.'),
   INTERNAL: m('تعذّر حفظ البيانات داخل المنصة.', 'Could not save the data in the platform.'),
 };
 export const STAGE_KIND_TONE: Record<string, L['tone']> = { OPEN: 'hot', WORKING: 'warn', CLOSED: 'ok', CANCELLED: 'info' };
@@ -111,6 +111,7 @@ export const AUDIT_ACTION: Record<string, L> = {
   'odometer.manual': m('قراءة عداد يدوية', 'Manual odometer reading'), 'odometer.correct': m('تصحيح قراءة عداد', 'Odometer corrected'),
   'custody.assign': m('تعيين سيارة لمندوب', 'Vehicle assigned'), 'custody.pickup': m('تأكيد الاستلام من المندوب', 'Pickup confirmed by driver'),
   'custody.pickup_on_behalf': m('توثيق الاستلام بالنيابة', 'Pickup documented on behalf'), 'custody.return_request': m('طلب تسليم', 'Return requested'),
+  'custody.return_request_on_behalf': m('طلب تسليم بالنيابة', 'Return requested on behalf'), 'custody.return_reject': m('رفض طلب تسليم', 'Return request rejected'),
   'custody.close': m('اعتماد التسليم وإغلاق العهدة', 'Return approved, custody closed'), 'custody.cancel': m('إلغاء تعيين', 'Assignment cancelled'),
   'accident.create': m('تسجيل حادث', 'Accident recorded'), 'accident.status': m('تغيير حالة حادث', 'Accident status changed'), 'accident.assign': m('إسناد حادث', 'Accident assigned'),
   'accident.update': m('تعديل بيانات حادث', 'Accident edited'), 'accident.link_issue': m('ربط بلاغ إصلاح بحادث', 'Repair issue linked to accident'), 'accident.files': m('إرفاق ملفات بحادث', 'Files added to accident'),
@@ -122,11 +123,11 @@ export const AUDIT_ACTION: Record<string, L> = {
   'issue.create': m('بلاغ جديد', 'Issue reported'), 'issue.stage': m('تغيير مرحلة بلاغ', 'Issue stage changed'), 'issue.assign': m('إسناد بلاغ', 'Issue assigned'), 'issue.update': m('تحديث تفاصيل بلاغ', 'Issue details updated'),
   'estimate.create': m('تقدير إصلاح', 'Repair estimate'), 'estimate.approve': m('موافقة على تقدير', 'Estimate approved'), 'estimate.reject': m('رفض تقدير', 'Estimate rejected'),
   'expense.create': m('تسجيل مصروف', 'Expense recorded'), 'expense.approve': m('اعتماد مصروف', 'Expense approved'), 'expense.reject': m('رفض مصروف', 'Expense rejected'),
-  'expense.return': m('إعادة مصروف للمراجعة', 'Expense returned for review'), 'expense.correct': m('تصحيح مصروف', 'Expense corrected'), 'expense.rent_prepare': m('إعداد سجل إيجار', 'Rent record prepared'),
-  'settlement.create': m('تسجيل تسوية', 'Settlement recorded'), 'settlement.approve': m('اعتماد تسوية', 'Settlement approved'), 'settlement.reject': m('رفض تسوية', 'Settlement rejected'),
-  'fuel.sync': m('جلب سجلات الوقود', 'Fuel records fetched'), 'orders.import': m('استيراد تقرير طلبات', 'Order report imported'), 'orders.close_rejected': m('إغلاق صفوف مرفوضة', 'Rejected rows closed'),
+  'expense.return': m('إعادة مصروف للمراجعة', 'Expense returned for review'), 'expense.correct': m('تصحيح مصروف', 'Expense corrected'), 'expense.reopen': m('إعادة فتح عملية وقود', 'Fuel transaction reopened'), 'expense.rent_prepare': m('إعداد سجل إيجار', 'Rent record prepared'),
+  'settlement.create': m('تسجيل تسوية', 'Settlement recorded'), 'settlement.approve': m('اعتماد تسوية', 'Settlement approved'), 'settlement.reject': m('رفض تسوية', 'Settlement rejected'), 'settlement.void': m('إلغاء تسوية معتمدة', 'Approved settlement voided'),
+  'fuel.sync': m('جلب سجلات الوقود', 'Fuel records fetched'), 'orders.import': m('استيراد تقرير طلبات', 'Order report imported'), 'orders.replace': m('استبدال تقرير طلبات', 'Order report replaced'), 'orders.close_rejected': m('إغلاق صفوف مرفوضة', 'Rejected rows closed'),
   'settings.update': m('تعديل الإعدادات', 'Settings changed'), 'stage.update': m('تعديل مراحل البلاغات', 'Issue stages changed'), 'stage.create': m('إضافة مرحلة بلاغ', 'Issue stage added'), 'category.update': m('تعديل تصنيف مصروف', 'Expense category changed'), 'category.create': m('إضافة تصنيف مصروف', 'Expense category added'),
-  'report.export': m('تصدير تقرير', 'Report exported'),
+  'attachment.add': m('إضافة مرفقات', 'Attachments added'), 'report.export': m('تصدير تقرير', 'Report exported'),
   'company.init': m('تهيئة شركة ومالك أول', 'Company and first owner created'), 'setup.vehicles': m('استيراد سيارات', 'Vehicles imported'), 'setup.drivers': m('استيراد مناديب', 'Drivers imported'), 'setup.custody': m('استيراد عهد سابقة', 'Past custody imported'), 'user.issue_passwords': m('إصدار كلمات مرور مؤقتة', 'Temporary passwords issued'),
   'demo.seed': m('تهيئة البيانات التجريبية', 'Demo data initialised'),
 };

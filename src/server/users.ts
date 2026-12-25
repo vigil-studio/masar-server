@@ -1,4 +1,4 @@
-import { prisma } from '@/lib/db';
+import { prisma, type Tx } from '@/lib/db';
 import { audit } from '@/lib/audit';
 import { type Ctx, requirePerm, normalizePhone, hashPassword, tempPassword, throttle, validatePassword, verifyOrDummy, MAX_PASSWORD } from '@/lib/auth';
 import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
@@ -19,8 +19,14 @@ async function assertCanGrantRole(ctx: Ctx, roleId: number) {
 
 const OPEN_CUSTODY = ['PENDING_PICKUP', 'ACTIVE', 'RETURN_REQUESTED'];
 
-async function ownerCount(companyId: number, excludeUserId?: number) {
-  return prisma.user.count({ where: { companyId, active: true, role: { kind: 'OWNER' }, ...(excludeUserId ? { id: { not: excludeUserId } } : {}) } });
+/**
+ * داخل المعاملة: يبقى مالك نشط واحد على الأقل، والمنفّذ نفسه ما زال نشطًا.
+ * الفحص خارجها يسمح لمالكين أن يعطّل كل منهما الآخر في اللحظة نفسها، فلا يبقى من يعتمد أو يعيد مالكًا.
+ */
+async function assertOwnerRemains(tx: Tx, ctx: Ctx, leavingId: number, msg: DomainError) {
+  const owners = await tx.user.findMany({ where: { companyId: ctx.user.companyId, active: true, role: { kind: 'OWNER' }, id: { not: leavingId } }, select: { id: true } });
+  if (!owners.length) throw msg;
+  if (ctx.kind === 'OWNER' && !owners.some((o) => o.id === ctx.user.id)) throw new ForbiddenError();
 }
 
 export async function createUser(ctx: Ctx, input: { name: string; phone: string; roleId: number; driverCode?: string | null }) {
@@ -58,9 +64,6 @@ export async function updateUser(ctx: Ctx, id: number, input: { name: string; ro
   if (ctx.kind !== 'OWNER' && u.role.kind === 'OWNER') throw new ForbiddenError();
   if (ctx.kind !== 'OWNER' && u.id !== ctx.user.id) await assertCanGrantRole(ctx, u.roleId); // لا يعدّل من هو أعلى منه
   const role = await assertCanGrantRole(ctx, input.roleId);
-  if (u.role.kind === 'OWNER' && role.kind !== 'OWNER' && (await ownerCount(ctx.user.companyId, u.id)) === 0) {
-    throw new DomainError('لا يمكن إزالة آخر مالك.', 'You cannot remove the last owner.');
-  }
   const name = String(input.name ?? '').trim();
   if (name.length < 2 || name.length > 80) throw new DomainError('اكتب الاسم.', 'Enter the name.');
   const driverCode = input.driverCode?.trim() || null;
@@ -69,6 +72,7 @@ export async function updateUser(ctx: Ctx, id: number, input: { name: string; ro
   if (driverCode && driverCode !== u.driverCode && !/^[A-Za-z0-9-]{2,20}$/.test(driverCode)) throw new DomainError('رقم المندوب: حروف إنجليزية وأرقام فقط.', 'Driver ID: letters, digits and dashes only.');
   if (driverCode && driverCode !== u.driverCode && (await prisma.user.findFirst({ where: { companyId: ctx.user.companyId, driverCode } }))) throw new DomainError('رقم المندوب مستخدم.', 'Driver ID already in use.');
   await prisma.$transaction(async (tx) => {
+    if (u.role.kind === 'OWNER' && role.kind !== 'OWNER') await assertOwnerRemains(tx, ctx, u.id, new DomainError('لا يمكن إزالة آخر مالك.', 'You cannot remove the last owner.'));
     // مندوب عليه عهدة لا يُنقل إلى دور إداري: تبقى العهدة باسم من لا يستطيع تسليمها
     if (leavesDriving && (await tx.custody.count({ where: { driverId: id, status: { in: OPEN_CUSTODY } } }))) throw new DomainError('على المندوب عهدة مفتوحة. أغلقها قبل تغيير دوره.', 'This driver has an open custody. Close it before changing the role.', 'OPEN_CUSTODY');
     await tx.user.update({ where: { id }, data: { name, roleId: role.id, driverCode, sessionVersion: u.roleId !== role.id ? { increment: 1 } : undefined } });
@@ -84,8 +88,8 @@ export async function setUserActive(ctx: Ctx, id: number, active: boolean, reaso
   if (u.id === ctx.user.id) throw new DomainError('لا يمكنك تعطيل حسابك.', 'You cannot deactivate your own account.');
   if (ctx.kind !== 'OWNER' && u.role.kind === 'OWNER') throw new ForbiddenError();
   if (ctx.kind !== 'OWNER') await assertCanGrantRole(ctx, u.roleId);
-  if (!active && u.role.kind === 'OWNER' && (await ownerCount(ctx.user.companyId, u.id)) === 0) throw new DomainError('لا يمكن تعطيل آخر مالك.', 'You cannot deactivate the last owner.');
   await prisma.$transaction(async (tx) => {
+    if (!active && u.role.kind === 'OWNER') await assertOwnerRemains(tx, ctx, u.id, new DomainError('لا يمكن تعطيل آخر مالك.', 'You cannot deactivate the last owner.'));
     // داخل المعاملة: تعيين يُسجَّل في اللحظة نفسها لا يمر
     if (!active && (await tx.custody.count({ where: { driverId: id, status: { in: OPEN_CUSTODY } } }))) throw new DomainError('لدى المستخدم عهدة مفتوحة. أغلقها أولًا.', 'This user has an open custody. Close it first.');
     await tx.user.update({ where: { id }, data: { active, sessionVersion: { increment: 1 } } });

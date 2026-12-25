@@ -7,13 +7,18 @@
 import './_env';
 import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { guardProblems, migrationState } from '../src/lib/env-check';
+import { guardProblems, leftAside, migrationState } from '../src/lib/env-check';
 import { backup } from './backup';
 import { OpsError, assertNotInUse, checkFlags, dbFile, failpoint, inspectDb, migrateAndGuard, openDb, removeStaged, requireSpace, run, say, shelve, short, stamp, swapIn, warn } from './_ops';
 
 run(async () => {
   checkFlags(['--server-stopped']);
   const target = dbFile(), fresh = !existsSync(target), staged = `${target}.staging-${stamp()}-${process.pid}`, stopped = process.argv.includes('--server-stopped');
+  // انقطاع الكهرباء بين خطوتي التبديل يترك القاعدة باسمها المؤقت. لا تُنشأ قاعدة فارغة مكانها فتبدو البيانات كأنها ضاعت
+  const aside = fresh ? leftAside(target) : [];
+  if (aside.length) throw new OpsError(
+    `القاعدة ${target} غير موجودة، وبجانبها قاعدة من تبديل لم يكتمل: ${aside.join('، ')}. أعد تسميتها إلى ${path.basename(target)} (ومعها ملفاتها الجانبية إن وُجدت)، أو استعد نسخة: npm run restore. لم يتغير شيء.`,
+    `Database ${target} is missing, and next to it is one left by an interrupted swap: ${aside.join(', ')}. Rename it back to ${path.basename(target)} (with its side files, if any), or restore a backup: npm run restore. Nothing was changed.`);
   if (!fresh) {
     const db = openDb(target);
     let m: Awaited<ReturnType<typeof migrationState>>, guards: Awaited<ReturnType<typeof guardProblems>>;

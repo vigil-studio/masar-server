@@ -30,14 +30,14 @@ export async function returnRequestAction(_: ActionState, f: FormData) {
 }
 export async function approveReturnAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => {
-    await approveReturn(ctx, fd.id(f, 'custodyId'), fd.str(f, 'note'));
+    await approveReturn(ctx, fd.id(f, 'custodyId'), fd.str(f, 'note'), fd.str(f, 'requestedAt'));
     return { message: t('تم اعتماد التسليم وإغلاق العهدة.', 'Return approved; custody closed.') };
   }, '/');
 }
 export async function rejectReturnAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => {
-    await rejectReturn(ctx, fd.id(f, 'custodyId'), fd.str(f, 'reason'));
-    return { message: t('رُفض طلب التسليم. العهدة فعلية والمندوب أُشعر.', 'Return request rejected. Custody is active again and the driver was notified.') };
+    await rejectReturn(ctx, fd.id(f, 'custodyId'), fd.str(f, 'reason'), fd.str(f, 'requestedAt'));
+    return { message: t('رُفض طلب التسليم وأُلغيت قراءة عداده. العهدة فعلية والمندوب أُشعر.', 'Return request rejected and its odometer reading voided. Custody is active again and the driver was notified.') };
   }, '/');
 }
 export async function cancelAssignAction(_: ActionState, f: FormData) {

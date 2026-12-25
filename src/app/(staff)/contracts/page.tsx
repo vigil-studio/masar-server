@@ -80,7 +80,7 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
           {manage && (
             <section className="card">
               <h2>{t('إضافة مكتب تأجير', 'Add rental office')}</h2>
-              <ActionForm action={saveOfficeAction} submit={t('حفظ', 'Save')} resetOnSuccess>
+              <ActionForm action={saveOfficeAction} submit={t('حفظ', 'Save')}>
                 <div className="stack">
                   <input name="name" placeholder={t('اسم المكتب', 'Office name')} aria-label={t('اسم المكتب', 'Office name')} required />
                   <input name="contact" placeholder={t('اسم المسؤول', 'Contact person')} aria-label={t('اسم المسؤول', 'Contact person')} />

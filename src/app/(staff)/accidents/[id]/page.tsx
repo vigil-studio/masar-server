@@ -31,7 +31,7 @@ export default async function AccidentPage({ params }: { params: Promise<{ id: s
   const names = new Map((await prisma.user.findMany({ where: { id: { in: [...new Set(events.map((e) => e.byId))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   const assignable = staff.filter((u) => effectivePerms(u.role.kind, u.role.permissions).has('accidents.manage'));
   const sum = sumExpenses(expenses);
-  const openIssue = a.issues.find((i) => i.stage.kind !== 'CANCELLED');
+  const openIssue = a.issues.find((i) => ['OPEN', 'WORKING'].includes(i.stage.kind));
   const FIELD: Record<string, string> = { occurredAt: t('الوقت', 'time'), place: t('المكان', 'place'), description: t('الوصف', 'description'), externalRef: t('المرجع الخارجي', 'external reference'), externalBy: t('الجهة المصدرة', 'issuer'), custodyId: t('العهدة', 'custody'), driverId: t('المندوب', 'driver') };
   const st = (v: string | null) => (v ? lbl(ACCIDENT_STATUS, v, locale) : '—');
   const line = (e: (typeof events)[number]) => {
@@ -87,7 +87,7 @@ export default async function AccidentPage({ params }: { params: Promise<{ id: s
             <ul className="timeline">{events.map((e) => (
               <li key={e.id} className={e.kind === 'CREATED' ? 'hot' : ''}><div>{line(e)}</div>{e.note && ['STATUS', 'NOTE'].includes(e.kind) && <div className="small"><bdi>{e.note}</bdi></div>}<div className="when"><bdi>{names.get(e.byId)}</bdi> · {fmtTime(e.at, locale)}</div></li>
             ))}</ul>
-            {manage && !closed && <ActionForm action={accidentNoteAction} submit={t('إضافة ملاحظة', 'Add note')} submitClass="btn small" resetOnSuccess><input type="hidden" name="id" value={id} /><textarea name="note" required placeholder={t('إجراء تم أو ملاحظة متابعة', 'Action taken or follow-up note')} aria-label={t('ملاحظة', 'Note')} /></ActionForm>}
+            {manage && !closed && <ActionForm action={accidentNoteAction} submit={t('إضافة ملاحظة', 'Add note')} submitClass="btn small"><input type="hidden" name="id" value={id} /><textarea name="note" required placeholder={t('إجراء تم أو ملاحظة متابعة', 'Action taken or follow-up note')} aria-label={t('ملاحظة', 'Note')} /></ActionForm>}
           </section>
           {canCost && (
             <section className="card" id="costs">

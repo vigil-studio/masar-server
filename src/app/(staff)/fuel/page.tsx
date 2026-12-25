@@ -31,7 +31,7 @@ export default async function Fuel({ searchParams }: { searchParams: Promise<Rec
     <>
       <Head title={t('الوقود', 'Fuel')} sub={t('مصدر بيانات الوقود: ربط مباشر مع مزوّد عبر API فقط، بلا إدخال يدوي.', 'Fuel data comes from a direct provider API only, with no manual entry.')} />
       {(company.isDemo || !active.length) && <div className="notice warn">
-        <b>{company.isDemo ? t('مزوّد تجريبي — بيانات وهمية.', 'Demo provider — synthetic data.') : t('لا يوجد مزوّد وقود مربوط.', 'No fuel provider is connected.')}</b> {t('الربط الفعلي مع إدريس «واعي» وبتروآب غير مفعّل، ويحتاج توثيق API رسميًا وصلاحية وصول من حساب الشركة.', 'The real Aldrees WAIE and PetroApp integrations are not active; they need official API documentation and access granted from the company account.')}{ctx.perms.has('integrations.view') && <> <Link className="link" href="/integrations">{t('ما الذي ينقص؟', 'What is missing?')}</Link></>}
+        <b>{company.isDemo ? t('مزوّد تجريبي — بيانات وهمية.', 'Demo provider — synthetic data.') : t('لا يوجد مزوّد وقود مربوط.', 'No fuel provider is connected.')}</b> {t('الربط الفعلي مع مزوّد الوقود غير مفعّل لهذه الشركة، ويحتاج صلاحية وصول من حسابها لدى المزوّد.', 'No real fuel provider is active for this company; it needs access granted from its provider account.')}{ctx.perms.has('integrations.view') && <> <Link className="link" href="/integrations">{t('ما الذي ينقص؟', 'What is missing?')}</Link></>}
       </div>}
       <div className="grid g2">
         <section className="card">
@@ -52,7 +52,7 @@ export default async function Fuel({ searchParams }: { searchParams: Promise<Rec
             <li>{t('المزوّد يُعرّف عبر واجهة برمجية موحّدة داخل المنصة (Adapter).', 'The provider plugs in through a single adapter interface.')}</li>
             <li>{t('كل سيارة تُربط برقمها لدى المزوّد، والعملية غير المطابقة تنتظر الربط.', 'Each vehicle is linked to its provider ID; unmatched transactions wait for mapping.')}</li>
             <li>{t('لا تدخل التكلفة قبل اعتماد المالك.', 'They do not count before owner approval.')}</li>
-            <li>{t('التفعيل الفعلي يحتاج: توثيق API، ومفتاح وصول يُحفظ في متغيرات البيئة على الخادم.', 'Going live needs API documentation and an access key stored in server environment variables.')}</li>
+            <li>{t('التفعيل الفعلي يحتاج صلاحية وصول من المزوّد. يدخلها المالك في صفحة «الربط»، وتُحفظ مشفّرة.', 'Going live needs access granted by the provider. The owner enters it on the Integrations page, where it is stored encrypted.')}</li>
           </ol>
         </section>
       </div>

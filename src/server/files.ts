@@ -69,10 +69,23 @@ export async function withStoredFiles<T>(ctx: Ctx, entity: Entity, files: Checke
   }
 }
 
+/** إعادة إرسال بالمفتاح نفسه: هل الملفات هي التي حُفظت؟ */
+export async function sameFiles(companyId: number, entity: Entity, entityId: number, files: CheckedFile[]) {
+  if (!files.length) return true;
+  const kept = await prisma.attachment.findMany({ where: { companyId, entity, entityId }, select: { size: true } });
+  const left = kept.map((k) => k.size);
+  return files.every((f) => { const at = left.indexOf(f.buf.length); if (at < 0) return false; left.splice(at, 1); return true; });
+}
+/** وصل الأول ثم عُدّل النموذج وأُرسل: لا نقول «تم» ونسقط التعديل */
+export const alreadySaved = (number: number, what: 'issue' | 'accident') => (what === 'issue'
+  ? new DomainError(`وصل بلاغك رقم ${number} من الإرسال السابق، والتعديل الأخير لم يُحفظ. افتح البلاغ وأضف ما تغيّر.`, `Your issue #${number} was saved by the earlier send; the latest changes were not. Open it and add what changed.`, 'ALREADY_SAVED')
+  : new DomainError(`وصل الحادث رقم ${number} من الإرسال السابق، والتعديل الأخير لم يُحفظ. افتح الحادث وأضف ما تغيّر.`, `Accident #${number} was saved by the earlier send; the latest changes were not. Open it and add what changed.`, 'ALREADY_SAVED'));
+
 /** إضافة ملفات لسجل موجود، مع سطر في سجل التدقيق: من أضاف ماذا ومتى */
 export async function storeFiles(ctx: Ctx, entity: Entity, entityId: number, files: CheckedFile[]) {
   if (!files.length) return;
   await withStoredFiles(ctx, entity, files, async (tx, attach) => {
+    await assertNotDecided(ctx, entity, entityId, tx); // قرار صدر بين الفحص والحفظ
     await attach(entityId);
     await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'attachment.add', entity, entityId, after: { files: files.map((f) => f.name) } });
   });
@@ -80,17 +93,18 @@ export async function storeFiles(ctx: Ctx, entity: Entity, entityId: number, fil
 
 /**
  * هل يحق لهذا المستخدم إضافة مرفق لهذا السجل الآن؟ الفحص هنا في الخادم؛ إخفاء النموذج في الصفحة ليس حماية.
- * المندوب: سجله هو، بصلاحيته، وما زال مفتوحًا. الموظف: صلاحية إدارة القسم، والسجل المالي المبتوت فيه للمالك فقط.
+ * المندوب: سجله هو، بصلاحيته، وما زال مفتوحًا. الموظف: صلاحية إدارة القسم (ويضيف فاتورة الورشة أو تقريرها بعد إغلاق البلاغ)، والسجل المالي المبتوت فيه للمالك فقط.
  */
 export async function assertCanAttach(ctx: Ctx, entity: Entity, entityId: number) {
   if (!(await canAccessEntity(ctx, entity, entityId))) throw new ForbiddenError();
   const shut = (ar: string, en: string) => new DomainError(ar, en, 'CLOSED');
-  if (entity === 'issue') {
-    const i = await prisma.issue.findUniqueOrThrow({ where: { id: entityId }, select: { stage: { select: { kind: true } } } });
-    if (['CLOSED', 'CANCELLED'].includes(i.stage.kind)) throw shut('البلاغ مغلق، ولا تُضاف له مرفقات.', 'The issue is closed; no attachments can be added.');
-  }
   if (ctx.kind === 'DRIVER') {
-    if (entity === 'issue') { if (!ctx.perms.has('driver.issues')) throw new ForbiddenError(); return; }
+    if (entity === 'issue') {
+      if (!ctx.perms.has('driver.issues')) throw new ForbiddenError();
+      const i = await prisma.issue.findUniqueOrThrow({ where: { id: entityId }, select: { stage: { select: { kind: true } } } });
+      if (['CLOSED', 'CANCELLED'].includes(i.stage.kind)) throw shut('البلاغ مغلق، ولا تُضاف له مرفقات.', 'The issue is closed; no attachments can be added.');
+      return;
+    }
     if (entity === 'accident') return; // addAccidentFiles يفحص الصلاحية وإغلاق الحادث
     if (entity === 'custody') {
       if (!ctx.perms.has('driver.handover')) throw new ForbiddenError();
@@ -103,11 +117,28 @@ export async function assertCanAttach(ctx: Ctx, entity: Entity, entityId: number
   const need = { vehicle: 'vehicles.manage', contract: 'contracts.manage', issue: 'issues.manage', expense: 'expenses.create', settlement: 'expenses.create', custody: 'custody.manage', accident: 'accidents.manage' } as const;
   const perm = need[entity as keyof typeof need];
   if (!perm || !ctx.perms.has(perm)) throw new ForbiddenError();
-  // مصروف اعتُمد أو رُفض: مستنده جزء مما قرره المالك، فلا يضيفه غيره بعد القرار
-  if (entity === 'expense' && ctx.kind !== 'OWNER') {
-    const e = await prisma.expense.findUniqueOrThrow({ where: { id: entityId }, select: { status: true } });
-    if (e.status === 'APPROVED' || e.status === 'REJECTED') throw new DomainError('المصروف مبتوت فيه. إضافة مستند له بعد القرار للمالك فقط، أو صحّح المصروف ليُعاد اعتماده.', 'This expense is already decided. Only the owner can add a document after the decision, or correct the expense so it is approved again.', 'DECIDED');
+  await assertNotDecided(ctx, entity, entityId, prisma);
+}
+
+/** مصروف أو تسوية صدر فيها قرار: المستند جزء مما قرره المالك، فلا يضيفه غيره بعد القرار */
+async function assertNotDecided(ctx: Ctx, entity: Entity, id: number, db: Tx) {
+  if (ctx.kind === 'OWNER' || (entity !== 'expense' && entity !== 'settlement')) return;
+  const r = entity === 'expense' ? await db.expense.findUniqueOrThrow({ where: { id }, select: { status: true } }) : await db.settlement.findUniqueOrThrow({ where: { id }, select: { status: true } });
+  if (r.status !== 'PENDING' && r.status !== 'RETURNED') throw new DomainError('صدر القرار في هذا السجل، وإضافة مستند له للمالك فقط. المصروف المعتمد يعيده المالك للمراجعة أولًا.', 'This record is already decided, so only the owner can add a document. For an approved expense, ask the owner to return it for review first.', 'DECIDED');
+}
+
+/** صور العهد مع مناسبتها: الاستلام، أو طلب التسليم الحالي، أو ما بينهما (طلب سابق رُفض). للموظفين فقط. */
+export async function custodyPhotos(ctx: Ctx, custodies: { id: number; startAt: Date | null; returnRequestedAt: Date | null }[]) {
+  const out = new Map<number, { id: number; fileName: string; at: Date; phase: 'PICKUP' | 'RETURN' | 'EARLIER' }[]>();
+  if (!custodies.length || ctx.kind === 'DRIVER' || !(ctx.perms.has('custody.manage') || ctx.perms.has('vehicles.view'))) return out;
+  const by = new Map(custodies.map((c) => [c.id, c]));
+  for (const a of await prisma.attachment.findMany({ where: { companyId: ctx.user.companyId, entity: 'custody', entityId: { in: [...by.keys()] } }, orderBy: { id: 'asc' } })) {
+    const c = by.get(a.entityId)!, at = a.createdAt.getTime();
+    // الصورة تُحفظ مع طلبها في معاملة واحدة، فيكفي وقتها لمعرفة مناسبتها
+    const phase = c.returnRequestedAt && at >= c.returnRequestedAt.getTime() - 5000 ? 'RETURN' : c.startAt && at > c.startAt.getTime() + 60_000 ? 'EARLIER' : 'PICKUP';
+    out.set(a.entityId, [...(out.get(a.entityId) ?? []), { id: a.id, fileName: a.fileName, at: a.createdAt, phase }]);
   }
+  return out;
 }
 
 /**

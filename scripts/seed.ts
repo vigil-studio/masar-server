@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:
 import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
 import { seedDemo, isEmpty } from '../src/server/seed';
-import { OpsError, accountsFile, checkFlags, dbFile, failpoint, openDb, rename, run, say, storagePath } from './_ops';
+import { OpsError, accountsFile, checkFlags, dbFile, failpoint, openDb, rename, run, say, storagePath, warn } from './_ops';
 
 /** place: خطوة أخيرة بعد اعتماد القاعدة (التبديل عند إعادة التهيئة). فشلها يتراجع عن الملفات أيضًا. */
 export async function runSeed(db: PrismaClient, place?: () => Promise<void>) {
@@ -52,6 +52,8 @@ if (process.argv[1]?.endsWith('seed.ts')) run(async () => {
   const db = openDb(file);
   try {
     if (!(await isEmpty(db))) {
+      const draft = `${accountsFile()}.new`; // انقطاع بعد اعتماد القاعدة وقبل تسمية ملف الحسابات
+      if (existsSync(draft)) warn(`ملف حسابات من تعبئة انقطعت في آخرها: ${draft}. إن لم تعمل كلمات الملف الحالي فهي فيه.`, `Accounts file from a seed interrupted at its last step: ${draft}. If the current file's passwords do not work, look there.`);
       if (!process.argv.includes('--if-empty')) throw new OpsError('قاعدة البيانات ليست فارغة. لم يتغير شيء. لإعادة التهيئة: npm run demo:reset -- --yes', 'The database is not empty. Nothing was changed. To reset the demo: npm run demo:reset -- --yes');
       return say('قاعدة البيانات تحتوي بيانات. لم تُغيَّر. لإعادة التهيئة: npm run demo:reset -- --yes', 'The database already has data. Nothing was changed. To reset the demo: npm run demo:reset -- --yes');
     }
