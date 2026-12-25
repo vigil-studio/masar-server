@@ -98,6 +98,22 @@ const ok = (v: unknown, why: string) => { if (!v) throw new Error(why); };
       await page.goto(`${BASE}/expenses?status=APPROVED`); await page.locator('.period-custom > summary').first().click(); await page.fill('.period-pop input[name=from]', '2026-10-01'); await page.fill('.period-pop input[name=to]', '2026-10-31');
       await Promise.all([page.waitForURL(/from=2026-10-01/), page.click('.period-pop button')]); ok(page.url().includes('status=APPROVED'), 'ضاعت التصفية'); await ctx.close();
     });
+    for (const lang of ['ar', 'en'] as const) await test(`صفوف القوائم على الجوال: لا نص فوق نص (${lang})`, async () => {
+      const { ctx, page } = await open('owner', { mobile: true, lang });
+      for (const width of [320, 375, 430]) for (const u of ['/accidents?status=ALL', '/issues?view=all', '/vehicles', '/contracts', '/custody', '/documents', '/tasks', '/approvals', '/expenses', '/notifications', '/users']) {
+        await page.setViewportSize({ width, height: 740 }); await page.goto(BASE + u);
+        // مستطيلات النص الفعلية (لا الصناديق): سطران من نصين مختلفين لا يتقاطعان
+        const hit = await page.evaluate(() => {
+          const out: { t: string; r: DOMRect; n: Node }[] = [], w = document.createTreeWalker(document.querySelector('main')!, NodeFilter.SHOW_TEXT);
+          for (let n = w.nextNode(); n; n = w.nextNode()) { const e = n.parentElement!; if (!n.textContent!.trim() || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || e.closest('.sr, option, noscript, script')) continue; const g = document.createRange(); g.selectNodeContents(n); for (const r of g.getClientRects()) { let c: Element | null = e; while (c && !/auto|scroll|hidden|clip/.test(getComputedStyle(c).overflowY + getComputedStyle(c).overflowX)) c = c.parentElement; const k = c?.getBoundingClientRect(); if (r.width > 2 && r.height > 2 && (!k || c === document.body || c === document.documentElement || (r.top >= k.top - 1 && r.bottom <= k.bottom + 1 && r.left >= k.left - 1 && r.right <= k.right + 1))) out.push({ t: n.textContent!.trim().slice(0, 30), r, n }); } }
+          for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) { const a = out[i], b = out[j]; if (a.n === b.n) continue; const x = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), y = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top); if (x > 3 && y > Math.min(a.r.height, b.r.height) * 0.5) return `«${a.t}» فوق «${b.t}»`; }
+          return null;
+        });
+        if (hit) await page.screenshot({ path: `test-results/screens/ux/overlap-${lang}.png`, fullPage: true });
+        ok(!hit, `${u} ${width}: ${hit}`);
+      }
+      await ctx.close();
+    });
     await test('المالك يعتمد تقدير الإصلاح من صفحة البلاغ على الجوال', async () => {
       const e = (await db.repairEstimate.findFirst({ where: { status: 'PENDING' } })) ?? await db.repairEstimate.create({ data: { issueId: (await db.issue.findFirstOrThrow({ where: { companyId: cid } })).id, amount: 45000, note: 'تقدير للاختبار', createdById: (await db.user.findFirstOrThrow({ where: { phone: '0500000002' } })).id } });
       await db.issue.update({ where: { id: e.issueId }, data: { coverage: 'NOT_COVERED' } });
