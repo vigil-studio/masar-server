@@ -115,6 +115,10 @@ let lastPrune = 0;
  */
 const checking = new Map<string, number>();
 class StillChecking extends Error {}
+/** بلغ الفشل العام حده: تُحوَّل المحاولة إلى الطابور البطيء */
+class GoSlow extends Error {}
+/** أكثر ما يُستثنى من المحاولات الجارية في الحد العام: دخول جماعي سليم لا يبطئ أحدًا، وهجوم متزامن لا يتجاوز الحد إلا بهذا القدر */
+const GLOBAL_GRACE = 40;
 const MAX_WAITING = 50;
 let waiting = 0;
 const busy = () => new DomainError('طلبات دخول كثيرة الآن. أعد المحاولة بعد لحظات.', 'Many sign-ins right now. Try again in a moment.', 'RATE_LIMIT');
@@ -122,19 +126,30 @@ const busy = () => new DomainError('طلبات دخول كثيرة الآن. أ�
  * يحجز المحاولة قبل فحص كلمة المرور: العدّ والتسجيل في معاملة واحدة (والمعاملات مصفوفة داخل العملية)،
  * فلا تمر مئة محاولة متزامنة من الحد لأن كلًّا منها عدّ قبل أن تُسجَّل الأخرى. المحاولة تُسجَّل فاشلة ثم تُعلَّم ناجحة عند النجاح.
  */
-async function reserve(limits: { key: string; max: number }[], extra: string[] = [], track = false): Promise<number[]> {
-  const since = new Date(Date.now() - WINDOW_MS);
-  return prisma.$transaction(async (tx) => {
-    for (const { key, max } of limits) {
-      const n = await tx.loginAttempt.count({ where: { key, ok: false, at: { gte: since } } });
-      if (n >= max) throw n - (checking.get(key) ?? 0) >= max ? tooMany() : new StillChecking();
-    }
-    if (track) for (const key of [...limits.map((l) => l.key), ...extra]) checking.set(key, (checking.get(key) ?? 0) + 1);
-    // السجل لا يكبر بلا حد: ما مضى عليه يوم يُحذف، مرة كل ساعة على الأكثر
-    if (Date.now() - lastPrune > 3600_000) { lastPrune = Date.now(); await tx.loginAttempt.deleteMany({ where: { at: { lt: new Date(Date.now() - 86400_000) } } }); }
-    const rows = await tx.loginAttempt.createManyAndReturn({ data: [...limits.map((l) => l.key), ...extra].map((key) => ({ key, ok: false })), select: { id: true } });
-    return rows.map((r) => r.id);
-  });
+async function reserve(limits: { key: string; max: number }[], extra: string[] = [], o: { track?: boolean; globalMax?: number } = {}): Promise<{ ids: number[]; release: () => void }> {
+  const since = new Date(Date.now() - WINDOW_MS), keys = [...limits.map((l) => l.key), ...extra];
+  let counted = false;
+  const release = () => {
+    if (!counted) return;
+    counted = false;
+    for (const key of keys) { const n = (checking.get(key) ?? 1) - 1; if (n > 0) checking.set(key, n); else checking.delete(key); }
+  };
+  try {
+    const ids = await prisma.$transaction(async (tx) => {
+      const fails = (key: string) => tx.loginAttempt.count({ where: { key, ok: false, at: { gte: since } } });
+      if (o.globalMax != null && (await fails('global')) - Math.min(checking.get('global') ?? 0, GLOBAL_GRACE) >= o.globalMax) throw new GoSlow();
+      for (const { key, max } of limits) {
+        const n = await fails(key);
+        if (n >= max) throw n - (checking.get(key) ?? 0) >= max ? tooMany() : new StillChecking();
+      }
+      if (o.track) { counted = true; for (const key of keys) checking.set(key, (checking.get(key) ?? 0) + 1); }
+      // السجل لا يكبر بلا حد: ما مضى عليه يوم يُحذف، مرة كل ساعة على الأكثر
+      if (Date.now() - lastPrune > 3600_000) { lastPrune = Date.now(); await tx.loginAttempt.deleteMany({ where: { at: { lt: new Date(Date.now() - 86400_000) } } }); }
+      const rows = await tx.loginAttempt.createManyAndReturn({ data: keys.map((key) => ({ key, ok: false })), select: { id: true } });
+      return rows.map((r) => r.id);
+    });
+    return { ids, release };
+  } catch (e) { release(); throw e; } // معاملة لم تُحفظ لا تترك محاولة محسوبة جارية إلى الأبد
 }
 /** النجاح يُكتب داخل طابور المعاملات أيضًا: كتابة خارجه تنافسه على قفل SQLite، فيفشل دخول صحيح وقت الذروة */
 const markOk = (ids: number[], userId?: number) => prisma.$transaction(async (tx) => {
@@ -144,7 +159,7 @@ const markOk = (ids: number[], userId?: number) => prisma.$transaction(async (tx
 
 /** حد محاولات لعملية حساسة غير الدخول (مثل كلمة المرور الحالية عند تغييرها). يرجع دالة تُستدعى عند النجاح. */
 export async function throttle(key: string, max = MAX_FAIL) {
-  const ids = await reserve([{ key, max }]);
+  const { ids } = await reserve([{ key, max }]);
   return () => markOk(ids);
 }
 
@@ -160,8 +175,11 @@ export async function checkLogin(phoneRaw: string, password: string, ip: string 
   ];
   // الحد العام: عند كثرة الفشل تمر محاولات الأجهزة غير المعروفة واحدة واحدة بتأخير ثابت (لا يمكن موازاتها)،
   // وطابور الانتظار محدود؛ ما زاد عنه يُرفض مؤقتًا. الأجهزة المعروفة لرقمها لا تدخل الطابور.
-  const globalFails = (await prisma.loginAttempt.count({ where: { key: 'global', ok: false, at: { gte: new Date(Date.now() - WINDOW_MS) } } })) - (checking.get('global') ?? 0);
-  if (globalFails >= MAX_FAIL_GLOBAL && !known) {
+  // القرار داخل معاملة الحجز نفسها: قرار قبلها كانت تمر منه كل المحاولات المتزامنة معًا.
+  try {
+    return await finishLogin(phone, password, limits, known ? undefined : MAX_FAIL_GLOBAL);
+  } catch (e) {
+    if (!(e instanceof GoSlow)) throw e;
     if (slowQueue >= SLOW_QUEUE_MAX) throw new DomainError('المنصة مشغولة بمحاولات دخول كثيرة. حاول بعد دقيقة.', 'Too many login attempts right now. Try again in a minute.', 'RATE_LIMIT');
     slowQueue++;
     const prev = slowLane;
@@ -176,11 +194,10 @@ export async function checkLogin(phoneRaw: string, password: string, ip: string 
       release();
     }
   }
-  return finishLogin(phone, password, limits);
 }
 
-async function finishLogin(phone: string, password: string, limits: { key: string; max: number }[]) {
-  const ids = await reserveOrWait(limits);
+async function finishLogin(phone: string, password: string, limits: { key: string; max: number }[], globalMax?: number) {
+  const { ids, release } = await reserveOrWait(limits, globalMax);
   try {
     const u = await prisma.user.findUnique({ where: { phone } });
     // كلمة أطول من الحد لا تُحسب بصمتها أصلًا: محاولة فاشلة محسوبة بلا كلفة
@@ -189,15 +206,15 @@ async function finishLogin(phone: string, password: string, limits: { key: strin
     await markOk(ids, u.id);
     return u;
   } finally {
-    for (const key of [...limits.map((l) => l.key), 'global']) { const n = (checking.get(key) ?? 1) - 1; if (n > 0) checking.set(key, n); else checking.delete(key); }
+    release();
   }
 }
 
 /** يحجز المحاولة، وينتظر إن كان الحد بلغته محاولات ما زالت تُفحص. الانتظار محدود بالوقت وبعدد المنتظرين. */
-async function reserveOrWait(limits: { key: string; max: number }[]) {
+async function reserveOrWait(limits: { key: string; max: number }[], globalMax?: number) {
   const until = Date.now() + 10_000;
   for (;;) {
-    try { return await reserve(limits, ['global'], true); } catch (e) { if (!(e instanceof StillChecking)) throw e; }
+    try { return await reserve(limits, ['global'], { track: true, globalMax }); } catch (e) { if (!(e instanceof StillChecking)) throw e; }
     if (Date.now() > until || waiting >= MAX_WAITING) throw busy();
     waiting++;
     try { await new Promise((r) => setTimeout(r, 100)); } finally { waiting--; }

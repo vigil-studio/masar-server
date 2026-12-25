@@ -1102,6 +1102,14 @@ details[open]:not(.acct, .pop, .period-custom)::details-content { block-size: au
   .seg { block-size: auto; }
   .num-link { min-inline-size: 44px; min-block-size: 44px; }
   .toast button { min-inline-size: 44px; min-block-size: 44px; margin-block: -10px; }
+  .tb-btn, .top-tools summary, a.back { min-block-size: 44px; }
+  a.back, .crumb-back { display: inline-flex; align-items: center; }
+  .crumb-back { min-block-size: 44px; }
+  .top-brand .side-brand { min-block-size: 44px; min-inline-size: 44px; align-items: center; }
+  /* رابط داخل سطر: الحشو العمودي يوسّع مساحة اللمس ولا يحرك السطر */
+  a.link, a.rowlink, .linkbtn, summary.link { padding-block: 11px; }
+  button.linkbtn, summary.link { margin-block: -11px; }
+  .leaflet-touch .leaflet-bar a { inline-size: 40px; block-size: 40px; line-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-iteration-count: 1 !important; animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }

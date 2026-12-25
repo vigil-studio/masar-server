@@ -32,5 +32,7 @@ describe('سقف الرفع المتزامن', () => {
     await expect(boundedBytes(stream([1, 400]), 1000, 100)).rejects.toBeInstanceOf(ReadTimeout);
     expect((await boundedBytes(stream([60, 60, 60, 60]), 1000, 200))?.length).toBe(40);
     expect(await boundedBytes(stream([1, 1, 1]), 25, 200)).toBeNull();
+    // إرسال متقطع لا يصمت أبدًا لا يحجز المكان أكثر من المدة الكلية
+    await expect(boundedBytes(stream(Array.from({ length: 20 }, () => 60)), 1000, 200, 300)).rejects.toBeInstanceOf(ReadTimeout);
   });
 });

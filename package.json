@@ -5,7 +5,7 @@
   "description": "مسار | MASAR by VIGIL — منصة مراقبة سيارات التوصيل وتكاليفها",
   "scripts": {
     "dev": "next dev -H 0.0.0.0 -p 3100",
-    "build": "next build",
+    "build": "node scripts/patch-react.mjs && next build",
     "start": "next start -H 0.0.0.0 -p 3100",
     "start:prod": "tsx scripts/migrate.ts && next start -H 0.0.0.0 -p 3100",
     "migrate": "tsx scripts/migrate.ts",
@@ -13,7 +13,7 @@
     "company:init": "tsx scripts/migrate.ts && tsx --conditions=react-server scripts/company-init.ts",
     "db:migrate": "prisma migrate dev && tsx scripts/migrate.ts",
     "demo:reset": "tsx scripts/reset-demo.ts",
-    "online:build": "prisma generate && tsx --conditions=react-server scripts/online-build.ts && next build",
+    "online:build": "prisma generate && tsx --conditions=react-server scripts/online-build.ts && node scripts/patch-react.mjs && next build",
     "online:start": "node --max-old-space-size=400 scripts/online-start.mjs",
     "online:check": "tsx scripts/online-check.ts",
     "film": "tsx --conditions=react-server scripts/film.ts",
@@ -29,6 +29,7 @@
     "test:e2e:clean": "tsx tests/e2e/clean.ts",
     "test:e2e:fleet": "tsx --conditions=react-server tests/e2e/fleet.ts",
     "test:e2e:crawl": "tsx --conditions=react-server tests/e2e/crawl.ts",
+    "test:e2e:hydrate": "tsx --conditions=react-server tests/e2e/hydrate.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

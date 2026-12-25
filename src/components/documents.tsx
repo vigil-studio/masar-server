@@ -21,8 +21,8 @@ export function daysLeftText(n: number | null, t: TT) {
 }
 
 const DateField = ({ name, label, t }: { name: 'issue' | 'expiry'; label: string; t: TT }) => (
-  <div className="field"><span id={`${name}-l`}>{label}</span>
-    <div className="date-cal"><input name={`${name}Date`} placeholder="YYYY-MM-DD" dir="ltr" inputMode="numeric" maxLength={10} aria-labelledby={`${name}-l`} />
+  <div className="field"><span>{label}</span>
+    <div className="date-cal"><input name={`${name}Date`} placeholder="YYYY-MM-DD" dir="ltr" inputMode="numeric" maxLength={10} aria-label={label} />
       <select name={`${name}Calendar`} defaultValue="" aria-label={`${label}: ${t('التقويم', 'calendar')}`}><option value="">{t('التقويم', 'Calendar')}</option><option value="GREGORIAN">{t('ميلادي', 'Gregorian')}</option><option value="HIJRI">{t('هجري', 'Hijri')}</option></select></div>
   </div>
 );
