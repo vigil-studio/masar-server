@@ -76,6 +76,11 @@ async function prepareFiles(data: FormData): Promise<string | null> {
   return null;
 }
 
+/** بعد إرسال فشل بلا سبب مقروء: false جلسة منتهية، true الخادم يرد والجلسة سليمة، null لا وصول إلى الخادم */
+async function signedIn(): Promise<boolean | null> {
+  try { const r = await fetch('/api/session', { cache: 'no-store', signal: AbortSignal.timeout(6000) }); return r.ok ? ((await r.json()) as { signedIn: boolean }).signedIn : null; } catch { return null; }
+}
+
 export function ActionForm({ action, children, submit, pending, className, submitClass, confirm, hideSubmit, tempLabel, keepOnSuccess }: Props) {
   // بلا JavaScript يُرسل النموذج إلى الإجراء مباشرة. ومعه نغلّفه: انقطاع الشبكة رسالة في النموذج، لا شاشة خطأ تمسح ما كُتب والصور.
   const [native, nativeAction] = useActionState(action, null);
@@ -86,6 +91,9 @@ export function ActionForm({ action, children, submit, pending, className, submi
       // الصفحة مفتوحة من قبل تحديث المنصة: إعادة الإرسال لن تنجح أبدًا من هذه الصفحة
       if (unstable_isUnrecognizedActionError(e)) return { ok: false, at, error: ar() ? 'حُدّثت المنصة منذ فتحت هذه الصفحة، ولم يُحفظ شيء. انسخ ما كتبته، ثم حدّث الصفحة وأعد الإدخال.' : 'The platform was updated after you opened this page, and nothing was saved. Copy what you wrote, reload the page, then enter it again.' };
       if (e instanceof Error && 'digest' in e) return { ok: false, at, error: ar() ? 'حدث خطأ غير متوقع في الخادم. ما كتبته باقٍ هنا. أعد المحاولة، وإن تكرر أبلغ مسؤول المنصة.' : 'Unexpected server error. Your entries are still here. Try again, and tell your administrator if it repeats.' };
+      const live = await signedIn();
+      if (live === false) return { ok: false, at, error: ar() ? 'انتهت الجلسة ولم يُحفظ شيء. سجّل الدخول من نافذة أخرى، ثم أعد الإرسال من هنا: ما كتبته وصورك باقية.' : 'Your session expired and nothing was saved. Sign in from another tab, then send again from here: your entries and photos are still here.' };
+      if (live) return { ok: false, at, error: ar() ? 'لم يكتمل الإرسال: الخادم مشغول أو انقطع الاتصال لحظة. ما كتبته باقٍ هنا. انتظر ثوانيَ، وتأكد أن العملية لم تُحفظ، ثم أعد الإرسال.' : 'Sending did not finish: the server is busy or the connection dropped. Your entries are still here. Wait a few seconds, check whether it was already saved, then send again.' };
       return { ok: false, at, error: ar() ? 'تعذّر الوصول إلى الخادم. ما كتبته باقٍ هنا. تأكد من الاتصال، ثم من أن العملية لم تُحفظ، وأعد الإرسال.' : 'Could not reach the server. Your entries are still here. Check your connection, check whether it was already saved, then send again.' };
     }
   }, null);

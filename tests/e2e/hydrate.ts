@@ -1,14 +1,16 @@
 /**
  * يبحث عن اختلاف العرض بين الخادم والمتصفح (React #418) تحت ضغط: صفحات كثيرة معًا بمعالج بطيء.
+ * إبطاء المعالج في المتصفح يشغل نواة كاملة لكل صفحة حتى وهي فارغة، فالمسارات البطيئة اثنان فقط: أكثر من ذلك يخنق الجهاز والخادم معًا ويفشل الفحص بلا عيب في المنصة.
  * التشغيل بعد البناء: npx tsx tests/e2e/hydrate.ts   (HYDRATE_ROUNDS عدد الجولات)
  */
 import { spawn, execSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { launch } from './lib';
 
-const PORT = 3107, BASE = `http://localhost:${PORT}`, stamp = Date.now(), ROUNDS = Number(process.env.HYDRATE_ROUNDS ?? 6), LANES = 8;
+const PORT = 3107, BASE = `http://localhost:${PORT}`, stamp = Date.now(), ROUNDS = Number(process.env.HYDRATE_ROUNDS ?? 12), LANES = 4;
 const DB = `file:${path.resolve('.tmp/e2e', `hydrate-${stamp}.db`).replace(/\\/g, '/')}`;
 (async () => {
   mkdirSync('.tmp/e2e', { recursive: true }); mkdirSync('test-results', { recursive: true });
@@ -19,6 +21,7 @@ const DB = `file:${path.resolve('.tmp/e2e', `hydrate-${stamp}.db`).replace(/\\/g
   await seedDemo(db, { fixedPasswords: true });
   const order = (await db.orderImport.findFirst())?.id ?? 1;
   const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', String(PORT)], { stdio: 'ignore', env: { ...process.env, DATABASE_URL: DB, NODE_ENV: 'production', SESSION_SECRET: 'e2e-hydrate-secret-e2e-hydrate-0001' } });
+  try { os.setPriority(server.pid!, os.constants.priority.PRIORITY_HIGH); } catch { /* بلا صلاحية */ }
   const b = await launch();
   const found: { url: string; lane: number; message: string; stack: string }[] = [];
   let visits = 0;

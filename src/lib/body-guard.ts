@@ -11,10 +11,11 @@ export const PAGE_BUDGET = 3 * MAX_BODY;
 /** مسارا الرفع في الواجهة البرمجية: يتحققان من الرمز قبل القراءة، ولهما سقفهما في src/server/api/http.ts. ما عداهما، وأي كتابة غريبة للمسار، يخضع للحد الصغير */
 const API_UPLOAD = /^\/api\/v1\/(accidents|documents)(\?|$)/;
 
-type Req = Pick<IncomingMessage, 'method' | 'url' | 'headers'>;
+type Req = Pick<IncomingMessage, 'method' | 'url' | 'headers' | 'rawHeaders'>;
 /** 0: يمر. رقم: يُرفض به. 'session': جسم كبير على صفحة، يحتاج جلسة صحيحة ومكانًا */
 export function sizeVerdict(req: Req): number | 'session' {
   if (req.method === 'GET' || req.method === 'HEAD') return 0;
+  if (req.rawHeaders.length >= 400) return 431; // إصدارات Node الأقدم تُسقط ما زاد من الترويسات بصمت، فيختفي الطول والجسم باقٍ
   const url = req.url ?? '';
   if (API_UPLOAD.test(url)) return 0;
   if (req.headers['transfer-encoding']) return 411; // المتصفح يرسل الطول دائمًا
@@ -62,26 +63,28 @@ function watch(req: IncomingMessage, res: ServerResponse) {
  * فبلا هذا الحارس تكفي طلبات كبيرة متزامنة على صفحة الدخول، بلا حساب، لإسقاط الخادم. يعمل قبل Next على كل خادم HTTP في العملية.
  */
 export function installBodyGuard() {
-  const proto = http.Server.prototype as unknown as { emit: (ev: string, ...a: unknown[]) => boolean; masarGuard?: true };
-  if (proto.masarGuard) return;
+  const g = globalThis as { __masarGuard?: typeof handle }, proto = http.Server.prototype as unknown as { emit: (ev: string, ...a: unknown[]) => boolean; masarGuard?: true };
+  g.__masarGuard = handle;
+  if (proto.masarGuard) return; // scripts/boot-guard.mjs سبقه ويقرأ __masarGuard
   proto.masarGuard = true;
   const emit = proto.emit;
   proto.emit = function (this: unknown, ev: string, ...a: unknown[]) {
-    if (ev !== 'request') return emit.call(this, ev, ...a);
-    const [req, res] = a as [IncomingMessage, ServerResponse], v = sizeVerdict(req);
-    const refuse = (status: number) => { res.writeHead(status, { connection: 'close', ...(status === 503 ? { 'retry-after': '5' } : {}) }).end(); };
-    if (v === 0) return emit.call(this, ev, ...a);
-    if (v !== 'session') { refuse(v); return true; }
-    void sessionUid(req.headers.cookie).then((uid) => {
-      if (res.destroyed || req.destroyed || req.socket.destroyed) return;
-      if (!uid) { refuse(413); return; }
-      const slot = hold(uid, Number(req.headers['content-length']));
-      if (!slot) { refuse(503); return; }
-      // المقبس أيضًا: رد في صف الانتظار على الاتصال نفسه (pipelining) قد لا يصله close إذا انقطع المقبس قبل دوره
-      const { socket } = req, free = () => { slot.release(); socket.removeListener('close', free); };
-      res.once('close', free); socket.once('close', free); watch(req, res);
-      emit.call(this, ev, ...a);
-    }).catch((e: unknown) => { console.error('[body-guard]', e); if (!res.headersSent && !res.destroyed) refuse(503); });
-    return true;
+    return ev === 'request' ? handle(a[0] as IncomingMessage, a[1] as ServerResponse, () => emit.call(this, ev, ...a)) : emit.call(this, ev, ...a);
   };
+}
+function handle(req: IncomingMessage, res: ServerResponse, next: () => boolean): boolean {
+  const v = sizeVerdict(req), refuse = (status: number) => { res.writeHead(status, { connection: 'close', ...(status === 503 ? { 'retry-after': '5' } : {}) }).end(); };
+  if (v === 0) return next();
+  if (v !== 'session') { refuse(v); return true; }
+  void sessionUid(req.headers.cookie).then((uid) => {
+    if (res.destroyed || req.destroyed || req.socket.destroyed) return;
+    if (!uid) { refuse(401); return; } // النموذج يسأل /api/session فيعرف المستخدم أن جلسته انتهت
+    const slot = hold(uid, Number(req.headers['content-length']));
+    if (!slot) { refuse(503); return; }
+    // المقبس أيضًا: رد في صف الانتظار على الاتصال نفسه (pipelining) قد لا يصله close إذا انقطع المقبس قبل دوره
+    const { socket } = req, free = () => { slot.release(); socket.removeListener('close', free); };
+    res.once('close', free); socket.once('close', free); watch(req, res);
+    next();
+  }).catch((e: unknown) => { console.error('[body-guard]', e); if (!res.headersSent && !res.destroyed) refuse(503); });
+  return true;
 }

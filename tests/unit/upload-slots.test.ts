@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { boundedBytes, ReadTimeout } from '@/lib/bounded';
 import { authedRoute, fields, issueToken } from '@/server/api/http';
 import { MAX_BODY } from '@/lib/limits';
+import { execFileSync } from 'node:child_process';
 import { sealData } from 'iron-session';
 import { hold, PAGE_BUDGET, sessionUid, sizeVerdict } from '@/lib/body-guard';
 import { prisma } from '@/lib/db';
@@ -44,9 +45,10 @@ describe('سقف الرفع المتزامن', () => {
   }, 20000);
 
   it('أجسام الصفحات الكبيرة: الحجم والمسار أولًا، ثم ختم الجلسة، ثم سقف لكل مستخدم وللجميع', async () => {
-    const MB = 1024 * 1024, v = (url: string, len: number, o: { method?: string; te?: string } = {}) => sizeVerdict({ method: o.method ?? 'POST', url, headers: { 'content-length': String(len), 'transfer-encoding': o.te } });
+    const MB = 1024 * 1024, v = (url: string, len: number, o: { method?: string; te?: string; raw?: number } = {}) => sizeVerdict({ method: o.method ?? 'POST', url, rawHeaders: Array(o.raw ?? 20).fill('a'), headers: { 'content-length': String(len), 'transfer-encoding': o.te } });
     expect([v('/login', 500), v('/login', 24 * MB), v('/login', MAX_BODY + 1), v('/login', 0, { te: 'chunked' }), v('/x', 0, { method: 'GET' })]).toEqual([0, 'session', 413, 411, 0]);
     expect([v('/api/v1/accidents', 24 * MB), v('/api/v1/documents?x=1', 24 * MB), v('/api/v1/nope', 24 * MB), v('/api/../login', 24 * MB), v('/api/v1/accidents/../../../login', 24 * MB), v('/API/v1/accidents', MAX_BODY + 1), v('/api/v1/auth/login', 900 * 1024)]).toEqual([0, 0, 413, 413, 413, 413, 0]);
+    expect([v('/login', 0, { raw: 2002 }), v('/api/v1/accidents', 0, { raw: 400 })]).toEqual([431, 431]);
     const password = process.env.SESSION_SECRET!, seal = (d: object, p = password) => sealData(d, { password: p });
     const { user } = await freshDriver(), u = await prisma.user.findUniqueOrThrow({ where: { id: user.id } }), good = { uid: u.id, sv: u.sessionVersion, k: 'web', sid: `guard-${u.id}` }, cookie = async (d: object, p?: string) => `masar_lang=ar; masar_session=${await seal(d, p)}`;
     expect(await sessionUid(await cookie(good))).toBe(u.id);
@@ -59,6 +61,11 @@ describe('سقف الرفع المتزامن', () => {
     const three = hold(2, MAX_BODY), four = hold(3, MAX_BODY); expect([!!three, !!four]).toEqual([true, true]); expect(hold(4, MAX_BODY)).toBeNull();
     one!.release(); one!.release(); const five = hold(4, 24 * MB); expect(!!five).toBe(true); expect(hold(5, 2 * MB)).toBeNull(); // الفك مرتين لا يحسب مرتين
     for (const x of [two, three, four, five]) x!.release(); const all = hold(6, PAGE_BUDGET); expect(!!all).toBe(true); all!.release();
+  });
+
+  it('قبل اكتمال الإقلاع: الإرسال الكبير يُرفض والقراءة والنموذج الصغير يمران، ثم يستلم الحارس الكامل', () => {
+    const code = `const http=await import('node:http');const s=http.createServer((q,r)=>{q.resume();r.end('ok')});await new Promise(r=>s.listen(0,'127.0.0.1',r));const u='http://127.0.0.1:'+s.address().port;const p=(n)=>fetch(u,{method:'POST',body:'a'.repeat(n)}).then(r=>r.status,()=>503);const out=[(await fetch(u)).status,await p(100),await p(9e5)];globalThis.__masarGuard=(q,r,next)=>q.method==='POST'?(r.writeHead(418).end(),true):next();out.push(await p(100),(await fetch(u)).status);console.log(JSON.stringify(out));process.exit(0)`;
+    expect(JSON.parse(execFileSync(process.execPath, ['--import', './scripts/boot-guard.mjs', '--input-type=module', '-e', code], { encoding: 'utf8' }))).toEqual([200, 200, 503, 418, 200]);
   });
 
   it('اتصال ساكن يُقطع، والبطيء المستمر يكمل', async () => {

@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "next dev -H 0.0.0.0 -p 3100",
     "build": "node scripts/patch-react.mjs && next build",
-    "start": "next start -H 0.0.0.0 -p 3100",
-    "start:prod": "tsx scripts/migrate.ts && next start -H 0.0.0.0 -p 3100",
+    "start": "node --import ./scripts/boot-guard.mjs node_modules/next/dist/bin/next start -H 0.0.0.0 -p 3100",
+    "start:prod": "tsx scripts/migrate.ts && node --import ./scripts/boot-guard.mjs node_modules/next/dist/bin/next start -H 0.0.0.0 -p 3100",
     "migrate": "tsx scripts/migrate.ts",
     "setup": "tsx scripts/migrate.ts && tsx scripts/seed.ts --if-empty",
     "company:init": "tsx scripts/migrate.ts && tsx --conditions=react-server scripts/company-init.ts",

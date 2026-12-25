@@ -3,6 +3,7 @@
  * كلمة مرور واحدة سهلة لحسابات العرض الثلاثة، بطلب المالك: البيانات مصطنعة وتُمحى، والحسابات لا يمكن تعديلها.
  * لتغييرها دون تعديل الكود: أضف ONLINE_DEMO_PASSWORD في لوحة الاستضافة. المطلوب دائمًا: SESSION_SECRET.
  */
+import './boot-guard.mjs';
 import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';

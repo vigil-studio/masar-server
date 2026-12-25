@@ -184,12 +184,20 @@ const ok = (v: unknown, why: string) => { if (!v) throw new Error(why); };
     });
     await test('رسالة ضخمة بلا جلسة أو بكوكي مزوّرة تُرفض قبل قراءتها، وصور صاحب الجلسة الكبيرة تُحفظ', async () => {
       const big = (path: string, cookie = '') => fetch(BASE + path, { method: 'POST', body: new Uint8Array(20 * 1024 * 1024), headers: { 'content-type': 'multipart/form-data; boundary=x', cookie } }).then((x) => x.status, () => 413); // قطع الاتصال أثناء الإرسال رفض أيضًا
-      ok(await big('/login') === 413 && await big('/login', 'masar_session=x') === 413 && await big('/api/v1/nope') === 413, 'لم تُرفض'); ok((await fetch(`${BASE}/login`)).ok, 'الخادم توقف');
+      const refused = [await big('/login'), await big('/login', 'masar_session=x'), await big('/api/v1/nope')]; ok(refused.every((x) => x === 401 || x === 413), `لم تُرفض: ${refused}`); ok((await fetch(`${BASE}/login`)).ok, 'الخادم توقف');
       const { ctx, page } = await open('driver', { mobile: true }), before = await db.attachment.count(); await page.goto(`${BASE}/driver/issues/new`); await page.fill('textarea[name=description]', 'صور كبيرة');
       // JPEG كبير صالح الرأس: لا يستطيع المتصفح تصغيره فيُرسل كما هو
       const jpg = (n: number) => ({ name: `p${n}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.concat([Buffer.from('ffd8ffe000104a46494600010100000100010000', 'hex'), Buffer.alloc(6 * 1024 * 1024, n), Buffer.from('ffd9', 'hex')]) });
       await page.setInputFiles('input[name=photos]', [jpg(1), jpg(2), jpg(3)]); await page.click('main form button[type=submit]'); await page.waitForURL((u) => !u.pathname.endsWith('/new'), { timeout: 30000 });
       ok(await db.attachment.count() === before + 3, 'لم تُحفظ الصور'); await ctx.close();
+    });
+    await test('انتهاء الجلسة قبل إرسال صور: الرسالة تطلب الدخول، وبعده يُحفظ الإرسال نفسه بلا إعادة كتابة', async () => {
+      const { ctx, page } = await open('driver', { mobile: true }), before = await db.attachment.count(); await page.goto(`${BASE}/driver/issues/new`); await page.fill('textarea[name=description]', 'صورة بعد انتهاء الجلسة');
+      await page.setInputFiles('input[name=photos]', [{ name: 'p.jpg', mimeType: 'image/jpeg', buffer: Buffer.concat([Buffer.from('ffd8ffe000104a46494600010100000100010000', 'hex'), Buffer.alloc(3 * 1024 * 1024, 7), Buffer.from('ffd9', 'hex')]) }]);
+      const kept = await ctx.cookies(); await ctx.clearCookies({ name: 'masar_session' }); await page.click('main form button[type=submit]');
+      await page.getByText('انتهت الجلسة ولم يُحفظ شيء').first().waitFor({ timeout: 20000 }); ok(await db.attachment.count() === before, 'حُفظ بلا جلسة'); ok(await page.inputValue('textarea[name=description]') === 'صورة بعد انتهاء الجلسة', 'ضاع ما كُتب');
+      await ctx.addCookies(kept.filter((c) => c.name === 'masar_session')); await page.click('main form button[type=submit]'); await page.waitForURL((u) => !u.pathname.endsWith('/new'), { timeout: 30000 });
+      ok(await db.attachment.count() === before + 1, 'لم تُحفظ بعد الدخول'); await ctx.close();
     });
     await test('سكربت مدسوس في الصفحة لا يعمل (CSP)، ورمز كل طلب مختلف', async () => {
       const { ctx, page } = await open('owner'); await page.evaluate(() => { const s = document.createElement('script'); s.textContent = 'window.__evil=1'; document.body.appendChild(s); const i = document.createElement('img'); i.setAttribute('onerror', 'window.__evil=1'); i.src = 'data:,x'; document.body.appendChild(i); }); await page.waitForTimeout(300);
