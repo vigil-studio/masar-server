@@ -45,20 +45,19 @@
     "lucide-react": "^0.577.0",
     "next": "^15.5.31",
     "playwright-core": "^1.66.1",
+    "prisma": "^6.19.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "server-only": "^0.0.1",
-    "zod": "^3.25.76"
+    "tsx": "^4.23.16"
   },
   "devDependencies": {
     "@types/leaflet": "^1.9.23",
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "prisma": "^6.19.3",
-    "tsx": "^4.23.16",
     "typescript": "^5.9.3",
-    "vitest": "^3.2.7"
+    "vitest": "^4.1.12"
   },
   "allowScripts": {
     "@prisma/client@6.19.3": true,
@@ -67,6 +66,11 @@
     "prisma@6.19.3": true
   },
   "overrides": {
-    "rollup": "npm:@rollup/wasm-node@^4"
+    "rollup": "npm:@rollup/wasm-node@^4",
+    "unzipper": "^0.12.5",
+    "uuid": "^11.1.1",
+    "postcss": "^8.5.35",
+    "effect": "^3.22.6",
+    "deepmerge-ts": "^8.0.3"
   }
 }
