@@ -518,7 +518,8 @@ html[dir='ltr'] .xt td.net { padding-right: 24px; }
 .skel .panel-x i:first-child { inline-size: 40%; block-size: 18px; }
 .skel .panel-x i:nth-child(even) { inline-size: 78%; }
 .page { position: relative; }
-.page[aria-busy='true']::before { content: ''; position: fixed; z-index: 35; inset-inline: 0; top: 0; block-size: 3px; background: var(--accent); transform-origin: left; animation: busy 1.4s var(--ease-out) 150ms both; }
+html[data-nav] body::before, .page[aria-busy='true']::before { content: ''; position: fixed; z-index: 35; inset-inline: 0; top: 0; block-size: 3px; background: var(--accent); transform-origin: left; animation: busy 1.4s var(--ease-out) 150ms both; }
+html[dir='rtl'][data-nav] body::before, html[dir='rtl'] .page[aria-busy='true']::before { transform-origin: right; }
 .tb-btn { display: inline-grid; place-items: center; min-inline-size: 40px; block-size: 38px; padding: 0 8px; border-radius: 8px; font-size: 14px; font-weight: 600; color: var(--ink-2); }
 .tb-btn:hover { background: var(--soft); }
 .tabbar, .sheet-wrap { display: none; }

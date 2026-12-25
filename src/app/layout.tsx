@@ -8,6 +8,7 @@ import '@fontsource/ibm-plex-sans/700.css';
 import './globals.css';
 import type { Metadata, Viewport } from 'next';
 import { getLocale } from '@/lib/i18n';
+import { NavProgress } from '@/components/NavProgress';
 
 export const metadata: Metadata = {
   title: 'مسار | MASAR by VIGIL',
@@ -20,7 +21,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const locale = await getLocale();
   return (
     <html lang={locale} dir={locale === 'ar' ? 'rtl' : 'ltr'}>
-      <body>{children}</body>
+      <body><NavProgress />{children}</body>
     </html>
   );
 }
