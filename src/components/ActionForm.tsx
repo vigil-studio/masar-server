@@ -1,7 +1,7 @@
 'use client';
 import { createContext, Fragment, useActionState, useContext, useEffect, useLayoutEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
 import { useFormStatus } from 'react-dom';
-import { unstable_rethrow } from 'next/navigation';
+import { unstable_isUnrecognizedActionError, unstable_rethrow } from 'next/navigation';
 import type { ActionState } from '@/app/actions/_run';
 import { MAX_FILE, MAX_FILES, MAX_TOTAL } from '@/lib/limits';
 
@@ -82,7 +82,11 @@ export function ActionForm({ action, children, submit, pending, className, submi
   const [sent, formAction, sending] = useActionState<ActionState, FormData>(async (prev, data) => {
     try { return await action(prev, data); } catch (e) {
       unstable_rethrow(e); // الانتقال لصفحة أخرى ليس خطأ
-      return { ok: false, at: Date.now(), error: ar() ? 'تعذّر الوصول إلى الخادم. ما كتبته باقٍ هنا. تأكد من الاتصال، ثم من أن العملية لم تُحفظ، وأعد الإرسال.' : 'Could not reach the server. Your entries are still here. Check your connection, check whether it was already saved, then send again.' };
+      const at = Date.now();
+      // الصفحة مفتوحة من قبل تحديث المنصة: إعادة الإرسال لن تنجح أبدًا من هذه الصفحة
+      if (unstable_isUnrecognizedActionError(e)) return { ok: false, at, error: ar() ? 'حُدّثت المنصة منذ فتحت هذه الصفحة، ولم يُحفظ شيء. انسخ ما كتبته، ثم حدّث الصفحة وأعد الإدخال.' : 'The platform was updated after you opened this page, and nothing was saved. Copy what you wrote, reload the page, then enter it again.' };
+      if (e instanceof Error && 'digest' in e) return { ok: false, at, error: ar() ? 'حدث خطأ غير متوقع في الخادم. ما كتبته باقٍ هنا. أعد المحاولة، وإن تكرر أبلغ مسؤول المنصة.' : 'Unexpected server error. Your entries are still here. Try again, and tell your administrator if it repeats.' };
+      return { ok: false, at, error: ar() ? 'تعذّر الوصول إلى الخادم. ما كتبته باقٍ هنا. تأكد من الاتصال، ثم من أن العملية لم تُحفظ، وأعد الإرسال.' : 'Could not reach the server. Your entries are still here. Check your connection, check whether it was already saved, then send again.' };
     }
   }, null);
   const state = sent ?? native;

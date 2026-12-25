@@ -10,7 +10,7 @@ import { Num } from '@/components/CostChart';
 import { TriangleAlert } from 'lucide-react';
 import { ActionForm } from '@/components/ActionForm';
 import { Pager } from '@/components/Pager';
-import { paging } from '@/lib/paging';
+import { paging, flat } from '@/lib/paging';
 import { Decide } from '@/components/Decide';
 import { decideExpenseAction, bulkApproveAction, decideSettlementAction } from '@/app/actions/expenses';
 import { decideEstimateAction } from '@/app/actions/issues';
@@ -19,7 +19,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
   const ctx = await staffCtx();
   if (ctx.kind !== 'OWNER') notFound();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const cid = ctx.user.companyId;
   const estimates = await prisma.repairEstimate.findMany({ where: { status: 'PENDING', issue: { companyId: cid } }, include: { issue: { include: { vehicle: true } } }, orderBy: { createdAt: 'asc' } });
   const pend = { companyId: cid, status: 'PENDING' };

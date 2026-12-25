@@ -11,14 +11,14 @@ import { Badge, Empty, Head, VCode } from '@/components/ui';
 import { Period } from '@/components/Period';
 import { ActionForm } from '@/components/ActionForm';
 import { Pager } from '@/components/Pager';
-import { paging } from '@/lib/paging';
+import { paging, flat } from '@/lib/paging';
 import { syncFuelAction } from '@/app/actions/admin';
 
 export default async function Fuel({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await staffCtx();
   if (!ctx.perms.has('fuel.view')) notFound();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const { from, to } = parsePeriod(sp);
   const cid = ctx.user.companyId;
   const ds = await prisma.dataSource.findUnique({ where: { companyId_key: { companyId: cid, key: 'fuel' } } });

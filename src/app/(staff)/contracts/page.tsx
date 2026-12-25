@@ -11,14 +11,14 @@ import { fmtSar } from '@/lib/money';
 import { Empty, Head, Tabs } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
 import { Pager } from '@/components/Pager';
-import { paging } from '@/lib/paging';
+import { paging, flat } from '@/lib/paging';
 import { saveOfficeAction } from '@/app/actions/contracts';
 
 export default async function Contracts({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await staffCtx();
   if (!ctx.perms.has('contracts.view')) notFound();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const tab = sp.tab === 'offices' ? 'offices' : 'contracts';
   const cid = ctx.user.companyId;
   const today = todayRiyadh();

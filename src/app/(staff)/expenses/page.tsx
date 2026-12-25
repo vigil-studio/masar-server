@@ -11,7 +11,7 @@ import { Badge, Empty, Head, Tabs, VCode } from '@/components/ui';
 import { Period } from '@/components/Period';
 import { AutoSelect } from '@/components/AutoSelect';
 import { Pager } from '@/components/Pager';
-import { paging } from '@/lib/paging';
+import { paging, flat } from '@/lib/paging';
 import { ActionForm } from '@/components/ActionForm';
 import { createSettlementAction, voidSettlementAction } from '@/app/actions/expenses';
 
@@ -19,7 +19,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
   const ctx = await staffCtx();
   if (!ctx.perms.has('costs.view')) notFound();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const { from, to } = parsePeriod(sp);
   const cid = ctx.user.companyId;
   const tab = sp.tab === 'settlements' ? 'settlements' : 'expenses';

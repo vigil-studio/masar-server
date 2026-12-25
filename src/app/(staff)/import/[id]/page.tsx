@@ -1,3 +1,4 @@
+import { idOf } from '@/lib/paging';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
@@ -12,7 +13,7 @@ import { commitSetupAction, discardSetupAction } from '@/app/actions/admin';
 const SHOW = 200;
 export default async function SetupBatch({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await staffCtx();
-  const x = await getSetup(ctx, Number((await params).id) || -1).catch((e) => { if (e instanceof NotFoundError || e instanceof ForbiddenError) return null; throw e; });
+  const x = await getSetup(ctx, idOf((await params).id)).catch((e) => { if (e instanceof NotFoundError || e instanceof ForbiddenError) return null; throw e; });
   if (!x) notFound();
   const { t, locale } = await getT();
   const { b, kind, rows, issues } = x, bad = issues.filter((i) => i.type === 'error'), same = issues.filter((i) => i.type === 'exists');

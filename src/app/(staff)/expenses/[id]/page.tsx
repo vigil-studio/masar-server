@@ -1,3 +1,4 @@
+import { flat, idOf } from '@/lib/paging';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
@@ -17,8 +18,8 @@ export default async function ExpensePage({ params, searchParams }: { params: Pr
   const ctx = await staffCtx();
   if (!ctx.perms.has('costs.view')) notFound();
   const { t, locale } = await getT();
-  const id = Number((await params).id);
-  const sp = await searchParams;
+  const id = idOf((await params).id);
+  const sp = flat(await searchParams);
   const cid = ctx.user.companyId;
   const e = await prisma.expense.findFirst({ where: { id: Number.isInteger(id) ? id : -1, companyId: cid }, include: { category: true, vehicle: true, allocations: { include: { vehicle: true } }, revisions: { orderBy: { at: 'desc' } }, issue: true, contract: true } });
   if (!e) notFound();

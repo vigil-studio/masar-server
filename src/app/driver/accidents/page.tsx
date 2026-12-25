@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { driverCtx } from '@/lib/current';
 import { getT, fmtTime } from '@/lib/i18n';
-import { paging, type SP } from '@/lib/paging';
+import { paging, type SP, flat } from '@/lib/paging';
 import { ACCIDENT_STATUS, lbl } from '@/lib/labels';
 import { countAccidents, listAccidents } from '@/server/accidents';
 import { Badge, Empty } from '@/components/ui';
@@ -12,7 +12,7 @@ export default async function MyAccidents({ searchParams }: { searchParams: Prom
   const ctx = await driverCtx();
   if (!ctx.perms.has('driver.accidents')) notFound();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const pg = paging(sp, await countAccidents(ctx, {}), 20);
   const list = await listAccidents(ctx, {}, pg);
   return (

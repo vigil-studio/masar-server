@@ -120,31 +120,34 @@ async function guard(req: Request, fn: () => Promise<unknown>, multipart = false
 }
 
 /**
- * الملفات تمر في الذاكرة، فبلا سقف تكفي رفعات كبيرة متزامنة لإسقاط الخادم على الجميع.
- * المكان محجوز من قبل القراءة إلى نهاية الحفظ. وللمستخدم الواحد مكانان (بما فيهما المنتظر)، فلا يمنع حساب واحد الباقين.
- * عند الامتلاء ينتظر الطلب دوره قبل أن يُقرأ جسمه: ازدحام لحظة لا يرد صورة حادث على مندوب في الشارع.
+ * الملفات تمر في الذاكرة، فبلا سقف تكفي رفعات كبيرة متزامنة لإسقاط الخادم على الجميع. السقف على مجموع الأحجام المعلنة لا على العدد:
+ * صور صغيرة كثيرة على شبكة بطيئة تمر معًا، ولا تحجب أربع منها كل الباقين. والحجز من قبل القراءة إلى نهاية الحفظ.
+ * وللمستخدم الواحد طلبان (بما فيهما المنتظر). عند الامتلاء ينتظر الطلب دوره قبل أن يُقرأ جسمه، ومن قطع الاتصال يخرج من الصف.
  */
-const MAX_UPLOADS = 4, MAX_UPLOADS_PER_USER = 2, UPLOAD_WAIT_MS = 8_000;
-const uploads = new Map<number, number>(), queue: (() => void)[] = [];
-let active = 0;
+const UPLOAD_BUDGET = 4 * MAX_BODY, MAX_UPLOADS_PER_USER = 2, UPLOAD_WAIT_MS = 8_000;
+const uploads = new Map<number, number>(), queue: { size: number; go: () => void }[] = [];
+let held = 0;
 const uploadsBusy = () => new DomainError('ملفات أخرى تُرفع الآن. أعد المحاولة بعد لحظات.', 'Other files are being uploaded right now. Try again in a moment.', 'RATE_LIMIT');
-async function takeSlot() {
-  if (active < MAX_UPLOADS) { active++; return; }
-  // من يفرغ يسلّم مكانه لأول المنتظرين مباشرة، فلا يسبقه طلب جديد
-  await new Promise<void>((yes, no) => {
-    const turn = () => { clearTimeout(timer); yes(); };
-    const timer = setTimeout(() => { queue.splice(queue.indexOf(turn), 1); no(uploadsBusy()); }, UPLOAD_WAIT_MS);
-    queue.push(turn);
+/** يُدخل المنتظرين بترتيبهم، فلا يسبق طلب صغير جديد كبيرًا وصل قبله */
+function admit() { while (queue.length && held + queue[0].size <= UPLOAD_BUDGET) { const w = queue.shift()!; held += w.size; w.go(); } }
+function reserveUpload(size: number, signal: AbortSignal) {
+  return new Promise<void>((yes, no) => {
+    const w = { size, go: () => { stop(); yes(); } };
+    const leave = () => { stop(); const i = queue.indexOf(w); if (i >= 0) queue.splice(i, 1); no(uploadsBusy()); admit(); };
+    const timer = setTimeout(leave, UPLOAD_WAIT_MS);
+    const stop = () => { clearTimeout(timer); signal.removeEventListener('abort', leave); };
+    if (signal.aborted) { leave(); return; }
+    signal.addEventListener('abort', leave, { once: true });
+    queue.push(w); admit();
   });
 }
-function freeSlot() { const next = queue.shift(); if (next) next(); else active--; }
-async function withUploadSlot<T>(uid: number, fn: () => Promise<T>): Promise<T> {
-  const mine = uploads.get(uid) ?? 0;
+async function withUploadSlot<T>(uid: number, req: Request, fn: () => Promise<T>): Promise<T> {
+  const mine = uploads.get(uid) ?? 0, size = Number(req.headers.get('content-length')); // تحقق منه guard
   if (mine >= MAX_UPLOADS_PER_USER) throw uploadsBusy();
   uploads.set(uid, mine + 1);
   try {
-    await takeSlot();
-    try { return await fn(); } finally { freeSlot(); }
+    await reserveUpload(size, req.signal);
+    try { return await fn(); } finally { held -= size; admit(); }
   } finally { const n = (uploads.get(uid) ?? 1) - 1; if (n > 0) uploads.set(uid, n); else uploads.delete(uid); }
 }
 
@@ -157,7 +160,7 @@ export function authedRoute(fn: AuthedHandler, opts: { allowMustChange?: boolean
       const ctx = await ctxFrom(req);
       if (ctx.user.mustChangePassword && !opts.allowMustChange) throw new DomainError('غيّر كلمة المرور المؤقتة أولًا.', 'Change your temporary password first.', 'MUST_CHANGE_PASSWORD');
       const go = async () => fn(ctx, { req, params: await params, url: new URL(req.url) });
-      return opts.multipart && (req.headers.get('content-type') ?? '').startsWith('multipart/form-data') ? withUploadSlot(ctx.user.id, go) : go();
+      return opts.multipart && (req.headers.get('content-type') ?? '').startsWith('multipart/form-data') ? withUploadSlot(ctx.user.id, req, go) : go();
     }, opts.multipart);
 }
 /** حد جسم JSON: يكفي أكبر طلب مشروع (إضافة سيارات بالجملة) ولا يسمح بطلب يملأ الذاكرة */

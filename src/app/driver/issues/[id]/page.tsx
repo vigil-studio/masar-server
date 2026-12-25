@@ -1,3 +1,4 @@
+import { flat, idOf } from '@/lib/paging';
 import { notFound } from 'next/navigation';
 import { driverCtx } from '@/lib/current';
 import { getT, fmtTime } from '@/lib/i18n';
@@ -11,8 +12,8 @@ import { Attachments } from '@/components/Attachments';
 export default async function DriverIssue({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await driverCtx();
   const { t, locale } = await getT();
-  const id = Number((await params).id);
-  const sp = await searchParams;
+  const id = idOf((await params).id);
+  const sp = flat(await searchParams);
   let issue;
   try { issue = await getIssueForCtx(ctx, Number.isInteger(id) ? id : -1); } catch (e) { if (e instanceof NotFoundError) notFound(); throw e; }
   // المندوب يرى المراحل والملاحظات العامة فقط، لا التكاليف ولا التقديرات

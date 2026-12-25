@@ -1,3 +1,4 @@
+import { flat } from '@/lib/paging';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
 import { getT } from '@/lib/i18n';
@@ -11,7 +12,7 @@ export default async function NewDocument({ searchParams }: { searchParams: Prom
   const ctx = await staffCtx();
   if (!ctx.perms.has('documents.manage')) notFound();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const vehicles = (await prisma.vehicle.findMany({ where: { companyId: ctx.user.companyId, archived: false }, select: { id: true, code: true, plate: true } })).sort(byCode);
   const vehicleId = vehicles.some((v) => v.id === Number(sp.vehicle)) ? Number(sp.vehicle) : undefined, type = sp.type in DOC_TYPE ? sp.type : undefined;
   const cur = vehicleId && type ? await prisma.vehicleDocument.findFirst({ where: { vehicleId, type, isCurrent: true } }) : null;

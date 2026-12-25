@@ -7,14 +7,14 @@ import { ROLE_KIND, lbl } from '@/lib/labels';
 import { Badge, Head, Tabs } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
 import { Pager } from '@/components/Pager';
-import { paging } from '@/lib/paging';
+import { paging, flat } from '@/lib/paging';
 import { createUserAction, updateUserAction, setActiveAction, resetPasswordAction, saveRoleAction } from '@/app/actions/admin';
 
 export default async function Users({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await staffCtx();
   if (!ctx.perms.has('users.view') && !ctx.perms.has('roles.manage')) notFound();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   // من يدير الأدوار فقط لا يرى قائمة المستخدمين ولا أرقام جوالاتهم: تبويبه الوحيد «الأدوار»
   const canUsers = ctx.perms.has('users.view'), canRoles = ctx.perms.has('roles.manage');
   const tab = !canUsers || (sp.tab === 'roles' && canRoles) ? 'roles' : 'users';

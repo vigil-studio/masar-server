@@ -1,3 +1,4 @@
+import { flat } from '@/lib/paging';
 import { randomUUID } from 'node:crypto';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
@@ -15,7 +16,7 @@ export default async function NewIssue({ searchParams }: { searchParams: Promise
   const ctx = await staffCtx();
   if (!ctx.perms.has('issues.manage')) notFound();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const vs = (await prisma.vehicle.findMany({ where: { companyId: ctx.user.companyId, archived: false } })).sort(byCode);
   return (
     <>

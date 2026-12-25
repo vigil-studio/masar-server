@@ -1,3 +1,4 @@
+import { flat } from '@/lib/paging';
 import { cut } from '@/lib/text';
 import { canSeeRent } from '@/lib/perms';
 import { notFound } from 'next/navigation';
@@ -30,7 +31,7 @@ export default async function Activity({ searchParams }: { searchParams: Promise
   if (!ctx.perms.has('audit.view')) notFound();
   const hidden = [...(canSeeRent(ctx.perms) ? [] : RENT), ...(ctx.perms.has('costs.view') ? [] : MONEY)];
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const cid = ctx.user.companyId;
   const page = Math.max(1, Number(sp.page) || 1);
   const where = { companyId: cid, ...(sp.entity && Object.hasOwn(ENTITIES, sp.entity) ? { entity: sp.entity } : {}), ...(Number(sp.actor) > 0 ? { actorId: Number(sp.actor) } : {}) };

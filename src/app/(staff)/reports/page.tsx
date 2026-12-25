@@ -60,7 +60,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
         <details className="pop">
           <summary className="btn small">{t('السيارات', 'Vehicles')}: {sel.length ? sel.length : t('الكل', 'All')}</summary>
           <form method="get" className="card">
-            <input type="hidden" name="type" value={type} /><input type="hidden" name="from" value={from} /><input type="hidden" name="to" value={to} />
+            <input type="hidden" name="type" value={type} /><input type="hidden" name="from" value={from} /><input type="hidden" name="to" value={to} />{Object.entries(more).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
             <VehiclePicker vehicles={vehicles.map((v) => ({ id: v.id, label: `${v.code} — ${v.plate}` }))} selected={sel} />
             <p className="tiny muted">{t('بلا تحديد = كل السيارات.', 'None selected = all vehicles.')}</p>
             <button className="btn small primary">{t('تطبيق', 'Apply')}</button>

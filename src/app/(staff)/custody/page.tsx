@@ -11,14 +11,14 @@ import { CUSTODY_STATUS, lbl } from '@/lib/labels';
 import { Badge, Empty, Head, VCode } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
 import { Pager } from '@/components/Pager';
-import { paging } from '@/lib/paging';
+import { paging, flat } from '@/lib/paging';
 import { assignAction, pickupAction, approveReturnAction, rejectReturnAction, returnRequestAction, cancelAssignAction } from '@/app/actions/custody';
 
 export default async function CustodyPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await staffCtx();
   if (!ctx.perms.has('custody.manage')) notFound();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const cid = ctx.user.companyId;
   const open = await prisma.custody.findMany({ where: { vehicle: { companyId: cid }, status: { in: ['PENDING_PICKUP', 'ACTIVE', 'RETURN_REQUESTED'] } }, include: { vehicle: true, driver: true }, orderBy: { assignedAt: 'desc' } });
   const busyV = new Set(open.map((c) => c.vehicleId)), busyD = new Set(open.map((c) => c.driverId));

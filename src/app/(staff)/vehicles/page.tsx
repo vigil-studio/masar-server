@@ -12,7 +12,7 @@ import { demoPosition } from '@/server/alerts';
 import { fleetPositions } from '@/server/integrations/runner';
 import { fleetReadings } from '@/server/odometer';
 import { Pager } from '@/components/Pager';
-import { paging } from '@/lib/paging';
+import { paging, flat } from '@/lib/paging';
 import { vehiclesWithCustody, activeContractFor } from '@/server/views';
 import { Head } from '@/components/ui';
 import { Period, periodLabel } from '@/components/Period';
@@ -28,7 +28,7 @@ export default async function Fleet({ searchParams }: { searchParams: Promise<Re
   if (!ctx.perms.has('vehicles.view')) notFound();
   const { t, locale } = await getT();
   const N = nf(locale);
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const archived = sp.archived === '1';
   const own = ['RENTED', 'OWNED'].includes(sp.own) ? sp.own : '';
   const canMap = ctx.perms.has('map.view');

@@ -1,3 +1,4 @@
+import { flat } from '@/lib/paging';
 import { randomUUID } from 'crypto';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
@@ -13,7 +14,7 @@ export default async function NewAccident({ searchParams }: { searchParams: Prom
   const ctx = await staffCtx();
   if (!ctx.perms.has('accidents.manage')) notFound();
   const { t } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const cid = ctx.user.companyId;
   const vs = (await prisma.vehicle.findMany({ where: { companyId: cid, archived: false }, select: { id: true, code: true, plate: true } })).sort(byCode);
   // تحويل بلاغ قديم من نوع «حادث» إلى سجل حادث مرتبط به

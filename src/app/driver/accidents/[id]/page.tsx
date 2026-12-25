@@ -1,3 +1,4 @@
+import { flat, idOf } from '@/lib/paging';
 import { notFound } from 'next/navigation';
 import { driverCtx } from '@/lib/current';
 import { getT, fmtTime } from '@/lib/i18n';
@@ -13,8 +14,8 @@ import { accidentNoteAction } from '@/app/actions/fleet';
 export default async function DriverAccident({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await driverCtx();
   const { t, locale } = await getT();
-  const id = Number((await params).id);
-  const sp = await searchParams;
+  const id = idOf((await params).id);
+  const sp = flat(await searchParams);
   let a;
   try { a = await getAccidentForCtx(ctx, Number.isInteger(id) ? id : -1); } catch (e) { if (e instanceof NotFoundError) notFound(); throw e; }
   // المندوب يرى الحالة وما أضافه هو. ملاحظات الإدارة والمصاريف والإسناد لا تظهر له.

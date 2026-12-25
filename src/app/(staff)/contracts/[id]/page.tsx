@@ -1,3 +1,4 @@
+import { idOf } from '@/lib/paging';
 import { arDays, enDays } from '@/lib/text';
 import { canSeeRent } from '@/lib/perms';
 import Link from 'next/link';
@@ -19,7 +20,7 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
   if (!ctx.perms.has('contracts.view')) notFound();
   const { t, locale } = await getT();
   const cid = ctx.user.companyId;
-  const c = await prisma.contract.findFirst({ where: { id: Number((await params).id) || -1, companyId: cid }, include: { office: true, vehicles: { include: { vehicle: true } }, services: true } });
+  const c = await prisma.contract.findFirst({ where: { id: idOf((await params).id), companyId: cid }, include: { office: true, vehicles: { include: { vehicle: true } }, services: true } });
   if (!c) notFound();
   const N = nf(locale);
   const today = todayRiyadh();

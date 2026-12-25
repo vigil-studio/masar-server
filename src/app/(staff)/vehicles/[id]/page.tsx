@@ -1,3 +1,4 @@
+import { flat, idOf } from '@/lib/paging';
 import { cut } from '@/lib/text';
 import { canSeeRent } from '@/lib/perms';
 import Link from 'next/link';
@@ -30,8 +31,8 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
   const ctx = await staffCtx();
   if (!ctx.perms.has('vehicles.view')) notFound();
   const { t, locale } = await getT();
-  const id = Number((await params).id);
-  const sp = await searchParams;
+  const id = idOf((await params).id);
+  const sp = flat(await searchParams);
   const { from, to } = parsePeriod(sp);
   const alias: Record<string, string> = { money: 'expenses', downtime: 'status' };
   const tab0 = alias[sp.tab] ?? sp.tab ?? 'overview';

@@ -4,7 +4,7 @@ import { staffCtx } from '@/lib/current';
 import { getT, fmtTime } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
 import { fmtSar } from '@/lib/money';
-import { paging, type SP } from '@/lib/paging';
+import { paging, type SP, flat } from '@/lib/paging';
 import { byCode } from '@/lib/sort';
 import { EXP_STATUS, PROVIDER, SYNC_ERROR, SYNC_RESULT, lbl } from '@/lib/labels';
 import { integrationOverview, type LinkState } from '@/server/integrations/runner';
@@ -19,7 +19,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
   const ctx = await staffCtx();
   if (!ctx.perms.has('integrations.view')) notFound();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const cid = ctx.user.companyId, manage = ctx.perms.has('integrations.manage'), owner = ctx.kind === 'OWNER', canCost = ctx.perms.has('costs.view');
   const { providers, runs } = await integrationOverview(ctx);
   const keys = owner ? await credentialViews(ctx) : null;

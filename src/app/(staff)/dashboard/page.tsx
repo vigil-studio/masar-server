@@ -1,3 +1,4 @@
+import { flat } from '@/lib/paging';
 import Link from 'next/link';
 import { staffCtx } from '@/lib/current';
 import { getT, nf } from '@/lib/i18n';
@@ -21,7 +22,7 @@ import { STATES, carsWord, fleetState, stateLabel, type FleetState } from '@/com
 export default async function Dashboard({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await staffCtx();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const { from, to } = parsePeriod(sp);
   const cid = ctx.user.companyId;
   const canV = ctx.perms.has('vehicles.view');

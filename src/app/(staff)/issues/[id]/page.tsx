@@ -1,3 +1,4 @@
+import { idOf } from '@/lib/paging';
 import { Fragment } from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -20,7 +21,7 @@ import { stageAction, assignIssueAction, issueDetailsAction, issueNoteAction, es
 export default async function IssuePage({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await staffCtx();
   const { t, locale } = await getT();
-  const id = Number((await params).id);
+  const id = idOf((await params).id);
   let issue;
   try { issue = await getIssueForCtx(ctx, Number.isInteger(id) ? id : -1); } catch (e) { if (e instanceof NotFoundError) notFound(); throw e; }
   const cid = ctx.user.companyId;

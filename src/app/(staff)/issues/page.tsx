@@ -9,14 +9,14 @@ import { ISSUE_TYPE, COVERAGE, lbl } from '@/lib/labels';
 import { Empty, Head } from '@/components/ui';
 import { AutoSelect } from '@/components/AutoSelect';
 import { Pager } from '@/components/Pager';
-import { paging } from '@/lib/paging';
+import { paging, flat } from '@/lib/paging';
 
 export default async function Issues({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await staffCtx();
   const canAll = ctx.perms.has('issues.view');
   if (!canAll && !ctx.perms.has('issues.manage')) notFound();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const view = sp.view ?? 'open';
   const where = {
     companyId: ctx.user.companyId,

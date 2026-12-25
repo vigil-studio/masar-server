@@ -1,3 +1,4 @@
+import { idOf } from '@/lib/paging';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
@@ -17,7 +18,7 @@ export default async function Batch({ params }: { params: Promise<{ id: string }
   if (!ctx.perms.has('orders.import') && !ctx.perms.has('reports.view')) notFound();
   const { t, locale } = await getT();
   const cid = ctx.user.companyId;
-  const b = await prisma.orderImport.findFirst({ where: { id: Number((await params).id) || -1, companyId: cid } });
+  const b = await prisma.orderImport.findFirst({ where: { id: idOf((await params).id), companyId: cid } });
   if (!b) notFound();
   const rows = await prisma.orderRow.findMany({ where: { importId: b.id }, orderBy: [{ day: 'asc' }, { id: 'asc' }] });
   const { errors, conflicts, closed } = JSON.parse(b.errors) as { closed?: { reason: string; by: string; at: string }; errors: { row: number; ar: string; en: string }[]; conflicts: { row: number; ar: string; en: string }[] };

@@ -6,7 +6,7 @@ import { staffCtx } from '@/lib/current';
 import { getT, fmtTime } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
 import { isDay } from '@/lib/time';
-import { one, paging, withParams, type SP } from '@/lib/paging';
+import { one, paging, withParams, type SP, flat } from '@/lib/paging';
 import { ACCIDENT_STATUS, lbl } from '@/lib/labels';
 import { countAccidents, listAccidents, type AccidentFilter } from '@/server/accidents';
 import { Badge, Empty, Head } from '@/components/ui';
@@ -17,7 +17,7 @@ export default async function Accidents({ searchParams }: { searchParams: Promis
   const ctx = await staffCtx();
   if (!ctx.perms.has('accidents.view')) notFound();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const status = one(sp, 'status') || 'OPEN', q = one(sp, 'q'), sort = one(sp, 'sort') === 'old' ? 'old' as const : 'new' as const;
   const vehicleId = Number(one(sp, 'vehicle')) || undefined;
   const from = isDay(one(sp, 'from')) ? one(sp, 'from') : undefined, to = isDay(one(sp, 'to')) ? one(sp, 'to') : undefined;

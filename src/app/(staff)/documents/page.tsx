@@ -4,7 +4,7 @@ import { Search } from 'lucide-react';
 import { staffCtx } from '@/lib/current';
 import { getT } from '@/lib/i18n';
 import { isDay } from '@/lib/time';
-import { one, paging, withParams, type SP } from '@/lib/paging';
+import { one, paging, withParams, type SP, flat } from '@/lib/paging';
 import { DOC_STATUS, DOC_TYPE, lbl } from '@/lib/labels';
 import { DOC_STATUSES, documentRows } from '@/server/documents';
 import { Badge, Empty, Head, VCode } from '@/components/ui';
@@ -16,7 +16,7 @@ export default async function Documents({ searchParams }: { searchParams: Promis
   const ctx = await staffCtx();
   if (!ctx.perms.has('documents.view')) notFound();
   const { t, locale } = await getT();
-  const sp = await searchParams;
+  const sp = flat(await searchParams);
   const q = one(sp, 'q'), type = one(sp, 'type') in DOC_TYPE ? one(sp, 'type') : '', status = one(sp, 'status') in DOC_STATUS ? one(sp, 'status') : '';
   const from = isDay(one(sp, 'from')) ? one(sp, 'from') : undefined, to = isDay(one(sp, 'to')) ? one(sp, 'to') : undefined;
   const all = await documentRows(ctx, { q, type, from, to });

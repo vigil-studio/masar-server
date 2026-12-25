@@ -17,3 +17,7 @@ export function withParams(path: string, sp: SP, set: Record<string, string | nu
   const s = q.toString();
   return s ? `${path}?${s}` : path;
 }
+/** معامل مكرر في الرابط (?q=1&q=2) يصل مصفوفة لا نصًا؛ نأخذ أوله فلا تنكسر الصفحة */
+export const flat = (sp: SP): Record<string, string> => Object.fromEntries(Object.entries(sp).flatMap(([k, v]) => { const x = Array.isArray(v) ? v[0] : v; return typeof x === 'string' ? [[k, x]] : []; }));
+/** رقم سجل من الرابط: صفر لما ليس رقمًا صحيحًا موجبًا ضمن عمود Int، ولا سجل رقمه صفر */
+export const idOf = (v: string | undefined) => { const n = Number(v); return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : 0; };

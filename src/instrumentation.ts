@@ -6,5 +6,6 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
     const { bootCheck } = await import('./lib/env-check');
     await bootCheck();
+    (await import('./lib/body-guard')).installBodyGuard();
   }
 }

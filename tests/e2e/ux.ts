@@ -170,6 +170,22 @@ const ok = (v: unknown, why: string) => { if (!v) throw new Error(why); };
       const { ctx, page } = await open('ops'), n = await db.issue.count(); await page.goto(`${BASE}/issues/new`); await page.waitForLoadState('networkidle'); await ctx.clearCookies(); await page.locator('main form textarea').first().fill('بلا جلسة'); await page.locator('main form button[type=submit]').last().click(); await page.waitForTimeout(1500);
       ok(await db.issue.count() === n, 'حُفظ بلا جلسة'); ok(page.url().includes('/login') || await page.locator('[role=alert]').count(), 'بلا رسالة'); await ctx.close();
     });
+    await test('روابط معبوث بها: أي رقم أو معامل غير صالح أو مكرر لا يُسقط صفحة', async () => {
+      const junk = ['abc', '1.5', '-1', '0', '99999999999999', '1e3', '%F0%9F%9A%97', '%27%22%3E%3Cscript%3E', '2026-13-45', '%00'], bad: string[] = [];
+      const params: Record<string, string[]> = { '/vehicles': ['q', 'status', 'own', 'sort', 'car', 'from', 'to', 'page', 'archived', 'view'], '/issues': ['view', 'type', 'q', 'page'], '/accidents': ['status', 'q', 'from', 'to', 'sort', 'vehicle', 'page'], '/contracts': ['q', 'tab', 'archived', 'page'], '/custody': ['q', 'page', 'vehicle'], '/documents': ['status', 'type', 'q', 'from', 'to', 'page'], '/documents/new': ['vehicle', 'type'], '/expenses': ['from', 'to', 'tab', 'status', 'vehicle', 'category', 'page'], '/expenses/new': ['issue', 'accident'], '/issues/new': ['vehicle'], '/accidents/new': ['issue', 'vehicle'], '/approvals': ['e', 'f', 'filter'], '/fuel': ['from', 'to', 'page'], '/reports': ['type', 'from', 'to', 'v', 'status', 'docType', 'page'], '/compare': ['v', 'from', 'to'], '/users': ['q', 'role', 'page', 'tab'], '/activity': ['entity', 'actor', 'page'], '/orders': ['page', 'from', 'to'], '/dashboard': ['from', 'to', 'by'], '/map': ['q'], '/notifications': ['page'], '/tasks': ['page'], '/vehicles/1': ['tab', 'from', 'to', 'page'], '/export/xlsx': ['type', 'from', 'to', 'v'] };
+      const { ctx } = await open('owner'), d = await open('driver');
+      const hit = async (c: typeof ctx, u: string) => { const r = await c.request.get(BASE + u, { maxRedirects: 0 }); if (r.status() >= 500) bad.push(u); };
+      const urls = [...['vehicles', 'issues', 'accidents', 'contracts', 'expenses', 'orders', 'import'].flatMap((p) => junk.filter((j) => j !== '%00').map((j) => `/${p}/${j}`)), ...['vehicles', 'contracts'].flatMap((p) => junk.slice(0, 6).map((j) => `/${p}/${j}/edit`)), ...Object.entries(params).flatMap(([p, ks]) => ks.flatMap((k) => [...junk.map((j) => `${p}?${k}=${j}`), `${p}?${k}=1&${k}=2`]))];
+      const mine = ['issues', 'accidents'].flatMap((p) => junk.filter((j) => j !== '%00').map((j) => `/driver/${p}/${j}`));
+      const all = [...urls.map((u) => [ctx, u] as const), ...mine.map((u) => [d.ctx, u] as const)]; let i = 0;
+      await Promise.all(Array.from({ length: 6 }, async () => { while (i < all.length) { const [c, u] = all[i++]; await hit(c, u); } }));
+      writeFileSync('test-results/fuzz-urls.json', JSON.stringify({ tried: all.length, bad }, null, 1));
+      ok(!bad.length, `${bad.length} من ${all.length} أسقطت الصفحة: ${bad.slice(0, 6).join(' ')}`); await ctx.close(); await d.ctx.close();
+    });
+    await test('دخول برسالة ضخمة بلا جلسة يُرفض قبل قراءته، والدخول العادي يعمل', async () => {
+      const r = await fetch(`${BASE}/login`, { method: 'POST', body: new Uint8Array(20 * 1024 * 1024), headers: { 'content-type': 'multipart/form-data; boundary=x' } }).then((x) => x.status, () => 'closed');
+      ok(r === 413 || r === 'closed', `الحالة ${r}`); ok((await fetch(`${BASE}/login`)).ok, 'الخادم توقف');
+    });
     await test('سكربت مدسوس في الصفحة لا يعمل (CSP)، ورمز كل طلب مختلف', async () => {
       const { ctx, page } = await open('owner'); await page.evaluate(() => { const s = document.createElement('script'); s.textContent = 'window.__evil=1'; document.body.appendChild(s); const i = document.createElement('img'); i.setAttribute('onerror', 'window.__evil=1'); i.src = 'data:,x'; document.body.appendChild(i); }); await page.waitForTimeout(300);
       ok(!(await page.evaluate(() => (window as unknown as { __evil?: number }).__evil)), 'نُفذ'); const h = async () => (await page.request.get(`${BASE}/login`)).headers()['content-security-policy']; const [x, y] = [await h(), await h()]; ok(x && x !== y && !/script-src[^;]*unsafe-inline/.test(x), 'السياسة'); await ctx.close();

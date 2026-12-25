@@ -1,3 +1,4 @@
+import { idOf } from '@/lib/paging';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
 import { getT } from '@/lib/i18n';
@@ -11,7 +12,7 @@ export default async function EditVehicle({ params }: { params: Promise<{ id: st
   const ctx = await staffCtx();
   if (!ctx.perms.has('vehicles.manage')) notFound();
   const { t } = await getT();
-  const v = await prisma.vehicle.findFirst({ where: { id: Number((await params).id), companyId: ctx.user.companyId } });
+  const v = await prisma.vehicle.findFirst({ where: { id: idOf((await params).id), companyId: ctx.user.companyId } });
   if (!v) notFound();
   return (
     <>
