@@ -48,9 +48,13 @@ describe('سقف الرفع المتزامن', () => {
     expect([v('/login', 500), v('/login', 24 * MB), v('/login', MAX_BODY + 1), v('/login', 0, { te: 'chunked' }), v('/x', 0, { method: 'GET' })]).toEqual([0, 'session', 413, 411, 0]);
     expect([v('/api/v1/accidents', 24 * MB), v('/api/v1/documents?x=1', 24 * MB), v('/api/v1/nope', 24 * MB), v('/api/../login', 24 * MB), v('/api/v1/accidents/../../../login', 24 * MB), v('/API/v1/accidents', MAX_BODY + 1), v('/api/v1/auth/login', 900 * 1024)]).toEqual([0, 0, 413, 413, 413, 413, 0]);
     const password = process.env.SESSION_SECRET!, seal = (d: object, p = password) => sealData(d, { password: p });
-    expect(await sessionUid(`masar_lang=ar; masar_session=${await seal({ uid: 7, sv: 1, k: 'web', sid: 'x' })}`)).toBe(7);
-    for (const bad of ['x', await seal({ uid: 7, sv: 1, k: 'api', sid: 'x' }), await seal({ uid: 7, k: 'web' }, 'another-secret-another-secret-another-1'), '%E0%A4%A']) expect(await sessionUid(`masar_session=${bad}`)).toBeNull();
-    expect(await sessionUid(undefined)).toBeNull(); expect(await sessionUid(`not_masar_session=${await seal({ uid: 7, k: 'web' })}`)).toBeNull();
+    const { user } = await freshDriver(), u = await prisma.user.findUniqueOrThrow({ where: { id: user.id } }), good = { uid: u.id, sv: u.sessionVersion, k: 'web', sid: `guard-${u.id}` }, cookie = async (d: object, p?: string) => `masar_lang=ar; masar_session=${await seal(d, p)}`;
+    expect(await sessionUid(await cookie(good))).toBe(u.id);
+    for (const bad of [{ ...good, k: 'api' }, { ...good, sv: u.sessionVersion + 1 }, { ...good, sv: undefined }, { ...good, sid: undefined }, { ...good, uid: 99999999 }]) expect(await sessionUid(await cookie(bad))).toBeNull();
+    expect(await sessionUid(await cookie(good, 'another-secret-another-secret-another-1'))).toBeNull();
+    for (const c of [undefined, 'masar_session=x', 'masar_session=%E0%A4%A', `not_${(await cookie(good)).split('; ')[1]}`]) expect(await sessionUid(c)).toBeNull();
+    await prisma.revokedSession.create({ data: { sid: good.sid, expiresAt: new Date(Date.now() + 3600_000) } }); expect(await sessionUid(await cookie(good))).toBeNull(); // خرج
+    await prisma.user.update({ where: { id: u.id }, data: { active: false } }); expect(await sessionUid(await cookie({ ...good, sid: 'other' }))).toBeNull(); // أُوقف حسابه
     const one = hold(1, 24 * MB), two = hold(1, MB); expect([!!one, !!two, hold(1, MB)]).toEqual([true, true, null]);
     const three = hold(2, MAX_BODY), four = hold(3, MAX_BODY); expect([!!three, !!four]).toEqual([true, true]); expect(hold(4, MAX_BODY)).toBeNull();
     one!.release(); one!.release(); const five = hold(4, 24 * MB); expect(!!five).toBe(true); expect(hold(5, 2 * MB)).toBeNull(); // الفك مرتين لا يحسب مرتين

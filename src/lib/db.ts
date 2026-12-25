@@ -27,5 +27,6 @@ function serialTransactions(client: PrismaClient): PrismaClient {
 // المهلة الافتراضية 5 ثوانٍ تُسقط حفظًا سليمًا إن تباطأ القرص لحظة. المعاملات في صف واحد أصلًا، فالانتظار آمن.
 const g = globalThis as unknown as { __prisma?: PrismaClient };
 export const prisma = g.__prisma ?? serialTransactions(new PrismaClient({ transactionOptions: { timeout: 20_000, maxWait: 20_000 } }));
-if (process.env.NODE_ENV !== 'production') g.__prisma = prisma;
+// في الإنتاج أيضًا: Next يحزم instrumentation وحده، وعميل ثانٍ يعني صف معاملات ثانيًا وذاكرة مضاعفة
+g.__prisma = prisma;
 export type Tx = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;

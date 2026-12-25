@@ -1,5 +1,6 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { unsealData } from 'iron-session';
+import { loadCtx } from './auth';
 import { MAX_BODY, MAX_JSON } from './limits';
 
 /** أكبر جسم مقبول بلا جلسة: نموذج الدخول وتغيير اللغة أصغر منه بكثير */
@@ -22,14 +23,16 @@ export function sizeVerdict(req: Req): number | 'session' {
   if (url.startsWith('/api/')) return len <= MAX_JSON ? 0 : 413;
   return len <= MAX_BODY ? 'session' : 413;
 }
-/** ختم الجلسة نفسه لا وجود الكوكي فقط: كوكي مزوّرة لا تحجز مكانًا */
+/** ختم الجلسة ثم حالتها في القاعدة، كما تفحصها الصفحات: كوكي مزوّرة أو جلسة ملغاة أو حساب موقوف لا يحجز مكانًا */
 export async function sessionUid(cookie: string | undefined): Promise<number | null> {
   const raw = (cookie ?? '').split(/;\s*/).find((c) => c.startsWith('masar_session='))?.slice(14), password = process.env.SESSION_SECRET ?? '';
   if (!raw || password.length < 32) return null;
+  let s: { uid?: number; sv?: number; k?: string; sid?: string };
   try {
-    const s = await unsealData<{ uid?: number; k?: string }>(decodeURIComponent(raw), { password, ttl: SESSION_TTL });
-    return s.k === 'web' && s.uid ? s.uid : null;
+    s = await unsealData(decodeURIComponent(raw), { password, ttl: SESSION_TTL });
   } catch { return null; }
+  if (s.k !== 'web' || !s.uid || s.sv === undefined || !s.sid) return null;
+  return (await loadCtx(s.uid, s.sv, s.sid)) ? s.uid : null;
 }
 
 const holding = new Map<number, number>();
@@ -70,13 +73,15 @@ export function installBodyGuard() {
     if (v === 0) return emit.call(this, ev, ...a);
     if (v !== 'session') { refuse(v); return true; }
     void sessionUid(req.headers.cookie).then((uid) => {
-      if (res.destroyed) return;
+      if (res.destroyed || req.destroyed || req.socket.destroyed) return;
       if (!uid) { refuse(413); return; }
       const slot = hold(uid, Number(req.headers['content-length']));
       if (!slot) { refuse(503); return; }
-      res.once('close', slot.release); watch(req, res);
+      // المقبس أيضًا: رد في صف الانتظار على الاتصال نفسه (pipelining) قد لا يصله close إذا انقطع المقبس قبل دوره
+      const { socket } = req, free = () => { slot.release(); socket.removeListener('close', free); };
+      res.once('close', free); socket.once('close', free); watch(req, res);
       emit.call(this, ev, ...a);
-    });
+    }).catch((e: unknown) => { console.error('[body-guard]', e); if (!res.headersSent && !res.destroyed) refuse(503); });
     return true;
   };
 }
