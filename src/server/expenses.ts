@@ -1,9 +1,9 @@
-import { prisma } from '@/lib/db';
+import { prisma, type Tx } from '@/lib/db';
 import { audit } from '@/lib/audit';
 import { type Ctx, requirePerm, requireOwner } from '@/lib/auth';
 import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
-import { computeVat, splitByWeights, type VatMode } from '@/lib/money';
-import { dayOf, daysInclusive, isDay, overlapDays } from '@/lib/time';
+import { MAX_AMOUNT, amountTooBig, computeVat, splitByWeights, type VatMode } from '@/lib/money';
+import { dayOf, daysInclusive, isDay, isServicePeriod, overlapDays } from '@/lib/time';
 import { notifyByPerm } from './notify';
 import { assertNoRentOverlap } from './contracts';
 import { withStoredFiles, type CheckedFile } from './files';
@@ -25,23 +25,41 @@ export type ExpenseInput = {
   hasDocument: boolean;
 };
 
+/** حدود النصوص في الخادم، لا في خانة النموذج فقط */
+const text = (v: unknown, max: number, ar: string, en: string) => {
+  const s = String(v ?? '').trim();
+  if (s.length > max) throw new DomainError(`${ar}: الحد ${max} حرف.`, `${en}: max ${max} characters.`, 'TOO_LONG');
+  return s;
+};
+const badPeriod = () => new DomainError('فترة الخدمة غير صحيحة. تأكد من السنة، وأن الفترة لا تتجاوز ثلاث سنوات.', 'Invalid service period. Check the year, and keep it within three years.');
+
 /** تحقق مشترك من التواريخ والمبلغ والضريبة لكل إدخال أو تصحيح */
 function checkAmounts(i: { docDate: string; serviceStart: string; serviceEnd: string; vatMode: VatMode; vatRateBp: number; amount: number }) {
-  if (!isDay(i.docDate)) throw new DomainError('تاريخ المستند غير صحيح.', 'Invalid document date.');
-  if (!isDay(i.serviceStart) || !isDay(i.serviceEnd) || i.serviceStart > i.serviceEnd) throw new DomainError('فترة الخدمة غير صحيحة.', 'Invalid service period.');
+  if (!isDay(i.docDate) || i.docDate < '2000-01-01' || i.docDate > '2100-12-31') throw new DomainError('تاريخ المستند غير صحيح.', 'Invalid document date.');
+  if (!isServicePeriod(i.serviceStart, i.serviceEnd)) throw badPeriod();
   if (!['INCLUSIVE', 'EXCLUSIVE', 'EXEMPT'].includes(i.vatMode)) throw new DomainError('اختر أساس الضريبة.', 'Choose the VAT basis.');
   if (!Number.isInteger(i.vatRateBp) || i.vatRateBp < 0 || i.vatRateBp > 5000) throw new DomainError('نسبة الضريبة غير صحيحة.', 'Invalid VAT rate.');
   if (!Number.isInteger(i.amount) || i.amount <= 0) throw new DomainError('المبلغ مطلوب.', 'Amount is required.');
-  return computeVat(i.amount, i.vatMode, i.vatMode === 'EXEMPT' ? 0 : i.vatRateBp);
+  const v = computeVat(i.amount, i.vatMode, i.vatMode === 'EXEMPT' ? 0 : i.vatRateBp);
+  if (v.total > MAX_AMOUNT) throw amountTooBig(); // بعد إضافة الضريبة
+  return v;
+}
+
+/** فاتورة إصلاح واحدة للبلاغ. مصروف آخر على البلاغ (سحب، قطع) لا يمنع الفاتورة. */
+async function assertOneInvoice(db: Tx, issueId: number, exceptId?: number) {
+  const dup = await db.expense.findFirst({ where: { issueId, status: { not: 'REJECTED' }, category: { key: 'repair' }, id: exceptId ? { not: exceptId } : undefined } });
+  if (dup) throw new DomainError('يوجد فاتورة مسجلة لهذا البلاغ. صحّحها بدل إضافة أخرى.', 'An invoice already exists for this issue. Correct it instead.');
 }
 
 async function validateInput(ctx: Ctx, i: ExpenseInput, existingId?: number) {
   const cid = ctx.user.companyId;
-  const cat = await prisma.expenseCategory.findFirst({ where: { id: i.categoryId, companyId: cid, archived: false } });
+  // عند التصحيح: نوع أُرشف أو بلاغ أُلغي بعد تسجيل المصروف لا يحبسه في حالة لا تُصحّح ولا تُرفض
+  const cat = await prisma.expenseCategory.findFirst({ where: { id: i.categoryId, companyId: cid, archived: existingId ? undefined : false } });
   if (!cat) throw new DomainError('اختر نوع المصروف.', 'Choose the expense type.');
   if (cat.key === 'rent') throw new DomainError('الإيجار يُعدّ من صفحة العقد ليرتبط بمستنده.', 'Rent is prepared from the contract page.');
   if (cat.key === 'fuel') throw new DomainError('الوقود يأتي من مزوّد الوقود فقط في هذه النسخة.', 'Fuel comes from the fuel provider only in this version.');
-  const description = String(i.description ?? '').trim();
+  const description = text(i.description, 200, 'الوصف', 'Description');
+  text(i.docException, 200, 'سبب عدم وجود المستند', 'Missing document reason');
   if (description.length < 3) throw new DomainError('اكتب وصف المصروف.', 'Enter a description.');
   const v = checkAmounts(i);
   if (!i.hasDocument && !(i.docException ?? '').trim()) throw new DomainError('أرفق المستند أو اكتب سبب عدم توفره.', 'Attach the document or explain why it is missing.');
@@ -70,17 +88,18 @@ async function validateInput(ctx: Ctx, i: ExpenseInput, existingId?: number) {
     if (!i.issueId) throw new DomainError('فاتورة الإصلاح ترتبط ببلاغ.', 'A repair invoice must be linked to an issue.');
     const issue = await prisma.issue.findFirst({ where: { id: i.issueId, companyId: cid }, include: { stage: true } });
     if (!issue) throw new NotFoundError();
-    if (issue.stage.kind === 'CANCELLED') throw new DomainError('البلاغ ملغى، فلا تُسجّل عليه فاتورة.', 'The issue is cancelled: no invoice can be recorded on it.');
+    if (issue.stage.kind === 'CANCELLED' && !existingId) throw new DomainError('البلاغ ملغى، فلا تُسجّل عليه فاتورة.', 'The issue is cancelled: no invoice can be recorded on it.');
     if (issue.coverage === 'COVERED') throw new DomainError('الإصلاح مشمول بالعقد، فلا يُسجّل تكلفة إضافية على الشركة.', 'Covered by the contract: not recorded as extra cost.');
     if (vehicleId !== issue.vehicleId) throw new DomainError('السيارة لا تطابق البلاغ.', 'Vehicle does not match the issue.');
     const est = await prisma.repairEstimate.findFirst({ where: { issueId: issue.id, status: 'APPROVED' }, orderBy: { id: 'desc' } });
     if (!est) throw new DomainError('لا يوجد تقدير معتمد من المالك لهذا الإصلاح.', 'There is no owner-approved estimate for this repair.');
-    const dup = await prisma.expense.findFirst({ where: { issueId: issue.id, status: { not: 'REJECTED' }, id: existingId ? { not: existingId } : undefined } });
-    if (dup) throw new DomainError('يوجد فاتورة مسجلة لهذا البلاغ. صحّحها بدل إضافة أخرى.', 'An invoice already exists for this issue. Correct it instead.');
+    await assertOneInvoice(prisma, issue.id, existingId);
     issueId = issue.id; estimateId = est.id; overrun = v.total > est.amount;
   } else if (i.issueId) {
     const issue = await prisma.issue.findFirst({ where: { id: i.issueId, companyId: cid } });
-    if (issue) issueId = issue.id;
+    if (!issue) throw new NotFoundError();
+    if (vehicleId !== issue.vehicleId) throw new DomainError('السيارة لا تطابق البلاغ.', 'Vehicle does not match the issue.');
+    issueId = issue.id;
   }
   // إذا كان البلاغ مرتبطًا بحادث فالمصروف يظهر في الحادث عبر بلاغه، فلا نربطه مرة ثانية
   let accidentId: number | null = null;
@@ -100,6 +119,7 @@ export async function createExpense(ctx: Ctx, i: ExpenseInput, files: CheckedFil
   const d = await validateInput(ctx, i);
   const cid = ctx.user.companyId;
   return withStoredFiles(ctx, 'expense', files, async (tx, attach) => {
+    if (d.issueId && d.cat.key === 'repair') await assertOneInvoice(tx, d.issueId); // إرسالان معًا لا ينشئان فاتورتين
     const e = await tx.expense.create({
       data: {
         companyId: cid, vehicleId: d.vehicleId, categoryId: d.cat.id, description: d.description, source: d.issueId && d.cat.key === 'repair' ? 'ISSUE' : 'MANUAL',
@@ -123,29 +143,86 @@ async function getExpense(ctx: Ctx, id: number) {
   return e;
 }
 
-/** اعتماد المالك أو رفضه. تجاوز التقدير يحتاج موافقة صريحة. */
-export async function decideExpense(ctx: Ctx, id: number, approve: boolean, note?: string, acknowledgeOverrun = false) {
-  requireOwner(ctx);
-  const e = await getExpense(ctx, id);
-  if (e.status !== 'PENDING') throw new DomainError('المصروف ليس بانتظار الاعتماد.', 'Expense is not awaiting approval.');
-  if (!approve && !note?.trim()) throw new DomainError('اكتب سبب الرفض.', 'Enter the rejection reason.');
+const changed = () => new DomainError('تغيّر المصروف بعد أن عرضته الصفحة. حدّثها وراجع المبلغ قبل القرار.', 'The expense changed after this page showed it. Refresh and review the amount before deciding.', 'CONFLICT');
+
+/**
+ * قرار واحد داخل معاملة: كل ما يُبنى عليه القرار (الحالة، والنسخة، والتجاوز، والتعارض) يُقرأ فيها.
+ * كل فحص يسبق أي كتابة، فالرفض هنا لا يترك أثرًا. rev: النسخة التي عرضتها الصفحة، فلا يُعتمد مبلغ عُدّل بعدها.
+ */
+async function decideIn(tx: Tx, ctx: Ctx, id: number, approve: boolean, note: string, acknowledgeOverrun: boolean, rev?: number | null) {
+  const e = await tx.expense.findFirst({ where: { id, companyId: ctx.user.companyId }, include: { allocations: true } });
+  if (!e) throw new NotFoundError();
+  // المُعاد للمراجعة يُرفض مباشرة إذا لا حاجة لتصحيحه، ولا يُعتمد قبل التصحيح
+  if (e.status !== 'PENDING' && !(e.status === 'RETURNED' && !approve)) throw new DomainError('المصروف ليس بانتظار الاعتماد.', 'Expense is not awaiting approval.', 'CONFLICT');
+  if (rev != null && rev !== e.rev) throw changed();
   if (approve && e.overrun && !acknowledgeOverrun) {
     throw new DomainError('الفاتورة أعلى من التقدير المعتمد. اعتمادها يحتاج موافقة صريحة على الفرق.', 'The invoice exceeds the approved estimate. Approving it needs explicit consent to the difference.', 'OVERRUN');
   }
-  if (approve && e.source === 'FUEL_PROVIDER' && (await prisma.fuelTransaction.count({ where: { expenseId: id, conflictState: 'OPEN' } }))) {
+  if (approve && e.source === 'FUEL_PROVIDER' && (await tx.fuelTransaction.count({ where: { expenseId: id, conflictState: 'OPEN' } }))) {
     throw new DomainError('هذه العملية قد تكون مكررة بين مزوّدين. احسم التعارض من صفحة الربط قبل الاعتماد.', 'This transaction may be a duplicate across providers. Resolve the conflict on the Integrations page before approving.', 'FUEL_CONFLICT');
   }
-  if (approve && e.vehicleId == null) {
-    const sum = e.allocations.reduce((s, a) => s + a.total, 0);
-    if (sum !== e.total) throw new DomainError('التوزيع لا يطابق الإجمالي.', 'Allocation does not match total.');
-  }
+  if (approve && e.vehicleId == null && e.allocations.reduce((s, x) => s + x.total, 0) !== e.total) throw new DomainError('التوزيع لا يطابق الإجمالي.', 'Allocation does not match total.');
+  const r = await tx.expense.updateMany({
+    where: { id, status: e.status, rev: e.rev },
+    data: { status: approve ? 'APPROVED' : 'REJECTED', reviewNote: note || null, decidedById: ctx.user.id, decidedAt: new Date(), overrunApproved: approve && e.overrun ? true : undefined },
+  });
+  if (r.count !== 1) throw new DomainError('تم البت فيه بالفعل.', 'Already decided.', 'CONFLICT');
+  await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: approve ? 'expense.approve' : 'expense.reject', entity: 'expense', entityId: id, before: { status: e.status }, after: { total: e.total, rev: e.rev, overrunConsent: approve && e.overrun }, reason: note || null });
+}
+
+/** اعتماد المالك أو رفضه. تجاوز التقدير يحتاج موافقة صريحة. */
+export async function decideExpense(ctx: Ctx, id: number, approve: boolean, note?: string, acknowledgeOverrun = false, rev?: number | null) {
+  requireOwner(ctx);
+  const why = text(note, 500, 'الملاحظة', 'Note');
+  if (!approve && !why) throw new DomainError('اكتب سبب الرفض.', 'Enter the rejection reason.');
+  await prisma.$transaction((tx) => decideIn(tx, ctx, id, approve, why, acknowledgeOverrun, rev));
+}
+
+/**
+ * اعتماد جماعي في معاملة واحدة: يُعتمد ما زال كما عُرض، ويُترك ما تغيّر أو بُتّ فيه مع سببه.
+ * خطأ غير متوقع يلغي الدفعة كلها، فرسالة «لم يُحفظ شيء» صحيحة دائمًا.
+ */
+export async function approveMany(ctx: Ctx, items: { id: number; rev?: number | null }[], note: string) {
+  requireOwner(ctx);
+  const uniq = [...new Map(items.map((x) => [x.id, x])).values()];
+  if (!uniq.length) throw new DomainError('اختر عناصر للاعتماد.', 'Select items to approve.');
+  if (uniq.length > 500) throw new DomainError('الحد 500 عنصر في المرة.', 'Max 500 items at a time.');
+  return prisma.$transaction(async (tx) => {
+    const skipped: { id: number; ar: string; en: string }[] = [];
+    let approved = 0;
+    for (const x of uniq) {
+      try {
+        await decideIn(tx, ctx, x.id, true, note, false, x.rev);
+        approved++;
+      } catch (e) {
+        if (!(e instanceof DomainError)) throw e;
+        skipped.push({ id: x.id, ar: e.ar, en: e.en });
+      }
+    }
+    return { approved, skipped };
+  }, { timeout: 30_000 });
+}
+
+/**
+ * إعادة فتح عملية وقود رُفضت بالخطأ. الوقود لا يُدخل يدويًا والمزامنة لا تعيد عملية مسجلة، فبدونها يضيع المبلغ نهائيًا.
+ * ما رُفض لأنه نسخة مكررة من عملية أخرى لا يُعاد، وإلا رجع التكرار.
+ */
+export async function reopenFuel(ctx: Ctx, id: number, reason: string) {
+  requireOwner(ctx);
+  const why = text(reason, 500, 'السبب', 'Reason');
+  if (why.length < 3) throw new DomainError('اكتب سبب إعادة الفتح.', 'Enter the reason for reopening.');
   await prisma.$transaction(async (tx) => {
-    const r = await tx.expense.updateMany({
-      where: { id, status: 'PENDING' },
-      data: { status: approve ? 'APPROVED' : 'REJECTED', reviewNote: note?.trim() || null, decidedById: ctx.user.id, decidedAt: new Date(), overrunApproved: approve && e.overrun ? true : undefined },
-    });
-    if (r.count !== 1) throw new DomainError('تم البت فيه بالفعل.', 'Already decided.', 'CONFLICT');
-    await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: approve ? 'expense.approve' : 'expense.reject', entity: 'expense', entityId: id, after: { total: e.total, overrunConsent: approve && e.overrun }, reason: note || null });
+    const e = await tx.expense.findFirst({ where: { id, companyId: ctx.user.companyId }, include: { allocations: true, category: true, fuelTx: true } });
+    if (!e) throw new NotFoundError();
+    if (e.source !== 'FUEL_PROVIDER' || e.status !== 'REJECTED') throw new DomainError('إعادة الفتح لعملية وقود مرفوضة فقط.', 'Only a rejected fuel transaction can be reopened.');
+    if (e.fuelTx?.conflictState === 'SAME') {
+      const twin = await tx.fuelTransaction.findFirst({ where: { companyId: ctx.user.companyId, id: { not: e.fuelTx.id }, OR: [{ id: e.fuelTx.conflictWithId ?? -1 }, { conflictWithId: e.fuelTx.id }] }, include: { expense: { select: { status: true } } } });
+      if (!twin || twin.expense?.status !== 'REJECTED') throw new DomainError('رُفضت لأنها نسخة مكررة من عملية أخرى مسجلة. إعادتها تحسب المبلغ مرتين.', 'It was rejected as a duplicate of another recorded transaction. Reopening it would count the amount twice.', 'DUPLICATE');
+    }
+    const r = await tx.expense.updateMany({ where: { id, status: 'REJECTED', rev: e.rev }, data: { status: 'PENDING', rev: { increment: 1 }, decidedById: null, decidedAt: null, reviewNote: null } });
+    if (r.count !== 1) throw changed();
+    await tx.expenseRevision.create({ data: { expenseId: id, before: snapshot(e), reason: why, byId: ctx.user.id } });
+    await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'expense.reopen', entity: 'expense', entityId: id, before: { status: 'REJECTED', reviewNote: e.reviewNote }, after: { status: 'PENDING' }, reason: why });
   });
 }
 
@@ -154,7 +231,7 @@ export async function returnForReview(ctx: Ctx, id: number, reason: string) {
   requirePerm(ctx, 'expenses.return');
   const e = await getExpense(ctx, id);
   if (e.status !== 'APPROVED') throw new DomainError('يمكن إعادة المصروف المعتمد فقط.', 'Only approved expenses can be returned.');
-  if (!reason?.trim() || reason.trim().length < 3) throw new DomainError('اكتب سبب الإعادة.', 'Enter the reason.');
+  if (text(reason, 500, 'السبب', 'Reason').length < 3) throw new DomainError('اكتب سبب الإعادة.', 'Enter the reason.');
   await prisma.$transaction(async (tx) => {
     const r = await tx.expense.updateMany({ where: { id, status: 'APPROVED' }, data: { status: 'RETURNED', reviewNote: reason.trim() } });
     if (r.count !== 1) throw new DomainError('تغيّرت الحالة.', 'State changed.', 'CONFLICT');
@@ -187,21 +264,24 @@ export async function correctExpense(ctx: Ctx, id: number, i: Omit<ExpenseInput,
   requirePerm(ctx, 'expenses.create');
   const e = await getExpense(ctx, id);
   if (!['PENDING', 'RETURNED'].includes(e.status)) throw new DomainError('أعد المصروف للمراجعة أولًا.', 'Return the expense for review first.');
-  if (!i.reason?.trim() || i.reason.trim().length < 3) throw new DomainError('اكتب سبب التعديل.', 'Enter the reason for the change.');
+  if (text(i.reason, 500, 'السبب', 'Reason').length < 3) throw new DomainError('اكتب سبب التعديل.', 'Enter the reason for the change.');
   const isLocked = e.category.key === 'rent' || e.category.key === 'fuel';
   const d = isLocked
-    ? { v: await validateLocked(e, i), vehicleId: e.vehicleId, allocations: [], overrun: false, description: i.description?.trim() || e.description }
+    ? { v: await validateLocked(e, i), vehicleId: e.vehicleId, allocations: [], overrun: false, estimateId: e.estimateId, description: text(i.description, 300, 'الوصف', 'Description') || e.description }
     : await validateInput(ctx, { ...i, categoryId: e.categoryId, hasDocument: !!e.docAttachmentId || !!(await prisma.attachment.count({ where: { entity: 'expense', entityId: id } })) || !!e.docException || !!i.docException, issueId: e.issueId, accidentId: e.accidentId }, id);
   await prisma.$transaction(async (tx) => {
     if (e.source === 'CONTRACT') await assertNoRentOverlap(tx, ctx.user.companyId, e.vehicleId!, i.serviceStart, i.serviceEnd, id);
-    if (!(await tx.expense.count({ where: { id, status: e.status } }))) throw new DomainError('تغيّرت الحالة.', 'State changed.', 'CONFLICT');
+    // النسخة نفسها التي بُني عليها التصحيح: اعتماد أو تصحيح آخر سبقه يوقفه
+    const mine = await tx.expense.updateMany({ where: { id, status: e.status, rev: e.rev }, data: { rev: { increment: 1 } } });
+    if (mine.count !== 1) throw changed();
     await tx.expenseRevision.create({ data: { expenseId: id, before: snapshot(e), reason: i.reason.trim(), byId: ctx.user.id } });
     await tx.expenseAllocation.deleteMany({ where: { expenseId: id } });
     await tx.expense.update({
       where: { id },
       data: {
         description: d.description, docDate: i.docDate, serviceStart: i.serviceStart, serviceEnd: i.serviceEnd, vatMode: i.vatMode, vatRateBp: i.vatMode === 'EXEMPT' ? 0 : i.vatRateBp,
-        ...d.v, vehicleId: d.vehicleId, status: 'PENDING', overrun: d.overrun, overrunApproved: false, decidedById: null, decidedAt: null,
+        ...d.v, vehicleId: d.vehicleId, status: 'PENDING', overrun: d.overrun, overrunApproved: false, estimateId: d.estimateId,
+        docException: i.docException?.trim() || undefined, decidedById: null, decidedAt: null,
         allocations: d.allocations.length ? { create: d.allocations } : undefined,
       },
     });
@@ -216,8 +296,10 @@ export async function createSettlement(ctx: Ctx, i: { vehicleId: number; kind: s
   if (!v) throw new NotFoundError();
   if (i.kind !== 'DISCOUNT' && i.kind !== 'REFUND') throw new DomainError('اختر نوع التسوية.', 'Choose the settlement type.');
   if (!i.source?.trim() || !i.reason?.trim()) throw new DomainError('المصدر والسبب مطلوبان.', 'Source and reason are required.');
-  if (!isDay(i.serviceStart) || !isDay(i.serviceEnd) || i.serviceStart > i.serviceEnd) throw new DomainError('الفترة غير صحيحة.', 'Invalid period.');
+  text(i.source, 200, 'المصدر', 'Source'); text(i.reason, 500, 'السبب', 'Reason');
+  if (!isServicePeriod(i.serviceStart, i.serviceEnd)) throw badPeriod();
   if (!Number.isInteger(i.amount) || i.amount <= 0) throw new DomainError('المبلغ مطلوب.', 'Amount is required.');
+  if (i.amount > MAX_AMOUNT) throw amountTooBig();
   return withStoredFiles(ctx, 'settlement', files, async (tx, attach) => {
     const s = await tx.settlement.create({ data: { companyId: ctx.user.companyId, vehicleId: v.id, kind: i.kind, source: i.source.trim(), reason: i.reason.trim(), serviceStart: i.serviceStart, serviceEnd: i.serviceEnd, amount: i.amount, createdById: ctx.user.id } });
     await attach(s.id);
@@ -232,7 +314,7 @@ export async function decideSettlement(ctx: Ctx, id: number, approve: boolean, n
   const s = await prisma.settlement.findFirst({ where: { id, companyId: ctx.user.companyId } });
   if (!s) throw new NotFoundError();
   if (s.status !== 'PENDING') throw new DomainError('تم البت فيها.', 'Already decided.');
-  if (!approve && !note?.trim()) throw new DomainError('اكتب سبب الرفض.', 'Enter the rejection reason.');
+  if (!text(note, 500, 'الملاحظة', 'Note') && !approve) throw new DomainError('اكتب سبب الرفض.', 'Enter the rejection reason.');
   await prisma.$transaction(async (tx) => {
     const r = await tx.settlement.updateMany({ where: { id, status: 'PENDING' }, data: { status: approve ? 'APPROVED' : 'REJECTED', decidedById: ctx.user.id, decidedAt: new Date(), decisionNote: note?.trim() || null } });
     if (r.count !== 1) throw new DomainError('تم البت فيها.', 'Already decided.', 'CONFLICT');
@@ -240,6 +322,19 @@ export async function decideSettlement(ctx: Ctx, id: number, approve: boolean, n
   });
 }
 
-export function assertCanSeeCosts(ctx: Ctx) {
-  if (ctx.kind === 'DRIVER' || !ctx.perms.has('costs.view')) throw new ForbiddenError();
+/**
+ * إلغاء تسوية اعتُمدت بالخطأ: تخرج من الحساب ويبقى سجلها وسببه، ثم تُسجَّل الصحيحة من جديد.
+ * الصلاحية نفسها التي تعيد المصروف المعتمد للمراجعة.
+ */
+export async function voidSettlement(ctx: Ctx, id: number, reason: string) {
+  requirePerm(ctx, 'expenses.return');
+  const why = text(reason, 500, 'السبب', 'Reason');
+  if (why.length < 3) throw new DomainError('اكتب سبب الإلغاء.', 'Enter the reason for voiding.');
+  await prisma.$transaction(async (tx) => {
+    const s = await tx.settlement.findFirst({ where: { id, companyId: ctx.user.companyId } });
+    if (!s) throw new NotFoundError();
+    const r = await tx.settlement.updateMany({ where: { id, status: 'APPROVED' }, data: { status: 'REJECTED', decisionNote: `أُلغيت بعد الاعتماد: ${why}`, decidedById: ctx.user.id, decidedAt: new Date() } });
+    if (r.count !== 1) throw new DomainError('يمكن إلغاء التسوية المعتمدة فقط.', 'Only an approved settlement can be voided.', 'CONFLICT');
+    await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'settlement.void', entity: 'settlement', entityId: id, before: { status: 'APPROVED', amount: s.amount }, after: { status: 'REJECTED' }, reason: why });
+  });
 }

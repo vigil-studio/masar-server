@@ -3,20 +3,25 @@ import { prisma } from '@/lib/db';
 import { audit } from '@/lib/audit';
 import { type Ctx, requireOwner, requirePerm } from '@/lib/auth';
 import { DomainError, NotFoundError } from '@/lib/errors';
-import { computeVat } from '@/lib/money';
+import { MAX_AMOUNT, computeVat } from '@/lib/money';
 import { getSetting } from '@/lib/settings';
 import { addDays, dayOf } from '@/lib/time';
 import { notifyByPerm } from '../notify';
 import { adapterFor, providersFor, windowsOf } from './registry';
-import { ProviderError, type Adapter, type FuelAdapter, type FuelItem, type MappedVehicle, type PositionItem, type ProviderKey, type SyncErrorCode } from './types';
+import { LIMITS, MAX_RETRY_AFTER_MS, ProviderError, boundedRetryAfter, type Adapter, type FuelAdapter, type FuelItem, type MappedVehicle, type PositionItem, type ProviderKey, type SyncErrorCode } from './types';
 
 /**
  * مزامنة موحّدة: قفل يمنع تشغيلين معًا، إعادة محاولة بتباعد متزايد، احترام حد الطلبات، وسجل بالأعداد ورمز الخطأ فقط.
  * كل دفعة تُحفظ في معاملة، والرقم الفريد لكل مصدر يمنع التكرار، فإيقاف المزامنة في منتصفها آمن.
+ * القفل: قيمة lockedUntil التي كتبها التشغيل هي رمزه. يمدّدها بنبضة أثناء العمل، ولا يمدّد ولا يحرر إلا من يحمل القيمة نفسها،
+ * فتشغيل حي لا يفقد قفله، وتشغيل مات (إعادة تشغيل الخادم) يُغلق سجله «فشلت» عند أول مزامنة أو عرض بعد انتهاء قفله.
  */
-const ATTEMPTS = 3, BASE_MS = 1000, MAX_WAIT_MS = 15_000, LOCK_MS = 10 * 60_000, BATCH = 200;
-export type SyncOptions = { now?: Date; adapter?: Adapter; sleep?: (ms: number) => Promise<void> };
+const ATTEMPTS = 3, BASE_MS = 1000, MAX_WAIT_MS = 15_000, LOCK_MS = 10 * 60_000, BEAT_MS = 30_000, RUN_MS = 10 * 60_000, BATCH = 200;
+/** beatMs وbudgetMs للاختبار: فاصل نبضة القفل، وأقصى مدة للتشغيل الواحد قبل أن يتوقف بين نافذتين */
+export type SyncOptions = { now?: Date; adapter?: Adapter; sleep?: (ms: number) => Promise<void>; beatMs?: number; budgetMs?: number };
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** القفل صار لتشغيل آخر: نتوقف فورًا ولا نلمس حالة الربط */
+class LockLost extends Error {}
 
 const isDemo = (p: ProviderKey) => p === 'DEMO' || p === 'DEMO2';
 export async function linkOf(companyId: number, provider: ProviderKey) {
@@ -54,6 +59,7 @@ async function withRetry<T>(fn: () => Promise<T>, sleep: (ms: number) => Promise
   for (let n = 1; ; n++) {
     onAttempt();
     try { return await fn(); } catch (e) {
+      if (e instanceof LockLost) throw e;
       const err = e instanceof ProviderError ? e : new ProviderError('BAD_RESPONSE');
       const wait = err.retryAfterMs ?? BASE_MS * 2 ** (n - 1) + Math.floor(Math.random() * 250);
       // إذا طلب المزوّد انتظارًا أطول من المعقول نتوقف ونحدد موعد المحاولة القادمة
@@ -71,51 +77,100 @@ export async function runSync(ctx: Ctx, providerRaw: string, o: SyncOptions = {}
   if (adapter.kind === 'FUEL') requirePerm(ctx, 'fuel.sync'); else requirePerm(ctx, 'integrations.manage');
   const link = await linkOf(cid, provider), clock = new Date();
   if (!link.enabled) throw new DomainError('المزامنة موقوفة لهذا المزوّد.', 'Sync is stopped for this provider.', 'PAUSED');
+  // ربط شُغّل ثم فقد جاهزيته (أزيلت مفاتيحه أو تعذّرت قراءتها، أو مزوّد حقيقي في نسخة العرض): لا اتصال ولا سجل فشل، بل ما ينقص
+  const ready = adapter.readiness();
+  if (!ready.ready) throw new DomainError(`لا يمكن المزامنة قبل اكتمال: ${ready.missing.map((m) => m.ar).join('، ')}.`, `Cannot sync before: ${ready.missing.map((m) => m.en).join(', ')}.`, 'NOT_CONNECTED');
   if (link.nextRetryAt && link.nextRetryAt > clock) {
     const min = Math.ceil((link.nextRetryAt.getTime() - clock.getTime()) / 60_000);
     throw new DomainError(`المزوّد يحتاج انتظارًا. حاول بعد ${min} دقيقة.`, `The provider needs a pause. Try again in ${min} minute(s).`, 'BACKOFF');
   }
-  const locked = await prisma.providerLink.updateMany({ where: { id: link.id, OR: [{ lockedUntil: null }, { lockedUntil: { lt: clock } }] }, data: { lockedUntil: new Date(clock.getTime() + LOCK_MS), lastAttemptAt: clock } });
+  let held = new Date(clock.getTime() + LOCK_MS);
+  const locked = await prisma.providerLink.updateMany({ where: { id: link.id, OR: [{ lockedUntil: null }, { lockedUntil: { lt: clock } }] }, data: { lockedUntil: held, lastAttemptAt: clock } });
   if (locked.count !== 1) throw new DomainError('المزامنة جارية الآن. انتظر انتهاءها.', 'A sync is already running. Wait for it to finish.', 'BUSY');
-  const run = await prisma.syncRun.create({ data: { companyId: cid, provider, trigger: 'MANUAL', result: 'RUNNING' } });
+  /** تمديد القفل بشرط أنه ما زال لنا. القيمة الجديدة أكبر دائمًا، فلا يتطابق رمزان. */
+  const extend = async (extra: { cursor?: string } = {}) => {
+    const next = new Date(Math.max(Date.now() + LOCK_MS, held.getTime() + 1));
+    const r = await prisma.providerLink.updateMany({ where: { id: link.id, lockedUntil: held }, data: { ...extra, lockedUntil: next } });
+    if (r.count !== 1) throw new LockLost();
+    held = next;
+  };
+  const beatMs = o.beatMs ?? BEAT_MS, budgetMs = o.budgetMs ?? RUN_MS, t0 = Date.now();
+  let beatAt = t0;
+  const beat = async () => { if (Date.now() - beatAt >= beatMs) { await extend(); beatAt = Date.now(); } };
   const s = { fetched: 0, added: 0, duplicates: 0, unmatched: 0, conflicts: 0, invalid: 0 };
-  let attempts = 0, errorCode: SyncErrorCode | null = null, retryAfterMs: number | undefined;
+  let attempts = 0, errorCode: SyncErrorCode | null = null, retryAfterMs: number | undefined, lost = false, closed = false;
+  let run: { id: number } | null = null;
   try {
-    const vehicles = await mapped(cid, provider);
-    const once = <T,>(fn: () => Promise<T>) => withRetry(fn, sleep, () => { attempts++; });
-    if (adapter.kind === 'FUEL') {
-      const until = o.now ?? clock, to = dayOf(until);
-      const from = link.cursor ? addDays(link.cursor < to ? link.cursor : to, -adapter.overlapDays) : addDays(to, -adapter.firstImportDays);
-      for (const w of windowsOf(from, to, adapter.windowDays)) {
-        const items = await once(() => adapter.fetchRange({ ...w, until, vehicles }));
-        await ingestFuel(ctx, adapter, items, vehicles, s);
-        await prisma.providerLink.update({ where: { id: link.id }, data: { cursor: w.to, lockedUntil: new Date(Date.now() + LOCK_MS) } });
+    // نحمل القفل، فلا تشغيل حي غيرنا لهذا المزوّد: ما بقي «جارية» مات قبل أن يُغلق سجله
+    await closeDeadRuns({ companyId: cid, provider, result: 'RUNNING' }, clock);
+    run = await prisma.syncRun.create({ data: { companyId: cid, provider, trigger: 'MANUAL', result: 'RUNNING' } });
+    try {
+      const vehicles = await mapped(cid, provider);
+      const once = <T,>(fn: () => Promise<T>) => withRetry(fn, sleep, () => { attempts++; });
+      if (adapter.kind === 'FUEL') {
+        const until = o.now ?? clock, to = dayOf(until);
+        const from = link.cursor ? addDays(link.cursor < to ? link.cursor : to, -adapter.overlapDays) : addDays(to, -adapter.firstImportDays);
+        let moved = false; // اكتملت نافذة أحدث من المؤشر السابق، لا أيام تداخل أُعيد جلبها فقط
+        for (const w of windowsOf(from, to, adapter.windowDays)) {
+          // ما اكتمل من نوافذ محفوظ. لا نتوقف لانتهاء المدة قبل أن يتقدم المؤشر، وإلا أعادت كل مزامنة أيام التداخل نفسها ولم تصل لجديد
+          if (moved && Date.now() - t0 > budgetMs) throw new ProviderError('TIMEOUT', undefined, true);
+          let bad = 0; // يُصفَّر مع كل محاولة حتى لا تُعدّ السجلات مرتين عند إعادة النافذة
+          const items = await once(() => { bad = 0; return adapter.fetchRange({ ...w, until, vehicles, invalid: (n) => { if (Number.isSafeInteger(n) && n > 0) bad += n; }, beat }); });
+          s.fetched += bad; s.invalid += bad;
+          await ingestFuel(ctx, adapter, items, vehicles, s, beat);
+          // المؤشر لا يرجع للخلف: توقف أثناء أيام التداخل لا يُفقد ما وصلنا إليه من قبل
+          const ahead = !link.cursor || w.to > link.cursor;
+          await extend(ahead ? { cursor: w.to } : {});
+          moved ||= ahead;
+        }
+      } else {
+        const items = await once(() => adapter.fetchPositions({ vehicles }));
+        await ingestPositions(cid, provider, items, vehicles, s, o.now ?? clock);
       }
-    } else {
-      const items = await once(() => adapter.fetchPositions({ vehicles }));
-      await ingestPositions(cid, provider, items, vehicles, s, o.now ?? clock);
+    } catch (e) {
+      if (e instanceof ProviderError) { errorCode = e.code; retryAfterMs = e.retryAfterMs; }
+      else if (e instanceof LockLost) { errorCode = 'INTERNAL'; lost = true; }
+      else { errorCode = 'INTERNAL'; console.error('[sync]', provider, e instanceof Prisma.PrismaClientKnownRequestError ? e.code : 'INTERNAL'); }
     }
-  } catch (e) {
-    if (e instanceof ProviderError) { errorCode = e.code; retryAfterMs = e.retryAfterMs; }
-    else { errorCode = 'INTERNAL'; console.error('[sync]', provider, e instanceof Prisma.PrismaClientKnownRequestError ? e.code : 'INTERNAL'); }
+    const end = new Date(), runId = run.id;
+    const result = errorCode ? 'FAILED' : s.unmatched || s.conflicts || s.invalid ? 'PARTIAL' : 'OK';
+    const failures = errorCode ? link.failures + 1 : 0;
+    // الانتظار محدود هنا أيضًا: محوّل قادم يضع retryAfterMs مباشرة لا يستطيع إنتاج تاريخ غير صالح ولا قفل المزوّد أكثر من يوم
+    const wait = Math.min(Math.max(boundedRetryAfter(retryAfterMs) ?? 0, Math.min(2 ** (failures - 1), 60) * 60_000), MAX_RETRY_AFTER_MS);
+    try {
+      await prisma.$transaction(async (tx) => {
+        await tx.syncRun.update({ where: { id: runId }, data: { result, errorCode, attempts: Math.max(1, attempts), ...s, finishedAt: end } });
+        // حالة الربط يكتبها حامل القفل فقط، والتحرير مشروط برمزه
+        const mine = lost ? 0 : (await tx.providerLink.updateMany({
+          where: { id: link.id, lockedUntil: held },
+          data: errorCode
+            ? { failures, lastErrorAt: end, lastErrorCode: errorCode, lockedUntil: null, nextRetryAt: new Date(end.getTime() + wait) }
+            : { failures: 0, lastSuccessAt: end, lastErrorCode: null, nextRetryAt: null, lockedUntil: null },
+        })).count;
+        if (mine && !errorCode && adapter.kind === 'FUEL') await tx.dataSource.updateMany({ where: { companyId: cid, key: 'fuel' }, data: { lastSyncAt: end } });
+        await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'integration.sync', entity: 'integration', entityId: link.id, after: { provider, result, errorCode, ...s } });
+        if (s.added) await notifyByPerm(tx, cid, 'OWNER', { kind: 'approval', title: `${s.added} عملية وقود بانتظار الاعتماد`, link: '/approvals?type=fuel' }, ctx.user.id);
+        if (s.conflicts) await notifyByPerm(tx, cid, 'integrations.view', { kind: 'fuel.conflict', title: `${s.conflicts} تعارض محتمل في عمليات الوقود يحتاج مراجعة`, link: '/integrations#conflicts' }, ctx.user.id);
+      });
+      closed = true;
+    } catch (e) {
+      // الإغلاق نفسه فشل: finally يغلق السجل ويحرر القفل، والنتيجة تعود «فشلت» برمز واضح بدل خطأ عام
+      console.error('[sync]', provider, e instanceof Prisma.PrismaClientKnownRequestError ? e.code : 'CLOSE');
+      return { runId, result: 'FAILED', errorCode: 'INTERNAL', attempts, ...s };
+    }
+    return { runId, result, errorCode, attempts, ...s };
+  } finally {
+    if (!closed) {
+      // مهما حدث بعد أخذ القفل: لا يبقى السجل «جارية» ولا القفل معلّقًا حتى تنتهي مدته
+      const at = new Date();
+      if (run) await prisma.syncRun.updateMany({ where: { id: run.id, result: 'RUNNING' }, data: { result: 'FAILED', errorCode: 'INTERNAL', attempts: Math.max(1, attempts), ...s, finishedAt: at } }).catch(() => {});
+      await prisma.providerLink.updateMany({ where: { id: link.id, lockedUntil: held }, data: { lockedUntil: null, lastErrorAt: at, lastErrorCode: 'INTERNAL' } }).catch(() => {});
+    }
   }
-  const end = new Date();
-  const result = errorCode ? 'FAILED' : s.unmatched || s.conflicts || s.invalid ? 'PARTIAL' : 'OK';
-  const failures = errorCode ? link.failures + 1 : 0;
-  await prisma.$transaction(async (tx) => {
-    await tx.syncRun.update({ where: { id: run.id }, data: { result, errorCode, attempts: Math.max(1, attempts), ...s, finishedAt: end } });
-    await tx.providerLink.update({
-      where: { id: link.id },
-      data: errorCode
-        ? { failures, lastErrorAt: end, lastErrorCode: errorCode, lockedUntil: null, nextRetryAt: new Date(end.getTime() + Math.max(retryAfterMs ?? 0, Math.min(2 ** (failures - 1), 60) * 60_000)) }
-        : { failures: 0, lastSuccessAt: end, lastErrorCode: null, nextRetryAt: null, lockedUntil: null },
-    });
-    if (!errorCode && adapter.kind === 'FUEL') await tx.dataSource.updateMany({ where: { companyId: cid, key: 'fuel' }, data: { lastSyncAt: end } });
-    await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'integration.sync', entity: 'integration', entityId: link.id, after: { provider, result, errorCode, ...s } });
-    if (s.added) await notifyByPerm(tx, cid, 'OWNER', { kind: 'approval', title: `${s.added} عملية وقود بانتظار الاعتماد`, link: '/approvals?type=fuel' }, ctx.user.id);
-    if (s.conflicts) await notifyByPerm(tx, cid, 'integrations.view', { kind: 'fuel.conflict', title: `${s.conflicts} تعارض محتمل بين مزوّدي الوقود يحتاج مراجعة`, link: '/integrations#conflicts' }, ctx.user.id);
-  });
-  return { runId: run.id, result, errorCode, attempts, ...s };
+}
+/** يغلق سجلات بقيت «جارية» بعد موت تشغيلها. المستدعي يضمن أنها ليست حية: يحمل قفل مزوّدها، أو رأى قفلها منتهيًا. */
+async function closeDeadRuns(where: Prisma.SyncRunWhereInput, at: Date) {
+  return prisma.syncRun.updateMany({ where: { ...where, result: 'RUNNING' }, data: { result: 'FAILED', errorCode: 'INTERNAL', finishedAt: at } });
 }
 
 /** المحاكاة تطابق باللوحة التجريبية، والمزوّد الحقيقي بالأرقام المربوطة يدويًا فقط */
@@ -124,7 +179,17 @@ async function mapped(companyId: number, provider: ProviderKey): Promise<MappedV
   return (await prisma.providerVehicle.findMany({ where: { companyId, provider } })).map((m) => ({ vehicleId: m.vehicleId, externalId: m.externalId }));
 }
 
-const validItem = (i: FuelItem) => !!i.externalId && i.externalId.length <= 200 && !!i.externalVehicleId && i.at instanceof Date && !isNaN(i.at.getTime()) && i.at.getTime() < Date.now() + 2 * 86400_000 && Number.isSafeInteger(i.amount) && i.amount > 0 && (i.quantityMl == null || (Number.isSafeInteger(i.quantityMl) && i.quantityMl >= 0));
+/** نص فيه نصف رمز (surrogate مفرد): قاعدة البيانات ترفضه وتُسقط الدفعة كلها */
+const LONE = /\p{Cs}/u;
+const validId = (v: unknown, max: number) => typeof v === 'string' && !!v && v.length <= max && !LONE.test(v);
+/**
+ * ما لا يصلح للحفظ يُرفض وحده هنا، فلا يُسقط دفعته ولا يوقف المؤشر عند يومه: مبلغ فوق حد السجل الواحد، أو لترات فوق سعة العمود، أو نص معطوب.
+ * رقم السيارة الأطول من الحد يُرفض ولا يُقصّ: القص قد يطابق سيارة أخرى.
+ */
+const validItem = (i: FuelItem) => validId(i.externalId, LIMITS.externalId) && validId(i.externalVehicleId, LIMITS.vehicleId)
+  && i.at instanceof Date && !isNaN(i.at.getTime()) && i.at.getTime() < Date.now() + 2 * 86400_000
+  && Number.isSafeInteger(i.amount) && i.amount > 0 && i.amount <= MAX_AMOUNT
+  && (i.quantityMl == null || (Number.isSafeInteger(i.quantityMl) && i.quantityMl >= 0 && i.quantityMl <= LIMITS.quantityMl));
 const near = (a: number, b: number, pct: number, abs: number) => Math.abs(a - b) <= Math.max(abs, (Math.max(a, b) * pct) / 100);
 /** احتمال أن العمليتين عملية واحدة: نفس السيارة، وقت متقارب، ومبلغ أو كمية متقاربة */
 export function looksSame(a: { at: Date; amount: number; quantityMl: number | null }, b: { at: Date; amount: number; quantityMl: number | null }, windowMin: number) {
@@ -133,22 +198,26 @@ export function looksSame(a: { at: Date; amount: number; quantityMl: number | nu
 }
 type Stats = { fetched: number; added: number; duplicates: number; unmatched: number; conflicts: number; invalid: number };
 
-async function ingestFuel(ctx: Ctx, adapter: FuelAdapter, raw: FuelItem[], vehicles: MappedVehicle[], s: Stats) {
+/** نصوص المزوّد الوصفية تُقصّ مرة واحدة هنا، فيصل جدول العمليات ووصف المصروف القيمة المحدودة نفسها */
+const cut = (v: string | null | undefined, max: number) => (typeof v === 'string' ? v.slice(0, max).replace(/\p{Cs}/gu, '') : '') || null;
+async function ingestFuel(ctx: Ctx, adapter: FuelAdapter, raw: FuelItem[], vehicles: MappedVehicle[], s: Stats, beat: () => Promise<void> = async () => {}) {
   const cid = ctx.user.companyId, provider = adapter.provider;
   s.fetched += raw.length;
   const byExt = new Map(vehicles.map((v) => [v.externalId, v.vehicleId]));
   const seen = new Set<string>();
-  const items = raw.filter((i) => {
-    if (!validItem(i)) { s.invalid++; return false; }
-    if (seen.has(i.externalId)) { s.duplicates++; return false; }
+  const items: FuelItem[] = [];
+  for (const i of raw) {
+    if (!validItem(i)) { s.invalid++; continue; }
+    if (seen.has(i.externalId)) { s.duplicates++; continue; }
     seen.add(i.externalId);
-    return true;
-  });
+    items.push({ ...i, externalPlate: cut(i.externalPlate, LIMITS.plate), station: cut(i.station, LIMITS.station), documentRef: cut(i.documentRef, LIMITS.documentRef) });
+  }
   if (!items.length) return;
   const cat = await prisma.expenseCategory.findFirstOrThrow({ where: { companyId: cid, key: 'fuel' } });
   const rate = await getSetting(cid, 'vat.defaultRateBp'), windowMin = await getSetting(cid, 'fuel.conflictMinutes');
   for (let k = 0; k < items.length; k += BATCH) {
     const part = items.slice(k, k + BATCH);
+    await beat();
     await prisma.$transaction(async (tx) => {
       const known = new Map((await tx.fuelTransaction.findMany({ where: { companyId: cid, provider, externalId: { in: part.map((i) => i.externalId) } } })).map((t) => [t.externalId, t]));
       const fresh: FuelItem[] = [];
@@ -171,7 +240,7 @@ async function ingestFuel(ctx: Ctx, adapter: FuelAdapter, raw: FuelItem[], vehic
         : [];
       const exp = new Map([...old, ...made.map((e) => [e.sourceRef, e.id] as const)]);
       const rows = await tx.fuelTransaction.createManyAndReturn({
-        data: fresh.map((i) => ({ companyId: cid, provider, externalId: i.externalId, externalVehicleId: i.externalVehicleId, externalPlate: i.externalPlate ?? null, vehicleId: byExt.get(i.externalVehicleId) ?? null, at: i.at, quantityMl: i.quantityMl, amount: i.amount, station: i.station?.slice(0, 200) ?? null, documentRef: i.documentRef?.slice(0, 200) ?? null, expenseId: exp.get(refOf(i)) ?? null })),
+        data: fresh.map((i) => ({ companyId: cid, provider, externalId: i.externalId, externalVehicleId: i.externalVehicleId, externalPlate: i.externalPlate ?? null, vehicleId: byExt.get(i.externalVehicleId) ?? null, at: i.at, quantityMl: i.quantityMl, amount: i.amount, station: i.station, documentRef: i.documentRef, expenseId: exp.get(refOf(i)) ?? null })),
       });
       s.added += made.length; s.duplicates += old.size; s.unmatched += rows.filter((r) => !r.vehicleId).length;
       s.conflicts += await flagConflicts(tx, cid, rows, windowMin, adapter.syntheticIds);
@@ -227,12 +296,15 @@ async function ingestPositions(cid: number, provider: ProviderKey, items: Positi
 /** ربط سيارة برقمها لدى المزوّد. العمليات السابقة غير المطابقة لهذا الرقم تتحول لمصاريف معلّقة. */
 export async function mapVehicle(ctx: Ctx, providerRaw: string, vehicleId: number, externalIdRaw: string) {
   requirePerm(ctx, 'integrations.manage');
-  const cid = ctx.user.companyId, provider = await assertProvider(cid, providerRaw), externalId = String(externalIdRaw ?? '').trim().slice(0, 120);
+  const cid = ctx.user.companyId, provider = await assertProvider(cid, providerRaw), externalId = String(externalIdRaw ?? '').trim();
   if (isDemo(provider)) throw new DomainError('المحاكاة لا تحتاج ربطًا.', 'The simulation needs no mapping.');
   if (!externalId || externalId === 'unknown') throw new DomainError('أدخل رقم السيارة لدى المزوّد.', 'Enter the provider vehicle ID.');
+  if (!validId(externalId, LIMITS.vehicleId)) throw new DomainError(`رقم السيارة لدى المزوّد أطول من ${LIMITS.vehicleId} حرفًا أو غير مقروء. انسخه كما يظهر لديه.`, `The provider vehicle ID is longer than ${LIMITS.vehicleId} characters or unreadable. Copy it exactly as shown there.`, 'INVALID');
   const v = await prisma.vehicle.findFirst({ where: { id: vehicleId, companyId: cid } });
   if (!v) throw new DomainError('اختر السيارة.', 'Choose the vehicle.');
   const rate = await getSetting(cid, 'vat.defaultRateBp'), windowMin = await getSetting(cid, 'fuel.conflictMinutes');
+  // قاعدة «تعديل داخل المصدر نفسه» من صفة المحوّل، كما في المزامنة، لا من اسم المزوّد
+  const adapter = await adapterFor(cid, provider), sameSource = adapter.kind === 'FUEL' && adapter.syntheticIds;
   try {
     return await prisma.$transaction(async (tx) => {
       const m = await tx.providerVehicle.create({ data: { companyId: cid, provider, vehicleId, externalId, createdById: ctx.user.id } });
@@ -245,7 +317,7 @@ export async function mapVehicle(ctx: Ctx, providerRaw: string, vehicleId: numbe
           await tx.fuelTransaction.update({ where: { id: r.id }, data: { vehicleId, expenseId: e.id } });
           attached++;
         }
-        await flagConflicts(tx, cid, rows.map((r) => ({ ...r, vehicleId })), windowMin, provider === 'PETROAPP');
+        await flagConflicts(tx, cid, rows.map((r) => ({ ...r, vehicleId })), windowMin, sameSource);
       }
       await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'integration.map', entity: 'integration', after: { provider, vehicle: v.code, externalId, attached } });
       if (attached) await notifyByPerm(tx, cid, 'OWNER', { kind: 'approval', title: `${attached} عملية وقود بانتظار الاعتماد`, link: '/approvals?type=fuel' }, ctx.user.id);
@@ -282,19 +354,22 @@ export async function resolveConflict(ctx: Ctx, txId: number, decision: string, 
   if (decision !== 'SAME' && decision !== 'DIFFERENT') throw new DomainError('اختر القرار.', 'Choose a decision.');
   if (decision === 'SAME' && keepId !== a.id && keepId !== b.id) throw new DomainError('اختر العملية التي تبقى.', 'Choose which transaction to keep.');
   const drop = decision === 'SAME' ? (keepId === a.id ? b : a) : null;
+  // سبب الرفض يصف الحالة الفعلية: سجلان من المصدر نفسه (تعديل لدى المزوّد) غير عملية مكررة بين مزوّدين
+  const sameSource = a.provider === b.provider;
+  const why = sameSource ? 'سجل آخر للعملية نفسها من المصدر ذاته (تعديل لدى المزوّد)' : 'عملية وقود مكررة بين مزوّدين';
   await prisma.$transaction(async (tx) => {
     const data = { conflictState: decision, conflictNote: note?.trim().slice(0, 500) || null, resolvedById: ctx.user.id, resolvedAt: new Date() };
     const r = await tx.fuelTransaction.updateMany({ where: { id: a.id, conflictState: 'OPEN' }, data });
     if (r.count !== 1) throw new DomainError('تم حسم هذا التعارض.', 'This conflict is already resolved.', 'CONFLICT');
     if (b.conflictState === 'OPEN' && b.conflictWithId === a.id) await tx.fuelTransaction.update({ where: { id: b.id }, data });
     if (drop?.expenseId) {
-      const e = await tx.expense.updateMany({ where: { id: drop.expenseId, status: { in: ['PENDING', 'RETURNED'] } }, data: { status: 'REJECTED', reviewNote: 'عملية وقود مكررة بين مزوّدين', decidedById: ctx.user.id, decidedAt: new Date() } });
+      const e = await tx.expense.updateMany({ where: { id: drop.expenseId, status: { in: ['PENDING', 'RETURNED'] } }, data: { status: 'REJECTED', reviewNote: why, decidedById: ctx.user.id, decidedAt: new Date() } });
       if (e.count !== 1) {
         const cur = await tx.expense.findUniqueOrThrow({ where: { id: drop.expenseId } });
         if (cur.status === 'APPROVED') throw new DomainError('العملية الأخرى معتمدة. أعد مصروفها للمراجعة أولًا أو أبقِها هي.', 'The other transaction is approved. Return its expense for review first, or keep it.', 'APPROVED');
       }
     }
-    await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'fuel.conflict', entity: 'integration', after: { decision, transactions: [a.id, b.id], droppedExpense: drop?.expenseId ?? null }, reason: note || null });
+    await audit(tx, { companyId: cid, actorId: ctx.user.id, action: 'fuel.conflict', entity: 'integration', after: { decision, sameSource, transactions: [a.id, b.id], kept: drop ? (drop.id === a.id ? b.id : a.id) : null, droppedExpense: drop?.expenseId ?? null }, reason: note || null });
   });
 }
 
@@ -302,12 +377,20 @@ export async function resolveConflict(ctx: Ctx, txId: number, decision: string, 
 export type LinkState = 'NOT_READY' | 'STOPPED' | 'NEVER' | 'OK' | 'FAILING';
 export async function integrationOverview(ctx: Ctx) {
   requirePerm(ctx, 'integrations.view');
-  const cid = ctx.user.companyId, keys = await providersFor(cid);
-  const [links, maps, lastRuns] = await Promise.all([
+  const cid = ctx.user.companyId, keys = await providersFor(cid), now = new Date();
+  // السجل يُقرأ قبل الأقفال عمدًا: تشغيل حي يحمل قفله من قبل إنشاء سجله حتى إغلاقه، فسجل «جارية» بلا قفل قائم بعده ميت حتمًا
+  let lastRuns = await prisma.syncRun.findMany({ where: { companyId: cid }, orderBy: { id: 'desc' }, take: 25 });
+  const [links, maps] = await Promise.all([
     prisma.providerLink.findMany({ where: { companyId: cid } }),
     prisma.providerVehicle.groupBy({ by: ['provider'], where: { companyId: cid }, _count: true }),
-    prisma.syncRun.findMany({ where: { companyId: cid }, orderBy: { id: 'desc' }, take: 25 }),
   ]);
+  const live = (provider: string) => { const until = links.find((l) => l.provider === provider)?.lockedUntil; return !!until && until > now; };
+  const dead = lastRuns.filter((r) => r.result === 'RUNNING' && !live(r.provider)).map((r) => r.id);
+  if (dead.length) {
+    // تشغيل مات مع إعادة تشغيل الخادم: يُغلق «فشلت» بدل أن يبقى «جارية» للأبد
+    await closeDeadRuns({ companyId: cid, id: { in: dead } }, now);
+    lastRuns = await prisma.syncRun.findMany({ where: { companyId: cid }, orderBy: { id: 'desc' }, take: 25 });
+  }
   return {
     runs: lastRuns,
     providers: await Promise.all(keys.map(async (provider) => {

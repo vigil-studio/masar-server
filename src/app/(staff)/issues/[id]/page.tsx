@@ -40,7 +40,8 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
   const approvedEst = estimates.find((e) => e.status === 'APPROVED');
   const hasInvoice = expenses.some((e) => e.status !== 'REJECTED' && e.category.key === 'repair');
   const evLabel = (k: string) => ({ CREATED: t('أُنشئ البلاغ', 'Issue created'), STAGE: t('تغيير المرحلة', 'Stage changed'), ASSIGN: t('إسناد', 'Assigned'), NOTE: t('ملاحظة', 'Note'), COVERAGE: t('الشمول', 'Coverage'), ESTIMATE: t('تقدير', 'Estimate'), INVOICE: t('فاتورة', 'Invoice') } as Record<string, string>)[k] ?? k;
-  const evVal = (v: string | null, kind: string) => v == null ? '' : kind === 'STAGE' || kind === 'CREATED' ? stageName(allStages, v, locale) : /^\d+$/.test(v) && v.length > 3 ? fmtSar(Number(v), locale) : COVERAGE[v] ? lbl(COVERAGE, v, locale) : EST_STATUS[v] ? lbl(EST_STATUS, v, locale) : v;
+  // مبلغ التقدير والفاتورة في السجل يتبع صلاحية «عرض المبالغ» مثل لوحة المصاريف أسفل الصفحة
+  const evVal = (v: string | null, kind: string) => v == null ? '' : (kind === 'ESTIMATE' || kind === 'INVOICE') && /^\d+$/.test(v) && !canCost ? '' : kind === 'STAGE' || kind === 'CREATED' ? stageName(allStages, v, locale) : /^\d+$/.test(v) && v.length > 3 ? fmtSar(Number(v), locale) : COVERAGE[v] ? lbl(COVERAGE, v, locale) : EST_STATUS[v] ? lbl(EST_STATUS, v, locale) : v;
 
   return (
     <>

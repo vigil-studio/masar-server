@@ -1,3 +1,4 @@
+import { canSeeRent } from '@/lib/perms';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
@@ -20,7 +21,7 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
   const tab = sp.tab === 'offices' ? 'offices' : 'contracts';
   const cid = ctx.user.companyId;
   const today = todayRiyadh();
-  const manage = ctx.perms.has('contracts.manage');
+  const manage = ctx.perms.has('contracts.manage'), showRent = canSeeRent(ctx.perms);
   const q = (sp.q ?? '').trim().slice(0, 60);
   const cw = { companyId: cid, archived: sp.archived === '1', ...(q ? { OR: [{ number: { contains: q } }, { office: { name: { contains: q } } }, { vehicles: { some: { vehicle: { code: q } } } }] } : {}) };
   // السارية والقادمة أولًا (الأقرب انتهاءً)، ثم المنتهية من الأحدث
@@ -48,7 +49,7 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
           <span className="term" role="img" aria-label={t(`مضى ${Math.round(done)}٪ من مدة العقد`, `${Math.round(done)}% of the term elapsed`)}><i style={{ inlineSize: `${done}%` }} /></span>
           <small>{t(`من ${fmtDay(c.startDate, 'ar')} إلى ${fmtDay(c.endDate, 'ar')}`, `${fmtDay(c.startDate, 'en')} to ${fmtDay(c.endDate, 'en')}`)}</small>
         </div>
-        <div className="ct-rent"><b>{rents.length ? `${rents.length > 1 ? t('من ', 'from ') : ''}${fmtSar(rents[0], locale)}` : '—'}</b><small>{t('للسيارة', 'per vehicle')} · {lbl(PRICING, c.pricingBasis, locale)}</small>{!c.pricingConfirmed && <small className="warn-t">{t('التسعير يحتاج تأكيدًا', 'Pricing needs confirmation')}</small>}</div>
+        <div className="ct-rent"><b>{!showRent ? lbl(PRICING, c.pricingBasis, locale) : rents.length ? `${rents.length > 1 ? t('من ', 'from ') : ''}${fmtSar(rents[0], locale)}` : '—'}</b><small>{t('للسيارة', 'per vehicle')} · {lbl(PRICING, c.pricingBasis, locale)}</small>{!c.pricingConfirmed && <small className="warn-t">{t('التسعير يحتاج تأكيدًا', 'Pricing needs confirmation')}</small>}</div>
         <div className="ct-cars">{c.vehicles.map((v) => <Link key={v.id} className="num-link" href={`/vehicles/${v.vehicleId}?tab=contract`} aria-label={t(`عقد السيارة ${v.vehicle.code}`, `Contract of vehicle ${v.vehicle.code}`)}>{v.vehicle.code}</Link>)}</div>
       </div>
     );

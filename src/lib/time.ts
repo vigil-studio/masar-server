@@ -73,3 +73,8 @@ export function riyadhLocalToDate(s: string): Date | null {
 export function toRiyadhLocalInput(d: Date): string {
   return new Date(d.getTime() + OFFSET_MS).toISOString().slice(0, 16);
 }
+
+/** أطول فترة خدمة لسجل واحد: ثلاث سنوات. فترة أطول منها خطأ كتابة في السنة غالبًا، وتوزّع المبلغ على أيام لا تخصه. */
+export const MAX_SERVICE_DAYS = 1096;
+/** فترة خدمة معقولة: يومان صحيحان مرتبان، بين 2000 و2100، وبطول لا يتجاوز MAX_SERVICE_DAYS */
+export const isServicePeriod = (start: string, end: string) => isDay(start) && isDay(end) && start <= end && start >= '2000-01-01' && end <= '2100-12-31' && daysInclusive(start, end) <= MAX_SERVICE_DAYS;

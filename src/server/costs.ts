@@ -13,6 +13,8 @@ export type VehicleCost = {
   byCategory: Record<string, number>;
   pending: { count: number; amount: number };
   returned: { count: number; amount: number };
+  /** أرقام المصاريف المعلّقة والمُعادة: المشترك يخص عدة سيارات ويُعدّ مرة واحدة في مجموع الأسطول */
+  waiting: { pending: number[]; returned: number[] };
   downtimeMs: number;
   orders: {
     status: OrdersStatus; matched: number; reasons: Msg[]; uncoveredDays: number; ambiguousRows: number; rejectedRows: number;
@@ -46,7 +48,7 @@ export async function computeCosts(companyId: number, from: string, to: string, 
   for (const v of vehicles) {
     map.set(v.id, {
       vehicleId: v.id, rent: 0, fuel: 0, repair: 0, other: 0, expenses: 0, settlements: 0, net: 0, byCategory: {},
-      pending: { count: 0, amount: 0 }, returned: { count: 0, amount: 0 }, downtimeMs: 0,
+      pending: { count: 0, amount: 0 }, returned: { count: 0, amount: 0 }, waiting: { pending: [], returned: [] }, downtimeMs: 0,
       orders: { status: 'NO_REPORT', matched: 0, reasons: [], uncoveredDays: 0, ambiguousRows: 0, rejectedRows: 0, notes: [], through: null, net: 0 }, perOrder: null,
     });
   }
@@ -75,9 +77,9 @@ export async function computeCosts(companyId: number, from: string, to: string, 
         c.expenses += amt;
         c.orders.net += cov.end === to ? amt : shareInPeriod(p.total, e.serviceStart, e.serviceEnd, from, cov.end);
       } else if (e.status === 'PENDING') {
-        c.pending.count++; c.pending.amount += amt;
+        c.pending.count++; c.pending.amount += amt; c.waiting.pending.push(e.id);
       } else if (e.status === 'RETURNED') {
-        c.returned.count++; c.returned.amount += amt;
+        c.returned.count++; c.returned.amount += amt; c.waiting.returned.push(e.id);
       }
     }
   }
@@ -120,18 +122,24 @@ async function computeOrders(companyId: number, from: string, cov: Coverage, map
   const to = cov.end;
   const drivers = await prisma.user.findMany({ where: { companyId, driverCode: { not: null } }, select: { id: true, driverCode: true } });
   const byCode = new Map(drivers.map((d) => [d.driverCode!, d.id]));
-  const spans = await loadSpans(companyId);
+  const spans = await loadSpans(companyId, undefined, { from, to });
   // لعدد قليل من السيارات تكفي صفوف المناديب الذين استخدموها؛ صف أي مندوب آخر لا يؤثر عليها
   const codes = map.size <= 100 ? drivers.filter((d) => spans.get(d.id)?.some((s) => map.has(s.vehicleId))).map((d) => d.driverCode!) : null;
-  const rows = await prisma.orderRow.findMany({ where: { companyId, committed: true, day: { gte: from, lte: to }, ...(codes ? { driverCode: { in: codes } } : {}) }, select: { driverCode: true, kind: true, orderAt: true, day: true, count: true } });
   const matched = new Map<number, number>();
   const ambiguous = new Map<number, number>();
-  for (const r of rows) {
+  // الفترة الطويلة تُقرأ شهرًا شهرًا: الصفوف قد تكون مئات الآلاف، ولا حاجة لإبقائها معًا في الذاكرة
+  for (let a = from; a <= to; a = addDays(a, 31)) for (const r of await prisma.orderRow.findMany({ where: { companyId, committed: true, day: { gte: a, lte: minDay(addDays(a, 30), to) }, ...(codes ? { driverCode: { in: codes } } : {}) }, select: { driverCode: true, kind: true, orderAt: true, day: true, count: true } })) {
     const did = byCode.get(r.driverCode);
     const s = did ? spans.get(did) : undefined;
     const m = !did ? { vehicleId: null, reason: 'UNKNOWN_DRIVER' as const } : r.kind === 'SINGLE' && r.orderAt ? matchSingle(s, r.orderAt) : matchDaily(s, r.day);
     if (m.vehicleId != null) matched.set(m.vehicleId, (matched.get(m.vehicleId) ?? 0) + r.count);
     else for (const vid of vehiclesOnDay(s, r.day)) ambiguous.set(vid, (ambiguous.get(vid) ?? 0) + 1);
+  }
+  // طلبات في يوم لا عهدة موثقة فيه لمندوبها: لا نعرف سيارتها ولا نخمّنها، لكن نذكر عددها لأن تكلفة الطلب لا تشملها
+  let orphan = 0;
+  for (const g of await prisma.orderRow.groupBy({ by: ['driverCode', 'day'], where: { companyId, committed: true, day: { gte: from, lte: to } }, _sum: { count: true } })) {
+    const did = byCode.get(g.driverCode);
+    if (!vehiclesOnDay(did ? spans.get(did) : undefined, g.day).length) orphan += g._sum.count ?? 0;
   }
   const parsed = cov.imports.filter((i) => i.errorRows > 0).map((i) => ({ ...i, ...parseRejected(i.errors) }));
   const batches = parsed.filter((i) => !i.closed), closed = parsed.filter((i) => i.closed);
@@ -162,8 +170,10 @@ async function computeOrders(companyId: number, from: string, cov: Coverage, map
       if (o.ambiguousRows > 0) o.reasons.push({ ar: `${o.ambiguousRows} صف طلبات لم يُطابق لمندوب استخدم هذه السيارة (مثل استخدام سيارتين في اليوم).`, en: `${o.ambiguousRows} order row(s) could not be matched for a driver who used this vehicle (e.g. two vehicles in a day).` });
       if (o.rejectedRows > 0) o.reasons.push({ ar: `${o.rejectedRows} صف مرفوض يخص مندوبًا استخدم هذه السيارة ولم يُستورد بديله.`, en: `${o.rejectedRows} rejected row(s) belong to a driver who used this vehicle and have not been re-imported.` });
       if (cov.tail > 0) o.notes.push({ ar: `لا يوجد تقرير بعد ${cov.last}: ${cov.tail} يوم مضى لم يدخل الحساب.`, en: `No report after ${cov.last}: ${cov.tail} past day(s) are not included.` });
+      if (orphan > 0) o.notes.push({ ar: `${orphan} طلب لمناديب بلا عهدة موثقة في يومها، فلم تُنسب لأي سيارة ولا تدخل تكلفة الطلب.`, en: `${orphan} order(s) belong to drivers with no recorded custody that day, so they are not attributed to any vehicle or counted in cost per order.` });
       if (rejected.unattributed > 0) o.notes.push({ ar: `${rejected.unattributed} صف مرفوض لا يُعرف مندوبه، فلم يُنسب لأي سيارة. راجع الدفعة ${rejected.batchIds.map((i) => `#${i}`).join('، ')}.`, en: `${rejected.unattributed} rejected row(s) have no known driver and were not attributed to any vehicle. See batch ${rejected.batchIds.map((i) => `#${i}`).join(', ')}.` });
       if (closed.length) o.notes.push({ ar: `صفوف مرفوضة أُغلقت يدويًا بعد مراجعتها ولم تُستورد: الدفعة ${closed.map((i) => `#${i.id}`).join('، ')}.`, en: `Rejected rows closed manually after review and not imported: batch ${closed.map((i) => `#${i.id}`).join(', ')}.` });
+      if (c.net < 0) o.notes.push({ ar: 'صافي التكلفة سالب: التسويات المعتمدة أكبر من المصاريف المعتمدة في الفترة.', en: 'Net cost is negative: approved settlements exceed approved expenses in this period.' });
       o.status = o.reasons.length ? 'INCOMPLETE' : o.matched === 0 ? 'NO_ORDERS' : 'OK';
     }
     c.perOrder = o.status === 'OK' ? Math.round(o.net / o.matched) : null;
@@ -172,9 +182,13 @@ async function computeOrders(companyId: number, from: string, cov: Coverage, map
 
 export function sumCosts(list: VehicleCost[]) {
   const s = { rent: 0, fuel: 0, repair: 0, other: 0, expenses: 0, settlements: 0, net: 0, pending: 0, pendingCount: 0, returned: 0, returnedCount: 0, downtimeMs: 0 };
+  const pending = new Set<number>(), returned = new Set<number>();
   for (const c of list) {
+    for (const id of c.waiting.pending) pending.add(id);
+    for (const id of c.waiting.returned) returned.add(id);
     s.rent += c.rent; s.fuel += c.fuel; s.repair += c.repair; s.other += c.other; s.expenses += c.expenses; s.settlements += c.settlements; s.net += c.net;
-    s.pending += c.pending.amount; s.pendingCount += c.pending.count; s.returned += c.returned.amount; s.returnedCount += c.returned.count; s.downtimeMs += c.downtimeMs;
+    s.pending += c.pending.amount; s.returned += c.returned.amount; s.downtimeMs += c.downtimeMs;
   }
+  s.pendingCount = pending.size; s.returnedCount = returned.size;
   return s;
 }

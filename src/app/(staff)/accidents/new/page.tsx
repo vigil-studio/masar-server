@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
 import { getT } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
+import { byCode } from '@/lib/sort';
 import { toRiyadhLocalInput } from '@/lib/time';
 import { Head } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
@@ -14,7 +15,7 @@ export default async function NewAccident({ searchParams }: { searchParams: Prom
   const { t } = await getT();
   const sp = await searchParams;
   const cid = ctx.user.companyId;
-  const vs = (await prisma.vehicle.findMany({ where: { companyId: cid, archived: false }, select: { id: true, code: true, plate: true } })).sort((a, b) => a.code.localeCompare(b.code, 'en', { numeric: true }));
+  const vs = (await prisma.vehicle.findMany({ where: { companyId: cid, archived: false }, select: { id: true, code: true, plate: true } })).sort(byCode);
   // تحويل بلاغ قديم من نوع «حادث» إلى سجل حادث مرتبط به
   const issue = Number(sp.issue) > 0 ? await prisma.issue.findFirst({ where: { id: Number(sp.issue), companyId: cid, accidentId: null }, include: { vehicle: true } }) : null;
   return (

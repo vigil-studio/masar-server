@@ -77,20 +77,22 @@ ${r.totals ? `<tfoot><tr>${r.totals.map((c, i) => `<td class="${r.columns[i].kin
 </table><div class="notes">${r.notes.map((n) => `<div>• ${esc(n)}</div>`).join('')}</div></body></html>`;
 }
 
+/** لا متصفح يمكن تشغيله. causes: سبب كل محاولة، لسجل الخادم */
+export class PdfBrowserError extends Error { constructor(public causes: string[]) { super('PDF_BROWSER_UNAVAILABLE'); } }
+
 /** PDF عبر متصفح Chromium/Edge المثبت محليًا (playwright-core). لا خدمات خارجية. */
 export async function htmlToPdf(html: string) {
   const { chromium } = await import('playwright-core');
-  const local = process.env.LOCALAPPDATA ?? '';
-  const tries = [
-    () => (process.env.CHROME_PATH ? chromium.launch({ executablePath: process.env.CHROME_PATH }) : Promise.reject(new Error('no CHROME_PATH'))),
-    () => chromium.launch({ channel: 'msedge' }),
-    () => chromium.launch({ channel: 'chrome' }),
-    () => chromium.launch({ executablePath: path.join(local, 'ms-playwright', 'chromium-1248', 'chrome-win64', 'chrome.exe') }),
-    () => chromium.launch({ executablePath: path.join(local, 'ms-playwright', 'chromium_headless_shell-1248', 'chrome-headless-shell-win64', 'chrome-headless-shell.exe') }),
+  const tries: [string, () => Promise<import('playwright-core').Browser>][] = [
+    ...(process.env.CHROME_PATH ? [['CHROME_PATH', () => chromium.launch({ executablePath: process.env.CHROME_PATH })] as [string, () => Promise<import('playwright-core').Browser>]] : []),
+    ['msedge', () => chromium.launch({ channel: 'msedge' })],
+    ['chrome', () => chromium.launch({ channel: 'chrome' })],
+    ['bundled', () => chromium.launch()], // نسخة playwright المثبتة إن وُجدت، بمسارها على أي نظام
   ];
   let browser = null;
-  for (const t of tries) { try { browser = await t(); break; } catch { /* جرّب التالي */ } }
-  if (!browser) throw new Error('PDF_BROWSER_UNAVAILABLE');
+  const causes: string[] = [];
+  for (const [name, launch] of tries) { try { browser = await launch(); break; } catch (e) { causes.push(`${name}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`); } }
+  if (!browser) throw new PdfBrowserError(causes);
   try {
     const page = await browser.newPage();
     await page.route('**/*', (r) => (r.request().url().startsWith('data:') || r.request().url() === 'about:blank' ? r.continue() : r.abort()));

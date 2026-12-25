@@ -94,6 +94,14 @@ model LoginAttempt {
   @@index([key, at])
 }
 
+/// جلسات ورموز سُجّل خروجها قبل انتهاء مدتها. تُحذف الصفوف بعد انتهاء المدة.
+model RevokedSession {
+  sid       String   @id
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
 model Setting {
   companyId Int
   company   Company @relation(fields: [companyId], references: [id])
@@ -259,6 +267,7 @@ model Custody {
 
   @@index([vehicleId, assignedAt])
   @@index([driverId, status])
+  @@index([driverId, startAt])
   @@index([status, assignedAt])
 }
 
@@ -274,6 +283,7 @@ model OdometerReading {
   note           String?
 
   @@index([vehicleId, at])
+  @@index([byId, at])
 }
 
 model IssueStage {
@@ -312,6 +322,7 @@ model Issue {
   // بلاغ إصلاح ناتج عن حادث: الحادث يبقى سجلًا مستقلًا وهذا رابط فقط
   accidentId   Int?
   accident     Accident?  @relation(fields: [accidentId], references: [id])
+  clientKey    String? // يمنع تكرار البلاغ عند إعادة إرسال النموذج
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
@@ -320,7 +331,9 @@ model Issue {
   expenses  Expense[]
 
   @@unique([companyId, number])
+  @@unique([companyId, clientKey])
   @@index([companyId, stageId, updatedAt])
+  @@index([companyId, updatedAt])
   @@index([vehicleId, createdAt])
   @@index([reporterId])
   @@index([assigneeId])
@@ -392,6 +405,7 @@ model Expense {
   status          String          @default("PENDING") // PENDING | APPROVED | REJECTED | RETURNED
   overrun         Boolean         @default(false)
   overrunApproved Boolean         @default(false)
+  rev             Int             @default(0) // يزيد مع كل تصحيح: الاعتماد يذكر النسخة التي رآها المالك
   issueId         Int?
   issue           Issue?          @relation(fields: [issueId], references: [id])
   // مصروف مرتبط بالحادث مباشرة (سحب، رسوم…). فاتورة الإصلاح ترتبط ببلاغها، والبلاغ بالحادث، فلا يُسجّل المبلغ مرتين.

@@ -1,3 +1,4 @@
+import { withStoredFiles, type CheckedFile } from './files';
 import { prisma, type Tx } from '@/lib/db';
 import { audit } from '@/lib/audit';
 import { type Ctx, requirePerm } from '@/lib/auth';
@@ -28,14 +29,15 @@ export function validateVehicle(i: VehicleInput) {
   return { code, plate, make, model, year, ownership: i.ownership, notes: i.notes?.trim() || null };
 }
 
-export async function createVehicle(ctx: Ctx, input: VehicleInput & { opStatus?: string }) {
+export async function createVehicle(ctx: Ctx, input: VehicleInput & { opStatus?: string }, files: CheckedFile[] = []) {
   requirePerm(ctx, 'vehicles.manage');
   const d = validateVehicle(input);
   const dup = await prisma.vehicle.findFirst({ where: { companyId: ctx.user.companyId, OR: [{ code: d.code }, { plate: d.plate }] } });
   if (dup) throw new DomainError('الرقم الداخلي أو اللوحة مستخدمة لسيارة أخرى.', 'Internal number or plate already used.');
-  return prisma.$transaction(async (tx) => {
+  return withStoredFiles(ctx, 'vehicle', files, async (tx, attach) => {
     const v = await tx.vehicle.create({ data: { ...d, companyId: ctx.user.companyId } });
     await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'vehicle.create', entity: 'vehicle', entityId: v.id, after: d });
+    await attach(v.id);
     return v;
   });
 }
@@ -79,14 +81,17 @@ export async function applyOpStatus(tx: Tx, ctx: Ctx, id: number, to: OpStatus, 
   await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'vehicle.status', entity: 'vehicle', entityId: id, before: { opStatus: v.opStatus }, after: { opStatus: to }, reason });
 }
 
-export async function archiveVehicle(ctx: Ctx, id: number, reason: string) {
+/** archive: الحالة المطلوبة كما رآها المستخدم. بدونها كان الطلب «اعكس الحالة»، فضغطة من صفحة قديمة تعيد سيارة مؤرشفة. */
+export async function archiveVehicle(ctx: Ctx, id: number, reason: string, archive?: boolean) {
   requirePerm(ctx, 'vehicles.manage');
   const v = await getVehicleForCtx(ctx, id);
-  const open = await prisma.custody.count({ where: { vehicleId: id, status: { in: OPEN_CUSTODY } } });
-  if (open) throw new DomainError('على السيارة عهدة مفتوحة.', 'Vehicle has an open custody.');
   if (!reason?.trim()) throw new DomainError('اكتب السبب.', 'Enter a reason.');
+  const to = archive ?? !v.archived;
   await prisma.$transaction(async (tx) => {
-    await tx.vehicle.update({ where: { id }, data: { archived: !v.archived } });
-    await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: v.archived ? 'vehicle.unarchive' : 'vehicle.archive', entity: 'vehicle', entityId: id, reason });
+    // داخل المعاملة: تعيين يُسجَّل في اللحظة نفسها لا يترك سيارة مؤرشفة عليها عهدة
+    if (to && (await tx.custody.count({ where: { vehicleId: id, status: { in: OPEN_CUSTODY } } }))) throw new DomainError('على السيارة عهدة مفتوحة.', 'Vehicle has an open custody.');
+    const r = await tx.vehicle.updateMany({ where: { id, archived: !to }, data: { archived: to } });
+    if (r.count !== 1) throw new DomainError(to ? 'السيارة مؤرشفة مسبقًا. حدّث الصفحة.' : 'السيارة غير مؤرشفة. حدّث الصفحة.', to ? 'The vehicle is already archived. Refresh.' : 'The vehicle is not archived. Refresh.', 'CONFLICT');
+    await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: to ? 'vehicle.archive' : 'vehicle.unarchive', entity: 'vehicle', entityId: id, reason });
   });
 }

@@ -72,8 +72,8 @@ export async function toggleIntegrationAction(_: ActionState, f: FormData) {
 export async function saveCredentialsAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => {
     const provider = fd.str(f, 'provider'), keys = new Set(Object.values(CREDENTIAL_FIELDS).flat().map((x) => x.key));
-    await saveCredentials(ctx, provider, Object.fromEntries([...keys].map((k) => [k, fd.str(f, k)])));
-    return { message: t('حُفظت المفاتيح مشفّرة.', 'Keys saved, encrypted.') };
+    const { changed } = await saveCredentials(ctx, provider, Object.fromEntries([...keys].map((k) => [k, fd.str(f, k)])));
+    return { message: changed.length ? t('حُفظت المفاتيح مشفّرة.', 'Keys saved, encrypted.') : t('المفاتيح نفسها محفوظة من قبل. يمكنك إعادة المحاولة الآن.', 'These keys were already saved. You can try again now.') };
   });
 }
 export async function clearCredentialsAction(_: ActionState, f: FormData) {
@@ -82,8 +82,15 @@ export async function clearCredentialsAction(_: ActionState, f: FormData) {
 export async function syncIntegrationAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => {
     const r = await runSync(ctx, fd.str(f, 'provider'));
-    if (r.result === 'FAILED') { const e = SYNC_ERROR[r.errorCode ?? 'INTERNAL'] ?? SYNC_ERROR.INTERNAL; throw new DomainError(e.ar, e.en, r.errorCode ?? 'FAILED'); }
-    return { message: t(`اكتملت المزامنة: ${r.added} جديد، ${r.duplicates} مكرر تم تجاهله، ${r.unmatched} بلا سيارة مربوطة، ${r.conflicts} تعارض محتمل.`, `Sync done: ${r.added} new, ${r.duplicates} duplicates skipped, ${r.unmatched} unmatched, ${r.conflicts} possible conflicts.`) };
+    if (r.result === 'FAILED') {
+      const e = SYNC_ERROR[r.errorCode ?? 'INTERNAL'] ?? SYNC_ERROR.INTERNAL;
+      // الأيام التي اكتملت قبل الخطأ محفوظة، والمزامنة التالية تكمل بعدها
+      const kept = r.added ? [` ما وصل قبل الخطأ محفوظ: ${r.added} عملية جديدة.`, ` What arrived before the error is saved: ${r.added} new.`] : ['', ''];
+      throw new DomainError(e.ar + kept[0], e.en + kept[1], r.errorCode ?? 'FAILED');
+    }
+    // السجل المرفوض عملية مالية لم تدخل، فلا نخفيها
+    const bad = r.invalid ? [` ${r.invalid} سجل غير صالح لم يُحفظ، راجعه في حساب المزوّد.`, ` ${r.invalid} invalid record(s) not saved; check them in the provider account.`] : ['', ''];
+    return { message: t(`اكتملت المزامنة: ${r.added} جديد، ${r.duplicates} مكرر تم تجاهله، ${r.unmatched} بلا سيارة مربوطة، ${r.conflicts} تعارض محتمل.${bad[0]}`, `Sync done: ${r.added} new, ${r.duplicates} duplicates skipped, ${r.unmatched} unmatched, ${r.conflicts} possible conflicts.${bad[1]}`) };
   });
 }
 export async function mapVehicleAction(_: ActionState, f: FormData) {

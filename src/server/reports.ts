@@ -1,7 +1,8 @@
 import 'server-only';
 import { prisma } from '@/lib/db';
+import { byCode } from '@/lib/sort';
 import type { Ctx } from '@/lib/auth';
-import { ForbiddenError } from '@/lib/errors';
+import { DomainError, ForbiddenError } from '@/lib/errors';
 import { dayStart, dayEndExclusive, overlapMs, dayOf } from '@/lib/time';
 import { fmtDay, fmtTime, type Locale } from '@/lib/i18n';
 import { computeCosts, sumCosts } from './costs';
@@ -20,11 +21,23 @@ export function reportTitle(type: ReportType, locale: Locale) {
   const m: Record<ReportType, [string, string]> = { costs: ['تقرير التكاليف', 'Costs report'], contracts: ['تقرير العقود', 'Contracts report'], custody: ['تقرير العهد', 'Custody report'], issues: ['تقرير الصيانة والبلاغات', 'Maintenance & issues report'], accidents: ['تقرير الحوادث', 'Accidents report'], documents: ['تقرير الوثائق', 'Documents report'], downtime: ['تقرير التوقف', 'Downtime report'] };
   return locale === 'ar' ? m[type][0] : m[type][1];
 }
+/** أقصى صفوف في تقرير واحد: ما فوقه يملأ ذاكرة الخادم عند البناء والتصدير، فيُطلب تضييق الفترة بدل أن يسقط الخادم */
+export const REPORT_MAX_ROWS = 20000;
+function capped<T>(list: T[]): T[] {
+  if (list.length > REPORT_MAX_ROWS) throw new DomainError(`التقرير أكبر من ${REPORT_MAX_ROWS} صف. ضيّق الفترة أو اختر سيارات محددة.`, `The report has more than ${REPORT_MAX_ROWS} rows. Narrow the period or pick specific vehicles.`, 'TOO_MANY_ROWS');
+  return list;
+}
+
+const KNOWN = new Set<string>(['costs', 'contracts', 'custody', 'issues', 'accidents', 'documents', 'downtime']);
 export function canRunReport(ctx: Ctx, type: ReportType) {
-  if (!ctx.perms.has('reports.view')) return false;
+  if (!ctx.perms.has('reports.view') || !KNOWN.has(type)) return false; // نوع غير معروف ليس تقريرًا
   if (type === 'costs' && !ctx.perms.has('costs.view')) return false;
   if (type === 'accidents' && !ctx.perms.has('accidents.view')) return false;
   if (type === 'documents' && !ctx.perms.has('documents.view')) return false;
+  // التقرير لا يفتح قسمًا حُجب عن الدور: من لا يرى العقود أو البلاغات أو السيارات لا يصدّرها
+  if (type === 'contracts' && !ctx.perms.has('contracts.view')) return false;
+  if (type === 'issues' && !ctx.perms.has('issues.view')) return false;
+  if ((type === 'custody' || type === 'downtime') && !ctx.perms.has('vehicles.view')) return false;
   return true;
 }
 
@@ -37,7 +50,7 @@ export async function buildReport(ctx: Ctx, type: ReportType, from: string, to: 
   const cid = ctx.user.companyId;
   const canCost = ctx.perms.has('costs.view');
   const vWhere = { companyId: cid, ...(vehicleIds?.length ? { id: { in: vehicleIds } } : {}) };
-  const vehicles = (await prisma.vehicle.findMany({ where: vWhere })).sort((a, b) => a.code.localeCompare(b.code, 'en', { numeric: true }));
+  const vehicles = (await prisma.vehicle.findMany({ where: vWhere })).sort(byCode);
   const vIds = vehicles.map((v) => v.id);
   const vMap = new Map(vehicles.map((v) => [v.id, v]));
   const base = { type, title: reportTitle(type, locale), from, to };
@@ -78,7 +91,7 @@ export async function buildReport(ctx: Ctx, type: ReportType, from: string, to: 
     return { ...base, columns: cols, rows, notes: [t('أساس التسعير في البيانات التجريبية افتراض يحتاج تأكيدًا من الجهة.', 'The pricing basis in demo data is an assumption to be confirmed.')] };
   }
   if (type === 'custody') {
-    const list = await prisma.custody.findMany({ where: { vehicleId: { in: vIds }, status: { not: 'CANCELLED' }, assignedAt: { lt: pEnd }, OR: [{ endAt: null }, { endAt: { gte: pStart } }] }, include: { vehicle: true, driver: true }, orderBy: [{ assignedAt: 'asc' }] });
+    const list = capped(await prisma.custody.findMany({ take: REPORT_MAX_ROWS + 1, where: { vehicleId: { in: vIds }, status: { not: 'CANCELLED' }, assignedAt: { lt: pEnd }, OR: [{ endAt: null }, { endAt: { gte: pStart } }] }, include: { vehicle: true, driver: true }, orderBy: [{ assignedAt: 'asc' }] }));
     const cols: Col[] = [
       { key: 'v', label: t('السيارة', 'Vehicle'), kind: 'text' }, { key: 'd', label: t('المندوب', 'Driver'), kind: 'text' }, { key: 'dc', label: t('رقم المندوب', 'Driver ID'), kind: 'text' },
       { key: 'st', label: t('الحالة', 'Status'), kind: 'text' }, { key: 'sh', label: t('الوردية', 'Shift'), kind: 'text' }, { key: 'a', label: t('الاستلام', 'Pickup'), kind: 'text' }, { key: 'e', label: t('التسليم', 'Return'), kind: 'text' },
@@ -88,7 +101,7 @@ export async function buildReport(ctx: Ctx, type: ReportType, from: string, to: 
     return { ...base, columns: cols, rows, notes: [t('العهدة لا تنتهي إلا باعتماد التسليم من المسؤول.', 'Custody ends only when a manager approves the return.')] };
   }
   if (type === 'issues') {
-    const list = await prisma.issue.findMany({ where: { companyId: cid, type: { not: 'ACCIDENT' }, vehicleId: { in: vIds }, createdAt: { lt: pEnd }, OR: [{ stage: { kind: { in: ['OPEN', 'WORKING'] } } }, { updatedAt: { gte: pStart } }] }, include: { vehicle: true, stage: true, assignee: true, accident: { select: { number: true } }, estimates: true, expenses: { where: { status: 'APPROVED' } } }, orderBy: { number: 'asc' } });
+    const list = capped(await prisma.issue.findMany({ take: REPORT_MAX_ROWS + 1, where: { companyId: cid, type: { not: 'ACCIDENT' }, vehicleId: { in: vIds }, createdAt: { lt: pEnd }, OR: [{ stage: { kind: { in: ['OPEN', 'WORKING'] } } }, { updatedAt: { gte: pStart } }] }, include: { vehicle: true, stage: true, assignee: true, accident: { select: { number: true } }, estimates: true, expenses: { where: { status: 'APPROVED' } } }, orderBy: { number: 'asc' } }));
     const cols: Col[] = [
       { key: 'n', label: '#', kind: 'text' }, { key: 'v', label: t('السيارة', 'Vehicle'), kind: 'text' }, { key: 'ty', label: t('النوع', 'Type'), kind: 'text' }, { key: 'st', label: t('المرحلة', 'Stage'), kind: 'text' },
       { key: 'cv', label: t('الشمول', 'Coverage'), kind: 'text' }, { key: 'ac0', label: t('ناتج عن حادث', 'From accident'), kind: 'text' }, { key: 'as', label: t('المسؤول', 'Assignee'), kind: 'text' }, { key: 'c', label: t('تاريخ البلاغ', 'Reported'), kind: 'text' }, { key: 'u', label: t('آخر تحديث', 'Updated'), kind: 'text' },
@@ -99,7 +112,7 @@ export async function buildReport(ctx: Ctx, type: ReportType, from: string, to: 
     return { ...base, columns: cols, rows, notes: [t('الصيانة المشمولة بالعقد لا تضيف تكلفة.', 'Maintenance covered by the contract adds no cost.'), t('الحوادث لها تقرير مستقل ولا تظهر هنا. بلاغ الإصلاح الناتج عن حادث يحمل رقمه.', 'Accidents have their own report and are not listed here. A repair that came from an accident carries its number.')] };
   }
   if (type === 'accidents') {
-    const list = await prisma.accident.findMany({ where: accidentWhere(ctx, { status: f.status, from, to }) , include: { vehicle: true, driver: true, assignee: true, issues: { select: { number: true } } }, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }] });
+    const list = capped(await prisma.accident.findMany({ take: REPORT_MAX_ROWS + 1, where: accidentWhere(ctx, { status: f.status, from, to }), include: { vehicle: true, driver: true, assignee: true, issues: { select: { number: true } } }, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }] }));
     const mine = vehicleIds?.length ? list.filter((a) => vehicleIds.includes(a.vehicleId)) : list;
     const files = new Map((await prisma.attachment.groupBy({ by: ['entityId'], where: { companyId: cid, entity: 'accident' }, _count: true })).map((g) => [g.entityId, g._count]));
     const sums = new Map<number, { approved: number; pending: number }>();
@@ -138,7 +151,7 @@ export async function buildReport(ctx: Ctx, type: ReportType, from: string, to: 
     ] };
   }
   // downtime
-  const list = await prisma.downtime.findMany({ where: { vehicleId: { in: vIds }, startAt: { lt: pEnd }, OR: [{ endAt: null }, { endAt: { gt: pStart } }] }, orderBy: { startAt: 'asc' } });
+  const list = capped(await prisma.downtime.findMany({ take: REPORT_MAX_ROWS + 1, where: { vehicleId: { in: vIds }, startAt: { lt: pEnd }, OR: [{ endAt: null }, { endAt: { gt: pStart } }] }, orderBy: { startAt: 'asc' } }));
   const now = new Date();
   const cols: Col[] = [
     { key: 'v', label: t('السيارة', 'Vehicle'), kind: 'text' }, { key: 'r', label: t('السبب', 'Reason'), kind: 'text' }, { key: 's', label: t('البداية', 'Start'), kind: 'text' }, { key: 'e', label: t('النهاية', 'End'), kind: 'text' },

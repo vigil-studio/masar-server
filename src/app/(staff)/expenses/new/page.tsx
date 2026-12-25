@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
 import { getT } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
+import { byCode } from '@/lib/sort';
 import { todayRiyadh } from '@/lib/time';
 import { fmtSar } from '@/lib/money';
 import { Head } from '@/components/ui';
@@ -15,7 +16,7 @@ export default async function NewExpense({ searchParams }: { searchParams: Promi
   const { t, locale } = await getT();
   const sp = await searchParams;
   const cid = ctx.user.companyId;
-  const vehicles = await prisma.vehicle.findMany({ where: { companyId: cid, archived: false }, orderBy: { code: 'asc' } });
+  const vehicles = (await prisma.vehicle.findMany({ where: { companyId: cid, archived: false } })).sort(byCode);
   const cats = (await prisma.expenseCategory.findMany({ where: { companyId: cid, archived: false } })).filter((c) => c.key !== 'rent' && c.key !== 'fuel');
   const issue = sp.issue ? await prisma.issue.findFirst({ where: { id: Number(sp.issue), companyId: cid }, include: { estimates: { where: { status: 'APPROVED' }, orderBy: { id: 'desc' }, take: 1 } } }) : null;
   const accident = !issue && ctx.perms.has('accidents.view') && Number(sp.accident) > 0 ? await prisma.accident.findFirst({ where: { id: Number(sp.accident), companyId: cid, status: { not: 'CLOSED' } }, include: { vehicle: true } }) : null;

@@ -5,11 +5,12 @@ import { fileTypeFromBuffer } from 'file-type';
 import { prisma, type Tx } from '@/lib/db';
 import { type Ctx } from '@/lib/auth';
 import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
+import { audit } from '@/lib/audit';
+import { MAX_FILE, MAX_FILES, MAX_TOTAL } from '@/lib/limits';
 
 // المسموح: صور وPDF فقط. لا SVG ولا HTML ولا ملفات تنفيذية.
 const ALLOWED: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
-export const MAX_FILE = 8 * 1024 * 1024;
-export const MAX_FILES = 6;
+export { MAX_FILE, MAX_FILES };
 export type Entity = 'vehicle' | 'contract' | 'issue' | 'expense' | 'custody' | 'settlement' | 'accident' | 'document';
 const DOC_MIMES = ['application/pdf', 'image/jpeg', 'image/png'];
 
@@ -25,6 +26,7 @@ function safeName(n: string) {
 export async function inspectFiles(files: File[], opts: { documents?: boolean } = {}) {
   const list = files.filter((f) => f && typeof f === 'object' && f.size > 0);
   if (list.length > MAX_FILES) throw new DomainError(`الحد ${MAX_FILES} ملفات.`, `Max ${MAX_FILES} files.`);
+  if (list.reduce((n, f) => n + f.size, 0) > MAX_TOTAL) throw new DomainError(`مجموع الملفات أكبر من ${MAX_TOTAL / 1024 / 1024} ميجابايت. ارفعها على مرتين.`, `The files total more than ${MAX_TOTAL / 1024 / 1024} MB. Upload them in two goes.`, 'FILE_TOO_LARGE');
   const out: { buf: Buffer; mime: string; ext: string; name: string }[] = [];
   for (const f of list) {
     if (f.size > MAX_FILE) throw new DomainError('حجم الملف أكبر من 8 ميجابايت.', 'File is larger than 8 MB.', 'FILE_TOO_LARGE');
@@ -67,10 +69,52 @@ export async function withStoredFiles<T>(ctx: Ctx, entity: Entity, files: Checke
   }
 }
 
-/** إضافة ملفات لسجل موجود */
+/** إضافة ملفات لسجل موجود، مع سطر في سجل التدقيق: من أضاف ماذا ومتى */
 export async function storeFiles(ctx: Ctx, entity: Entity, entityId: number, files: CheckedFile[]) {
-  if (files.length) await withStoredFiles(ctx, entity, files, (_tx, attach) => attach(entityId));
+  if (!files.length) return;
+  await withStoredFiles(ctx, entity, files, async (tx, attach) => {
+    await attach(entityId);
+    await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'attachment.add', entity, entityId, after: { files: files.map((f) => f.name) } });
+  });
 }
+
+/**
+ * هل يحق لهذا المستخدم إضافة مرفق لهذا السجل الآن؟ الفحص هنا في الخادم؛ إخفاء النموذج في الصفحة ليس حماية.
+ * المندوب: سجله هو، بصلاحيته، وما زال مفتوحًا. الموظف: صلاحية إدارة القسم، والسجل المالي المبتوت فيه للمالك فقط.
+ */
+export async function assertCanAttach(ctx: Ctx, entity: Entity, entityId: number) {
+  if (!(await canAccessEntity(ctx, entity, entityId))) throw new ForbiddenError();
+  const shut = (ar: string, en: string) => new DomainError(ar, en, 'CLOSED');
+  if (entity === 'issue') {
+    const i = await prisma.issue.findUniqueOrThrow({ where: { id: entityId }, select: { stage: { select: { kind: true } } } });
+    if (['CLOSED', 'CANCELLED'].includes(i.stage.kind)) throw shut('البلاغ مغلق، ولا تُضاف له مرفقات.', 'The issue is closed; no attachments can be added.');
+  }
+  if (ctx.kind === 'DRIVER') {
+    if (entity === 'issue') { if (!ctx.perms.has('driver.issues')) throw new ForbiddenError(); return; }
+    if (entity === 'accident') return; // addAccidentFiles يفحص الصلاحية وإغلاق الحادث
+    if (entity === 'custody') {
+      if (!ctx.perms.has('driver.handover')) throw new ForbiddenError();
+      const c = await prisma.custody.findUniqueOrThrow({ where: { id: entityId }, select: { status: true } });
+      if (!['PENDING_PICKUP', 'ACTIVE', 'RETURN_REQUESTED'].includes(c.status)) throw shut('العهدة مغلقة، ولا تُضاف لها صور.', 'The custody is closed; no photos can be added.');
+      return;
+    }
+    throw new ForbiddenError();
+  }
+  const need = { vehicle: 'vehicles.manage', contract: 'contracts.manage', issue: 'issues.manage', expense: 'expenses.create', settlement: 'expenses.create', custody: 'custody.manage', accident: 'accidents.manage' } as const;
+  const perm = need[entity as keyof typeof need];
+  if (!perm || !ctx.perms.has(perm)) throw new ForbiddenError();
+  // مصروف اعتُمد أو رُفض: مستنده جزء مما قرره المالك، فلا يضيفه غيره بعد القرار
+  if (entity === 'expense' && ctx.kind !== 'OWNER') {
+    const e = await prisma.expense.findUniqueOrThrow({ where: { id: entityId }, select: { status: true } });
+    if (e.status === 'APPROVED' || e.status === 'REJECTED') throw new DomainError('المصروف مبتوت فيه. إضافة مستند له بعد القرار للمالك فقط، أو صحّح المصروف ليُعاد اعتماده.', 'This expense is already decided. Only the owner can add a document after the decision, or correct the expense so it is approved again.', 'DECIDED');
+  }
+}
+
+/**
+ * المندوب يرى في بلاغه وحادثه ما رفعه هو فقط: ما يضيفه الموظفون (تقرير نجم، هوية الطرف الآخر، فاتورة الورشة) شأن إداري.
+ * يطابق سجل الأحداث الذي يخفي عنه ملاحظات الموظفين.
+ */
+const ownUploadsOnly = (ctx: Ctx, entity: string) => ctx.kind === 'DRIVER' && (entity === 'accident' || entity === 'issue');
 
 /** هل يملك المستخدم الوصول للكيان المرتبط بالمرفق؟ */
 export async function canAccessEntity(ctx: Ctx, entity: string, entityId: number): Promise<boolean> {
@@ -100,13 +144,14 @@ export async function readAttachment(ctx: Ctx, id: number) {
   const a = await prisma.attachment.findFirst({ where: { id, companyId: ctx.user.companyId } });
   if (!a) throw new NotFoundError();
   if (!(await canAccessEntity(ctx, a.entity, a.entityId))) throw new ForbiddenError();
+  if (ownUploadsOnly(ctx, a.entity) && a.uploadedById !== ctx.user.id) throw new ForbiddenError();
   const buf = await readFile(path.join(storageDir(), path.basename(a.storageKey)));
   return { a, buf };
 }
 
 export async function listAttachments(ctx: Ctx, entity: Entity, entityId: number) {
   if (!(await canAccessEntity(ctx, entity, entityId))) return [];
-  return prisma.attachment.findMany({ where: { companyId: ctx.user.companyId, entity, entityId }, orderBy: { id: 'asc' } });
+  return prisma.attachment.findMany({ where: { companyId: ctx.user.companyId, entity, entityId, ...(ownUploadsOnly(ctx, entity) ? { uploadedById: ctx.user.id } : {}) }, orderBy: { id: 'asc' } });
 }
 
 /** استجابة تنزيل المرفق: نفس الترويسات للجلسة (كوكي) ولواجهة API (Bearer) */

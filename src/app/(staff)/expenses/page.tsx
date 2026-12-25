@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
 import { getT, fmtDay } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
+import { byCode } from '@/lib/sort';
 import { fmtSar } from '@/lib/money';
 import { parsePeriod, todayRiyadh } from '@/lib/time';
 import { EXP_STATUS, SETTLE_KIND, SOURCE, lbl } from '@/lib/labels';
@@ -12,7 +13,7 @@ import { AutoSelect } from '@/components/AutoSelect';
 import { Pager } from '@/components/Pager';
 import { paging } from '@/lib/paging';
 import { ActionForm } from '@/components/ActionForm';
-import { createSettlementAction } from '@/app/actions/expenses';
+import { createSettlementAction, voidSettlementAction } from '@/app/actions/expenses';
 
 export default async function Expenses({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await staffCtx();
@@ -25,7 +26,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
   const status = sp.status ?? '';
   const vehicle = Number(sp.vehicle) || 0;
   const category = Number(sp.category) || 0;
-  const vehicles = await prisma.vehicle.findMany({ where: { companyId: cid }, orderBy: { code: 'asc' } });
+  const vehicles = (await prisma.vehicle.findMany({ where: { companyId: cid } })).sort(byCode);
   const cats = await prisma.expenseCategory.findMany({ where: { companyId: cid } });
   const base = { from, to, tab };
   const q = (o: Record<string, string>) => `/expenses?${new URLSearchParams({ ...base, ...(status ? { status } : {}), ...(vehicle ? { vehicle: String(vehicle) } : {}), ...(category ? { category: String(category) } : {}), ...o })}`;
@@ -81,7 +82,12 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
         <section className="card flush">
           {list.length === 0 ? <Empty title={t('لا توجد تسويات في هذه الفترة', 'No settlements in this period')} /> : <div className="table-wrap"><table>
             <thead><tr><th>{t('السيارة', 'Vehicle')}</th><th>{t('النوع', 'Type')}</th><th>{t('المصدر والسبب', 'Source & reason')}</th><th>{t('الفترة', 'Period')}</th><th>{t('الحالة', 'Status')}</th><th className="num">{t('المبلغ', 'Amount')}</th></tr></thead>
-            <tbody>{list.map((s) => <tr key={s.id}><td><VCode code={s.vehicle.code} /></td><td>{lbl(SETTLE_KIND, s.kind, locale)}</td><td className="small">{s.source} — {s.reason}</td><td className="small nowrap">{fmtDay(s.serviceStart, locale)} – {fmtDay(s.serviceEnd, locale)}</td><td><Badge tone={EXP_STATUS[s.status]?.tone}>{lbl(EXP_STATUS, s.status, locale)}</Badge></td><td className="num">− {fmtSar(s.amount, locale)}</td></tr>)}</tbody>
+            <tbody>{list.map((s) => <tr key={s.id}><td><VCode code={s.vehicle.code} /></td><td>{lbl(SETTLE_KIND, s.kind, locale)}</td><td className="small">{s.source} — {s.reason}</td><td className="small nowrap">{fmtDay(s.serviceStart, locale)} – {fmtDay(s.serviceEnd, locale)}</td><td><Badge tone={EXP_STATUS[s.status]?.tone}>{lbl(EXP_STATUS, s.status, locale)}</Badge>{s.decisionNote && <div className="tiny muted">{s.decisionNote}</div>}{s.status === 'APPROVED' && ctx.perms.has('expenses.return') && (
+              <details><summary className="link small">{t('إلغاء التسوية', 'Void')}</summary>
+                <ActionForm action={voidSettlementAction} submit={t('تأكيد الإلغاء', 'Confirm')} submitClass="btn danger small">
+                  <input type="hidden" name="id" value={s.id} /><input name="reason" placeholder={t('السبب', 'Reason')} aria-label={t('السبب', 'Reason')} maxLength={500} required />
+                </ActionForm>
+              </details>)}</td><td className="num">− {fmtSar(s.amount, locale)}</td></tr>)}</tbody>
           </table></div>}
         </section>
         {ctx.perms.has('expenses.create') && (

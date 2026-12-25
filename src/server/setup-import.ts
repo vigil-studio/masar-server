@@ -8,7 +8,7 @@ import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
 import { isOnlineDemo } from '@/lib/online';
 import type { Perm } from '@/lib/perms';
 import { dayEndExclusive, dayStart, isDay, riyadhLocalToDate } from '@/lib/time';
-import { readTable } from './orders';
+import { latinDigits, readTable } from './orders';
 import { validateVehicle } from './vehicles';
 
 /**
@@ -26,7 +26,7 @@ export const isSetupKind = (k: unknown): k is SetupKind => typeof k === 'string'
 export const setupKinds = (ctx: Ctx) => (Object.keys(SETUP) as SetupKind[]).filter((k) => ctx.kind !== 'DRIVER' && ctx.perms.has(SETUP[k].perm));
 /** نسخة العرض المستضافة موارد محدودة وزوار مشتركون، فحدّها أصغر */
 export const MAX_SETUP_ROWS = isOnlineDemo() ? 50 : 2000;
-const MAX_BYTES = isOnlineDemo() ? 512 * 1024 : 3 * 1024 * 1024, MAX_UNZIPPED = (isOnlineDemo() ? 3 : 12) * 1024 * 1024;
+const MAX_BYTES = isOnlineDemo() ? 512 * 1024 : 3 * 1024 * 1024;
 /** حساب مستورد لم تصدر له كلمة مرور بعد: قيمة لا تطابق أي كلمة، فلا يمكن الدخول به */
 const NO_PASSWORD = '!';
 
@@ -38,7 +38,7 @@ type Past = { vehicleId: number; driverId: number; start: string; end: string | 
 type Checked<T> = { ok: { row: number; d: T }[]; issues: SetupIssue[] };
 
 const OWNERSHIP: Record<string, string> = { rented: 'RENTED', 'مؤجرة': 'RENTED', 'مستأجرة': 'RENTED', 'إيجار': 'RENTED', 'ايجار': 'RENTED', owned: 'OWNED', 'مملوكة': 'OWNED', 'ملك': 'OWNED' };
-const digits = (s: string) => s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+const digits = latinDigits; // الأرقام العربية والفارسية إلى لاتينية
 const plateKey = (p: string) => digits(p).replace(/[\s-]+/g, '').toUpperCase();
 
 /** تكرار داخل الملف: الصفان المتطابقان يُحسبان مرة، والمتعارضان يُرفضان معًا لأننا لا نعرف الصحيح منهما */
@@ -87,11 +87,15 @@ async function checkDrivers(tx: Tx, cid: number, raw: Raw[]): Promise<Checked<Dr
     else ok.push({ row, d: { driverCode, name, phone } });
   }
   const mine = new Map((await tx.user.findMany({ where: { companyId: cid, driverCode: { not: null } }, select: { id: true, driverCode: true } })).map((u) => [u.driverCode!, u.id]));
-  const phones = new Map((await tx.user.findMany({ select: { id: true, phone: true } })).map((u) => [u.phone, u.id])); // الجوال فريد في المنصة كلها
+  // الجوال فريد في المنصة كلها، لكن لا نقرأ إلا أرقام الملف نفسه، لا مستخدمي كل الشركات
+  const inFile = [...new Set(ok.map((x) => x.d.phone))], phones = new Map<string, { id: number; companyId: number }>();
+  for (let i = 0; i < inFile.length; i += 900) for (const u of await tx.user.findMany({ where: { phone: { in: inFile.slice(i, i + 900) } }, select: { id: true, phone: true, companyId: true } })) phones.set(u.phone, u);
   const fresh = dedupe(ok, [(d) => d.driverCode, (d) => d.phone], issues).filter(({ row, d }) => {
-    const a = mine.get(d.driverCode), b = phones.get(d.phone);
+    const a = mine.get(d.driverCode), owner = phones.get(d.phone), b = owner?.id;
     if (a === undefined && b === undefined) return true;
-    if (a === b) issues.push({ row, type: 'exists', ar: `المندوب ${d.driverCode} مسجل مسبقًا، ولن يُعدّل.`, en: `Driver ${d.driverCode} is already registered and will not be changed.` });
+    // رقم مسجل في شركة أخرى: يُرفض برسالة محايدة لا تؤكد وجوده هناك
+    if (owner && owner.companyId !== cid) err(row, 'لا يمكن استخدام رقم الجوال في هذا الصف. راجعه أو تواصل مع الدعم.', 'The mobile number in this row cannot be used. Check it or contact support.');
+    else if (a === b) issues.push({ row, type: 'exists', ar: `المندوب ${d.driverCode} مسجل مسبقًا، ولن يُعدّل.`, en: `Driver ${d.driverCode} is already registered and will not be changed.` });
     else err(row, `رقم المندوب ${d.driverCode} أو جواله مسجل لحساب آخر.`, `Driver ID ${d.driverCode} or its mobile belongs to another account.`);
     return false;
   });
@@ -184,13 +188,15 @@ export async function previewSetup(ctx: Ctx, input: { kind: string; fileName: st
   const kind = input.kind, def = SETUP[kind], cid = ctx.user.companyId;
   requirePerm(ctx, def.perm);
   if (input.buf.length > MAX_BYTES) throw new DomainError('حجم الملف أكبر من المسموح.', 'The file is too large.', 'FILE_TOO_LARGE');
-  const table = await readTable(input.buf, input.fileName, { sheet: kind.toLowerCase(), cols: def.cols.length, timeCols: def.timeCols, midnightAsDay: true, maxRows: MAX_SETUP_ROWS, maxUnzipped: MAX_UNZIPPED });
+  // سقف فك الضغط يشتقه القارئ من حد الصفوف وعدد الأعمدة
+  const table = await readTable(input.buf, input.fileName, { sheet: kind.toLowerCase(), cols: def.cols.length, timeCols: def.timeCols, midnightAsDay: true, maxRows: MAX_SETUP_ROWS });
   if (!table.length) throw new DomainError('الملف فارغ.', 'The file is empty.');
   const header = table[0].map((h) => h.toLowerCase().trim());
   if (def.cols.slice(0, def.required).some((c, k) => header[k] !== c)) throw new DomainError(`عناوين الأعمدة لا تطابق القالب: ${def.cols.join(', ')}`, `Column headers do not match the template: ${def.cols.join(', ')}`);
   if (table.length < 2) throw new DomainError('لا توجد صفوف في الملف.', 'The file has no rows.');
   if (table.length > MAX_SETUP_ROWS + 1) throw new DomainError(`الحد ${MAX_SETUP_ROWS} صف في الملف. قسّمه على أكثر من ملف.`, `Max ${MAX_SETUP_ROWS} rows per file. Split it into several files.`, 'TOO_MANY_ROWS');
-  const raw = table.slice(1).map((r, k) => ({ row: k + 2, v: def.cols.map((_, c) => (r[c] ?? '').trim()) }));
+  // رقم الصف كما هو في الملف (الصفوف الفارغة لا تغيّر الترقيم)
+  const raw = table.slice(1).map((r, k) => ({ row: table.lines?.[k + 1] ?? k + 2, v: def.cols.map((_, c) => (r[c] ?? '').trim()) }));
   const r = await check(prisma, kind, cid, raw);
   const good = new Set(r.ok.map((x) => x.row));
   const errorRows = new Set(r.issues.filter((i) => i.type === 'error').map((i) => i.row)).size, existingRows = r.issues.filter((i) => i.type === 'exists').length;

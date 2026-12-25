@@ -1,6 +1,6 @@
 import { isSharedDemoAccount } from './online';
 import bcrypt from 'bcryptjs';
-import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { prisma } from './db';
 import { effectivePerms, type Perm, type RoleKind } from './perms';
 import { DomainError, ForbiddenError } from './errors';
@@ -21,16 +21,14 @@ export function requirePerm(ctx: Ctx, ...ps: Perm[]) {
 export function requireOwner(ctx: Ctx) {
   if (ctx.kind !== 'OWNER') throw new ForbiddenError();
 }
-export function requireStaff(ctx: Ctx) {
-  if (ctx.kind === 'DRIVER') throw new ForbiddenError();
-}
-export function requireDriver(ctx: Ctx) {
-  if (ctx.kind !== 'DRIVER') throw new ForbiddenError();
-}
 
-export async function loadCtx(uid: number, sv?: number): Promise<Ctx | null> {
-  const u = await prisma.user.findUnique({ where: { id: uid }, include: { role: true } });
-  if (!u || !u.active) return null;
+/** sid: معرّف الجلسة أو الرمز. إن سُجّل خروجه فهو ملغى حتى لو لم تنتهِ مدته. */
+export async function loadCtx(uid: number, sv?: number, sid?: string): Promise<Ctx | null> {
+  const [u, revoked] = await Promise.all([
+    prisma.user.findUnique({ where: { id: uid }, include: { role: true } }),
+    sid ? prisma.revokedSession.findUnique({ where: { sid } }) : null,
+  ]);
+  if (!u || !u.active || revoked) return null;
   if (sv !== undefined && sv !== u.sessionVersion) return null;
   return {
     user: { id: u.id, companyId: u.companyId, name: u.name, phone: u.phone, driverCode: u.driverCode, roleId: u.roleId, mustChangePassword: u.mustChangePassword, locale: u.locale },
@@ -47,7 +45,7 @@ export function normalizePhone(input: string): string | null {
 }
 
 export function validatePassword(pw: string) {
-  if (typeof pw !== 'string' || pw.length < 8 || pw.length > 128 || !/[A-Za-z؀-ۿ]/.test(pw) || !/\d/.test(pw)) {
+  if (typeof pw !== 'string' || pw.length < 8 || pw.length > 128 || !/[A-Za-z\u0621-\u064A]/.test(pw) || !/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(pw)) {
     throw new DomainError('كلمة المرور 8 أحرف على الأقل وتحتوي حرفًا ورقمًا.', 'Password must be 8+ characters with a letter and a number.');
   }
 }
@@ -69,15 +67,30 @@ const MAX_FAIL_IP = 20;
 const MAX_FAIL_GLOBAL = 200;
 const GLOBAL_DELAY_MS = 3000;
 const SLOW_QUEUE_MAX = 10;
+/** أطول كلمة مرور تُفحص: ما زاد يُرفض قبل أي حساب (bcrypt يبني مصفوفة بطول النص، ونص بعشرات الميجابايت يستنزف الذاكرة) */
+export const MAX_PASSWORD = 128;
 // الخادم عملية واحدة (SQLite محلي)، فالطابور في الذاكرة يكفي
 let slowLane: Promise<void> = Promise.resolve();
 let slowQueue = 0;
 
-/** التحقق من الدخول مع منع المحاولات المتكررة لكل رقم ولكل عنوان */
+/**
+ * بصمة وهمية صحيحة الشكل (60 حرفًا وبنفس الكلفة): تُقارن بها كلمة المرور حين لا يوجد مستخدم أو لا كلمة مرور له،
+ * فيأخذ الرقم غير المسجل زمن الرقم المسجل نفسه ولا يُعرف من زمن الرد أي الأرقام مسجل.
+ */
+let dummy: Promise<string> | undefined;
+const dummyHash = () => (dummy ??= bcrypt.hash(randomBytes(24).toString('base64'), 11));
+const isBcrypt = (h: string | null | undefined): h is string => typeof h === 'string' && /^\$2[aby]\$\d\d\$.{53}$/.test(h);
+/** مقارنة بزمن ثابت تقريبًا سواء وُجدت بصمة صالحة أم لا */
+export async function verifyOrDummy(pw: string, hash: string | null | undefined) {
+  if (isBcrypt(hash)) return verifyPassword(pw, hash);
+  await verifyPassword(pw, await dummyHash());
+  return false;
+}
+
 /**
  * «جهاز معروف»: بعد دخول ناجح نضع كوكي موقّعًا يربط الجهاز برقم الجوال.
- * محاولات هذا الرقم من هذا الجهاز لا تدخل طابور الحد العام، فلا يستطيع مهاجم ملء الطابور
- * ومنع المستخدمين المعروفين من الدخول. حد المحاولات لكل رقم يبقى ساريًا على الجميع.
+ * - محاولات هذا الرقم من هذا الجهاز لا تدخل طابور الحد العام، فلا يستطيع مهاجم ملء الطابور ومنع المستخدمين المعروفين.
+ * - ولها رصيد محاولات مستقل عن رصيد الأجهزة الغريبة: من يعرف رقم جوالك فقط يقفل الأجهزة الغريبة، لا جهازك.
  */
 const DEVICE_COOKIE = 'masar_device';
 function deviceSig(phone: string) {
@@ -94,20 +107,45 @@ export function isKnownDevice(phone: string, token: string | undefined | null) {
 }
 export { DEVICE_COOKIE };
 
-export async function checkLogin(phoneRaw: string, password: string, ip: string | null, deviceTokenValue?: string | null) {
-  const phone = normalizePhone(phoneRaw) ?? String(phoneRaw).slice(0, 20);
+const tooMany = () => new DomainError('محاولات كثيرة. حاول بعد 15 دقيقة.', 'Too many attempts. Try again in 15 minutes.', 'RATE_LIMIT');
+let lastPrune = 0;
+/**
+ * يحجز المحاولة قبل فحص كلمة المرور: العدّ والتسجيل في معاملة واحدة (والمعاملات مصفوفة داخل العملية)،
+ * فلا تمر مئة محاولة متزامنة من الحد لأن كلًّا منها عدّ قبل أن تُسجَّل الأخرى. المحاولة تُسجَّل فاشلة ثم تُعلَّم ناجحة عند النجاح.
+ */
+async function reserve(limits: { key: string; max: number }[], extra: string[] = []): Promise<number[]> {
   const since = new Date(Date.now() - WINDOW_MS);
-  const keys = [...(isSharedDemoAccount(phone) ? [] : [`phone:${phone}`]), ...(ip ? [`ip:${ip}`] : [])];
-  for (const key of keys) {
-    const fails = await prisma.loginAttempt.count({ where: { key, ok: false, at: { gte: since } } });
-    if (fails >= (key.startsWith('ip:') ? MAX_FAIL_IP : MAX_FAIL)) {
-      throw new DomainError('محاولات كثيرة. حاول بعد 15 دقيقة.', 'Too many attempts. Try again in 15 minutes.', 'RATE_LIMIT');
+  return prisma.$transaction(async (tx) => {
+    for (const { key, max } of limits) {
+      if ((await tx.loginAttempt.count({ where: { key, ok: false, at: { gte: since } } })) >= max) throw tooMany();
     }
-  }
+    // السجل لا يكبر بلا حد: ما مضى عليه يوم يُحذف، مرة كل ساعة على الأكثر
+    if (Date.now() - lastPrune > 3600_000) { lastPrune = Date.now(); await tx.loginAttempt.deleteMany({ where: { at: { lt: new Date(Date.now() - 86400_000) } } }); }
+    const rows = await tx.loginAttempt.createManyAndReturn({ data: [...limits.map((l) => l.key), ...extra].map((key) => ({ key, ok: false })), select: { id: true } });
+    return rows.map((r) => r.id);
+  });
+}
+const markOk = (ids: number[]) => prisma.loginAttempt.updateMany({ where: { id: { in: ids } }, data: { ok: true } });
+
+/** حد محاولات لعملية حساسة غير الدخول (مثل كلمة المرور الحالية عند تغييرها). يرجع دالة تُستدعى عند النجاح. */
+export async function throttle(key: string, max = MAX_FAIL) {
+  const ids = await reserve([{ key, max }]);
+  return () => markOk(ids);
+}
+
+/** التحقق من الدخول مع منع المحاولات المتكررة لكل رقم ولكل عنوان */
+export async function checkLogin(phoneRaw: string, password: string, ip: string | null, deviceTokenValue?: string | null) {
+  const badLogin = () => new DomainError('رقم الجوال أو كلمة المرور غير صحيحة.', 'Incorrect phone number or password.', 'BAD_LOGIN');
+  if (typeof phoneRaw !== 'string' || typeof password !== 'string' || phoneRaw.length > 32) throw badLogin();
+  const phone = normalizePhone(phoneRaw) ?? phoneRaw.slice(0, 20);
+  const known = isKnownDevice(phone, deviceTokenValue);
+  const limits = [
+    ...(isSharedDemoAccount(phone) ? [] : [{ key: known ? `phone:${phone}:known` : `phone:${phone}`, max: MAX_FAIL }]),
+    ...(ip ? [{ key: `ip:${ip.slice(0, 64)}`, max: MAX_FAIL_IP }] : []),
+  ];
   // الحد العام: عند كثرة الفشل تمر محاولات الأجهزة غير المعروفة واحدة واحدة بتأخير ثابت (لا يمكن موازاتها)،
   // وطابور الانتظار محدود؛ ما زاد عنه يُرفض مؤقتًا. الأجهزة المعروفة لرقمها لا تدخل الطابور.
-  const globalFails = await prisma.loginAttempt.count({ where: { key: 'global', ok: false, at: { gte: since } } });
-  const known = isKnownDevice(phone, deviceTokenValue);
+  const globalFails = await prisma.loginAttempt.count({ where: { key: 'global', ok: false, at: { gte: new Date(Date.now() - WINDOW_MS) } } });
   if (globalFails >= MAX_FAIL_GLOBAL && !known) {
     if (slowQueue >= SLOW_QUEUE_MAX) throw new DomainError('المنصة مشغولة بمحاولات دخول كثيرة. حاول بعد دقيقة.', 'Too many login attempts right now. Try again in a minute.', 'RATE_LIMIT');
     slowQueue++;
@@ -117,22 +155,22 @@ export async function checkLogin(phoneRaw: string, password: string, ip: string 
     try {
       await prev;
       await new Promise((r) => setTimeout(r, GLOBAL_DELAY_MS));
-      return await finishLogin(phone, password, keys);
+      return await finishLogin(phone, password, limits);
     } finally {
       slowQueue--;
       release();
     }
   }
-  return finishLogin(phone, password, keys);
+  return finishLogin(phone, password, limits);
 }
 
-async function finishLogin(phone: string, password: string, keys: string[]) {
+async function finishLogin(phone: string, password: string, limits: { key: string; max: number }[]) {
+  const ids = await reserve(limits, ['global']);
   const u = await prisma.user.findUnique({ where: { phone } });
-  // نقارن دائمًا لتقليل فرق التوقيت بين رقم موجود وغير موجود
-  const ok = await verifyPassword(password ?? '', u?.passwordHash ?? '$2b$11$invalidinvalidinvalidinvalidinvalidinvalidinvalidinv');
-  const success = !!u && u.active && ok;
-  await prisma.loginAttempt.createMany({ data: [...keys, 'global'].map((key) => ({ key, ok: success })) });
-  if (!success) throw new DomainError('رقم الجوال أو كلمة المرور غير صحيحة.', 'Incorrect phone number or password.', 'BAD_LOGIN');
+  // كلمة أطول من الحد لا تُحسب بصمتها أصلًا: محاولة فاشلة محسوبة بلا كلفة
+  const ok = password.length <= MAX_PASSWORD && (await verifyOrDummy(password, u?.passwordHash));
+  if (!u || !u.active || !ok) throw new DomainError('رقم الجوال أو كلمة المرور غير صحيحة.', 'Incorrect phone number or password.', 'BAD_LOGIN');
+  await markOk(ids);
   await prisma.user.update({ where: { id: u.id }, data: { lastLoginAt: new Date() } });
   return u;
 }

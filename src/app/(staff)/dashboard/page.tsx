@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { staffCtx } from '@/lib/current';
 import { getT, nf } from '@/lib/i18n';
+import { prisma } from '@/lib/db';
 import { fmtSar } from '@/lib/money';
 import { parsePeriod } from '@/lib/time';
 import { computeCosts, sumCosts } from '@/server/costs';
@@ -30,7 +31,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const by = sp.by === 'vehicle' ? 'vehicle' : 'category';
 
   const vs = canV ? await vehiclesWithCustody(ctx) : [];
-  const costs = canCost ? await computeCosts(cid, from, to, vs.map((v) => v.id)) : null;
+  // كل السيارات ومنها المؤرشفة: الإجمالي هنا هو إجمالي تقرير التكلفة نفسه، ولا ينقص بأرشفة سيارة
+  const costs = canCost ? await computeCosts(cid, from, to) : null;
   const totals = costs ? sumCosts([...costs.values()]) : null;
   const tasks = await loadTasks(ctx, t, locale);
   const n = Object.fromEntries(STATES.map((s) => [s, vs.filter((v) => fleetState(v.opStatus, v.custody?.status) === s).length])) as Record<FleetState, number>;
@@ -41,6 +43,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <span className="kpi-l"><i className="dot" aria-hidden="true" />{stateLabel(s, t)}</span><b className="kpi-v">{N.format(n[s])}</b><span className="kpi-s">{sub}</span>
     </Link>
   );
+  const cars = costs && by === 'vehicle' ? await prisma.vehicle.findMany({ where: { companyId: cid, id: { in: [...costs.values()].filter((c) => grossOf(c) !== 0 || c.net !== 0).map((c) => c.vehicleId) } }, select: { id: true, code: true, archived: true } }) : [];
   const m = (v: number) => fmtSar(v, locale, false);
 
   return (
@@ -88,7 +91,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   );
 
   function ByVehicle() {
-    const rows = vs.map((v) => ({ v, c: costs!.get(v.id)! })).sort((a, b) => b.c.net - a.c.net);
+    const rows = cars.map((v) => ({ v, c: costs!.get(v.id)! })).sort((a, b) => b.c.net - a.c.net);
     const top = rows.slice(0, 5), rest = rows.slice(5);
     const max = Math.max(1, ...top.map((x) => grossOf(x.c)));
     return (
@@ -97,7 +100,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <ul className="brk-rows">
           {top.map(({ v, c }) => (
             <li key={v.id}><Link className="brk-row" href={`/vehicles/${v.id}?${period}&tab=expenses`}>
-              <span className="brk-n">{t(`السيارة ${v.code}`, `Vehicle ${v.code}`)}{c.settlements !== 0 && <small>{t(`بعد خصم ${m(c.settlements)}`, `after ${m(c.settlements)} off`)}</small>}</span>
+              <span className="brk-n">{t(`السيارة ${v.code}`, `Vehicle ${v.code}`)}{v.archived && <small>{t('مؤرشفة', 'archived')}</small>}{c.settlements !== 0 && <small>{t(`بعد خصم ${m(c.settlements)}`, `after ${m(c.settlements)} off`)}</small>}</span>
               <CostBar s={c} t={t} scale={grossOf(c) / max} /><b className="brk-v" dir="ltr">{m(c.net)}</b>
             </Link></li>
           ))}

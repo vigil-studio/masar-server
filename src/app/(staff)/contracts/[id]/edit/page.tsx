@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
 import { getT } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
+import { byCode } from '@/lib/sort';
 import { SERVICE } from '@/lib/labels';
 import { Head } from '@/components/ui';
 import { ContractForm } from '@/components/ContractForm';
@@ -16,7 +17,7 @@ export default async function EditContract({ params }: { params: Promise<{ id: s
   const c = await prisma.contract.findFirst({ where: { id: Number((await params).id) || -1, companyId: cid }, include: { vehicles: true, services: true } });
   if (!c) notFound();
   const offices = await prisma.rentalOffice.findMany({ where: { companyId: cid } });
-  const vehicles = await prisma.vehicle.findMany({ where: { companyId: cid, ownership: 'RENTED' }, orderBy: { code: 'asc' } });
+  const vehicles = (await prisma.vehicle.findMany({ where: { companyId: cid, ownership: 'RENTED' } })).sort(byCode);
   return (
     <>
       <Head title={t(`تعديل العقد ${c.number}`, `Edit contract ${c.number}`)} crumbs={[{ href: '/contracts', label: t('العقود', 'Contracts') }, { href: `/contracts/${c.id}`, label: c.number }]} />

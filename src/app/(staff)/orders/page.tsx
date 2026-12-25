@@ -7,6 +7,7 @@ import { addDays, monthRange, todayRiyadh } from '@/lib/time';
 import { Badge, Empty, Head } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
 import { previewImportAction } from '@/app/actions/admin';
+import { orderSources } from '@/server/orders';
 
 export default async function Orders() {
   const ctx = await staffCtx();
@@ -15,6 +16,8 @@ export default async function Orders() {
   const cid = ctx.user.companyId;
   const batches = await prisma.orderImport.findMany({ where: { companyId: cid, status: { in: ['COMMITTED', 'PREVIEW'] } }, orderBy: { createdAt: 'desc' }, take: 50 });
   const users = new Map((await prisma.user.findMany({ where: { companyId: cid } })).map((u) => [u.id, u.name]));
+  // المصدر الافتراضي آخر مصدر معتمد للشركة، وهو نفسه بأي لغة للواجهة (اسم يختلف بين اللغتين كان يحسب الطلب نفسه مرتين)
+  const sources = ctx.perms.has('orders.import') ? await orderSources(cid) : [];
   const today = todayRiyadh(), m = monthRange(today), yesterday = addDays(today, -1), end = yesterday < m.from ? today : yesterday;
   return (
     <>
@@ -26,7 +29,7 @@ export default async function Orders() {
               <h2>{t('استيراد تقرير', 'Import a report')}</h2>
               <ActionForm action={previewImportAction} submit={t('رفع ومعاينة', 'Upload and preview')} pending={t('جارٍ الفحص…', 'Checking…')}>
                 <div className="form-grid">
-                  <label className="field"><span>{t('مصدر التقرير', 'Report source')}</span><input name="sourceName" defaultValue={t('تطبيق التوصيل (تجريبي)', 'Delivery app (demo)')} required maxLength={60} /><small>{t('يُستخدم لمنع تكرار نفس الطلب من نفس المصدر.', 'Used to prevent importing the same order twice from the same source.')}</small></label>
+                  <label className="field"><span>{t('مصدر التقرير', 'Report source')}</span><input name="sourceName" list="order-sources" defaultValue={sources[0]?.name ?? ''} placeholder={t('اسم تطبيق التوصيل', 'Delivery app name')} required maxLength={60} autoComplete="off" /><datalist id="order-sources">{sources.map((s) => <option key={s.name} value={s.name} />)}</datalist><small>{t('يُستخدم لمنع تكرار نفس الطلب من نفس المصدر. اختر المصدر المسجل من القائمة بدل كتابته من جديد؛ اختلاف المسافات وحالة الأحرف لا يصنع مصدرًا آخر.', 'Used to prevent importing the same order twice from the same source. Pick the registered source from the list instead of retyping it; spacing and letter case do not make a different source.')}</small></label>
                   <label className="field"><span>{t('الملف (CSV أو Excel)', 'File (CSV or Excel)')}</span><input type="file" name="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required /></label>
                   <label className="field"><span>{t('فترة التقرير من', 'Report period from')}</span><input type="date" name="periodStart" defaultValue={m.from} required /></label>
                   <label className="field"><span>{t('إلى', 'to')}</span><input type="date" name="periodEnd" defaultValue={end} max={today} required /><small>{t('اختر آخر يوم مكتمل في التقرير. الأيام داخل الفترة بلا صفوف تعني «صفر طلبات» لا «بيانات ناقصة».', 'Choose the last complete day in the report. Days inside the period with no rows mean zero orders, not missing data.')}</small></label>

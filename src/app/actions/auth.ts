@@ -2,8 +2,11 @@
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { checkLogin, DEVICE_COOKIE, deviceToken, normalizePhone } from '@/lib/auth';
-import { getSession } from '@/lib/session';
+import { randomUUID } from 'node:crypto';
+import { cookieSecure, getSession, SESSION_TTL } from '@/lib/session';
+import { prisma } from '@/lib/db';
 import { getCtx } from '@/lib/current';
+import { clientIp } from '@/lib/ip';
 import { DomainError } from '@/lib/errors';
 import { getLocale } from '@/lib/i18n';
 import { changeOwnPassword } from '@/server/users';
@@ -12,17 +15,17 @@ import type { ActionState } from './_run';
 export async function loginAction(_: ActionState, f: FormData): Promise<ActionState> {
   const locale = await getLocale();
   const h = await headers();
-  // لا نثق بعناوين X-Forwarded-For إلا خلف وكيل عكسي معروف (TRUST_PROXY=true)،
-  // وحينها نأخذ آخر عنوان أضافه وكيلنا. بدونها لا يوجد عنوان موثوق فنعتمد على حد الرقم والحد العام.
-  const ip = process.env.TRUST_PROXY === 'true' ? (h.get('x-forwarded-for')?.split(',').pop()?.trim() || null) : null;
+  const ip = clientIp(h.get('x-forwarded-for'));
   let dest = '/';
   try {
     const jar = await cookies();
     const u = await checkLogin(String(f.get('phone') ?? ''), String(f.get('password') ?? ''), ip, jar.get(DEVICE_COOKIE)?.value);
-    jar.set(DEVICE_COOKIE, deviceToken(normalizePhone(u.phone) ?? u.phone), { httpOnly: true, sameSite: 'strict', secure: process.env.COOKIE_SECURE === 'true', path: '/', maxAge: 60 * 60 * 24 * 180 });
+    jar.set(DEVICE_COOKIE, deviceToken(normalizePhone(u.phone) ?? u.phone), { httpOnly: true, sameSite: 'strict', secure: await cookieSecure(), path: '/', maxAge: 60 * 60 * 24 * 180 });
     const s = await getSession();
     s.uid = u.id;
     s.sv = u.sessionVersion;
+    s.k = 'web';
+    s.sid = randomUUID();
     await s.save();
     dest = u.mustChangePassword ? '/change-password' : '/';
   } catch (e) {
@@ -33,8 +36,16 @@ export async function loginAction(_: ActionState, f: FormData): Promise<ActionSt
   redirect(dest);
 }
 
+async function revokeSession(sid: string, ttl: number) {
+  const now = Date.now();
+  await prisma.revokedSession.deleteMany({ where: { expiresAt: { lt: new Date(now) } } });
+  await prisma.revokedSession.upsert({ where: { sid }, create: { sid, expiresAt: new Date(now + ttl * 1000) }, update: {} });
+}
+
 export async function logoutAction() {
   const s = await getSession();
+  // مسح الكوكي لا يكفي: نسخة مسروقة منه تبقى صالحة حتى تنتهي مدتها، فنلغي الجلسة نفسها في الخادم
+  if (s.sid) await revokeSession(s.sid, SESSION_TTL);
   s.destroy();
   redirect('/login');
 }

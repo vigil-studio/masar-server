@@ -17,10 +17,13 @@ const csp = [
 
 const config: NextConfig = {
   serverExternalPackages: ['playwright-core', 'exceljs', '@prisma/client', 'bcryptjs'],
-  experimental: { serverActions: { bodySizeLimit: '12mb' } },
+  // يطابق MAX_BODY في src/lib/limits.ts: مجموع الملفات 24 ميجابايت + هامش للحقول
+  experimental: { serverActions: { bodySizeLimit: '25mb' }, middlewareClientMaxBodySize: '25mb' },
   poweredByHeader: false,
   async headers() {
     return [
+      // HSTS عند الوصول عبر https فقط (ترويسة الوكيل): التشغيل المحلي عبر http لا يتأثر
+      { source: '/:path*', has: [{ type: 'header', key: 'x-forwarded-proto', value: 'https' }], headers: [{ key: 'Strict-Transport-Security', value: 'max-age=31536000' }] },
       {
         source: '/:path*',
         headers: [

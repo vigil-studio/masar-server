@@ -2,7 +2,7 @@
 import { redirect } from 'next/navigation';
 import { run, fd, type ActionState } from './_run';
 import { createIssue, changeStage, assignIssue, updateIssueDetails, addIssueNote, addEstimate, decideEstimate } from '@/server/issues';
-import { inspectFiles, storeFiles } from '@/server/files';
+import { inspectFiles } from '@/server/files';
 import { parseSar } from '@/lib/money';
 import { DomainError } from '@/lib/errors';
 
@@ -16,8 +16,7 @@ export async function createIssueAction(_: ActionState, f: FormData): Promise<Ac
   let id = 0, driver = false;
   const r = await run(async (ctx) => {
     const files = await inspectFiles(fd.files(f, 'photos'));
-    const i = await createIssue(ctx, { vehicleId: fd.id(f, 'vehicleId'), type: fd.str(f, 'type'), description: fd.str(f, 'description'), unusable: fd.bool(f, 'unusable') });
-    await storeFiles(ctx, 'issue', i.id, files);
+    const i = await createIssue(ctx, { vehicleId: fd.id(f, 'vehicleId'), type: fd.str(f, 'type'), description: fd.str(f, 'description'), unusable: fd.bool(f, 'unusable'), clientKey: fd.str(f, 'clientKey') || null }, files);
     id = i.id; driver = ctx.kind === 'DRIVER';
   }, '/');
   if (r?.ok) redirect(driver ? `/driver/issues/${id}?new=1` : `/issues/${id}`);
@@ -36,8 +35,7 @@ export async function issueNoteAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => {
     const files = await inspectFiles(fd.files(f, 'photos'));
     const id = fd.id(f, 'id');
-    await addIssueNote(ctx, id, fd.str(f, 'note') || (files.length ? 'مرفقات' : ''));
-    await storeFiles(ctx, 'issue', id, files);
+    await addIssueNote(ctx, id, fd.str(f, 'note') || (files.length ? 'مرفقات' : ''), files);
     return { message: t('تمت الإضافة.', 'Added.') };
   }, '/');
 }

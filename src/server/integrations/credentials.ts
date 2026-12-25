@@ -53,12 +53,28 @@ async function open(companyId: number, provider: string, sealed: string): Promis
     return d.c === companyId && d.p === provider && d.v ? d.v : null;
   } catch { return null; }
 }
+/**
+ * حالة المفاتيح المحفوظة. «لا يوجد سجل» غير «سجل تعذّرت قراءته» (تغيّر SESSION_SECRET أو نُقل السجل):
+ * الثاني لا يُعوَّض بأي مصدر آخر للمفاتيح، بل يوقف الربط حتى يعيد المالك إدخالها.
+ */
+export type SavedCredentials = { state: 'NONE' } | { state: 'UNREADABLE' } | { state: 'OK'; values: Credentials; version: string };
+export async function savedCredentials(companyId: number, provider: ProviderKey): Promise<SavedCredentials> {
+  const row = await prisma.providerCredential.findUnique({ where: { companyId_provider: { companyId, provider } } });
+  if (!row) return { state: 'NONE' };
+  const values = await open(companyId, provider, row.sealed);
+  return values ? { state: 'OK', values, version: `${row.id}:${row.updatedAt.getTime()}` } : { state: 'UNREADABLE' };
+}
 /** للخادم فقط: يستخدمها محوّل المزوّد. version يتغير مع كل حفظ. */
 export async function loadCredentials(companyId: number, provider: ProviderKey): Promise<{ values: Credentials; version: string } | null> {
-  const row = await prisma.providerCredential.findUnique({ where: { companyId_provider: { companyId, provider } } });
-  const values = row && (await open(companyId, provider, row.sealed));
-  return values ? { values, version: `${row!.id}:${row!.updatedAt.getTime()}` } : null;
+  const s = await savedCredentials(companyId, provider);
+  return s.state === 'OK' ? { values: s.values, version: s.version } : null;
 }
+
+/** من يحتفظ بمحوّل في الذاكرة (registry.ts) يسجّل هنا ليُسقطه عند حفظ المفاتيح أو إزالتها، فلا يبقى سر أو رمز دخول قديم في الذاكرة */
+type Listener = (companyId: number, provider: ProviderKey) => void;
+const listeners = new Set<Listener>();
+export function onCredentialsChanged(fn: Listener) { listeners.add(fn); }
+const changedFor = (companyId: number, provider: ProviderKey) => { for (const fn of listeners) fn(companyId, provider); };
 
 export type CredentialView = { provider: ProviderKey; fields: (Field & { value: string; saved: boolean })[]; updatedAt: Date | null; unreadable: boolean };
 /** ما تعرضه الصفحة للمالك: القيم غير السرية، ومن السر حالته فقط */
@@ -97,18 +113,20 @@ export async function saveCredentials(ctx: Ctx, providerRaw: string, input: Reco
     if (!v && f.required) throw new DomainError(`مطلوب: ${f.ar}.`, `Required: ${f.en}.`, 'REQUIRED');
     if (v) next[f.key] = v;
   }
-  // تغيير العنوان مع إبقاء السر القديم يرسله لجهة جديدة، فنطلبه من جديد
-  if (old.baseUrl && next.baseUrl !== old.baseUrl && fields.some((f) => f.secret && old[f.key] && !String(input[f.key] ?? '').trim())) {
+  // أي تغيير في العنوان مع إبقاء السر المحفوظ يرسله لجهة جديدة، فنطلبه من جديد. يشمل إضافة عنوان لأول مرة وحذفه.
+  if ((old.baseUrl ?? '') !== (next.baseUrl ?? '') && fields.some((f) => f.secret && old[f.key] && !String(input[f.key] ?? '').trim())) {
     throw new DomainError('تغيّر عنوان الخدمة. أدخل المفتاح من جديد.', 'The service URL changed. Enter the key again.', 'SECRET_AGAIN');
   }
   const changed = fields.filter((f) => old[f.key] !== next[f.key]).map((f) => f.key);
-  if (!changed.length) return;
-  const sealed = await sealData({ c: companyId, p: provider, v: next } satisfies Payload, { password: password(), ttl: 0 });
+  // إعادة إدخال القيم نفسها ليست «لا شيء»: المالك يطلب محاولة جديدة، فيُصفَّر التباعد ويُسقط المحوّل ورمز دخوله المحفوظ في الذاكرة
+  const sealed = changed.length ? await sealData({ c: companyId, p: provider, v: next } satisfies Payload, { password: password(), ttl: 0 }) : null;
   await prisma.$transaction(async (tx) => {
-    const row = await tx.providerCredential.upsert({ where: { companyId_provider: { companyId, provider } }, create: { companyId, provider, sealed, updatedById: ctx.user.id }, update: { sealed, updatedById: ctx.user.id } });
+    const row = sealed ? await tx.providerCredential.upsert({ where: { companyId_provider: { companyId, provider } }, create: { companyId, provider, sealed, updatedById: ctx.user.id }, update: { sealed, updatedById: ctx.user.id } }) : null;
     await tx.providerLink.updateMany({ where: { companyId, provider }, data: { failures: 0, nextRetryAt: null, lastErrorCode: null } });
-    await audit(tx, { companyId, actorId: ctx.user.id, action: 'integration.credentials', entity: 'integration', entityId: row.id, after: { provider, changed } });
+    await audit(tx, { companyId, actorId: ctx.user.id, action: 'integration.credentials', entity: 'integration', entityId: row?.id, after: { provider, changed } });
   });
+  changedFor(companyId, provider);
+  return { changed };
 }
 
 export async function clearCredentials(ctx: Ctx, providerRaw: string) {
@@ -119,4 +137,5 @@ export async function clearCredentials(ctx: Ctx, providerRaw: string) {
     await tx.providerLink.updateMany({ where: { companyId, provider }, data: { enabled: false } });
     await audit(tx, { companyId, actorId: ctx.user.id, action: 'integration.credentials.clear', entity: 'integration', after: { provider } });
   });
+  changedFor(companyId, provider);
 }

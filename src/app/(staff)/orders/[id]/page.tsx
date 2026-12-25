@@ -8,6 +8,9 @@ import { MATCH_REASON, lbl } from '@/lib/labels';
 import { Badge, Head, VCode } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
 import { closeRejectedAction, commitImportAction, discardImportAction } from '@/app/actions/admin';
+import { otherSourceRows, replaceableRows, replacedRows } from '@/server/orders';
+
+const SHOW = 200;
 
 export default async function Batch({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await staffCtx();
@@ -18,6 +21,11 @@ export default async function Batch({ params }: { params: Promise<{ id: string }
   if (!b) notFound();
   const rows = await prisma.orderRow.findMany({ where: { importId: b.id }, orderBy: [{ day: 'asc' }, { id: 'asc' }] });
   const { errors, conflicts, closed } = JSON.parse(b.errors) as { closed?: { reason: string; by: string; at: string }; errors: { row: number; ar: string; en: string }[]; conflicts: { row: number; ar: string; en: string }[] };
+  // صفوف صالحة لها طلبات مستوردة من مصدر آخر: لا تُضاف إلا بتأكيد صريح
+  const other = otherSourceRows(b.errors);
+  // صفوف تخالف قيمة معتمدة: تُرفض، إلا إذا اختار المستخدم أن تحل محلها
+  const replace = replaceableRows(b.errors), differs = new Set(replace.map((r) => r.row)), replaced = replacedRows(b.errors);
+  const brief = (r: { orderAt: string | null; day: string; driverCode: string; count: number }) => <><span className="ltr">{r.driverCode}</span> · {r.orderAt ? fmtTime(new Date(r.orderAt), locale) : <>{fmtDay(r.day, locale)} · {r.count} {t('طلب', 'orders')}</>}</>;
   const drivers = await prisma.user.findMany({ where: { companyId: cid, driverCode: { not: null } } });
   const byCode = new Map(drivers.map((d) => [d.driverCode!, d]));
   const vehicles = new Map((await prisma.vehicle.findMany({ where: { companyId: cid } })).map((v) => [v.id, v]));
@@ -44,10 +52,14 @@ export default async function Batch({ params }: { params: Promise<{ id: string }
         <section className="card mt">
           <h2>{t('اعتماد الاستيراد', 'Confirm import')}</h2>
           {issues.length > 0 && <div className="notice warn small">{t('في الملف صفوف مرفوضة أو مكررة. الأفضل تصحيحها وإعادة الرفع. إن اعتمدت الآن ستُستورد الصفوف الصالحة فقط، وتظهر تكلفة الطلب «بيانات الطلبات ناقصة» للسيارات التي استخدمها مناديب الصفوف المرفوضة، حتى تستورد بديلها.', 'The file has rejected or duplicate rows. Best to fix and re-upload. Committing now imports valid rows only, and per-order cost shows “orders data incomplete” for vehicles used by the drivers on the rejected rows, until you import their replacements.')}</div>}
+          {other.length > 0 && <div className="notice warn small" data-testid="other-source">{t(`${other.length} صف له طلبات مستوردة من مصدر آخر للمندوب واليوم نفسه أو برقم الطلب نفسه. إن كان هذا التقرير نفسه وكُتب مصدره باسم آخر، فألغِ المعاينة وأعد الرفع باختيار المصدر المسجل، وإلا حُسبت الطلبات مرتين. وإن كانت طلبات مختلفة من تطبيق آخر فأكّد إضافتها.`, `${other.length} row(s) already have orders imported from another source for the same driver and day, or with the same order ID. If this is the same report under a differently written source, discard the preview and upload it again choosing the registered source; otherwise the orders are counted twice. If they are different orders from another app, confirm adding them.`)}</div>}
+          {replace.length > 0 && <div className="notice warn small" data-testid="replace-stored">{t(`${replace.length} صف يخالف قيمة معتمدة سابقًا من المصدر نفسه، والقيمتان مذكورتان في القائمة أدناه. إن كان هذا الملف تصحيحًا فاختر استبدال المعتمد به، وتُحفظ القيمتان في سجل النشاط. وإلا يبقى المعتمد كما هو.`, `${replace.length} row(s) differ from values already imported from this source; both values are listed below. If this file is a correction, choose to replace the imported values with it; both are kept in the activity log. Otherwise the imported values stay as they are.`)}</div>}
           <div className="row mt-s">
             <ActionForm action={commitImportAction} submit={t('اعتماد واستيراد', 'Commit import')} submitClass="btn primary">
               <input type="hidden" name="id" value={b.id} />
-              {issues.length > 0 && <label className="check small"><input type="checkbox" name="acceptRejected" required /> {t('أفهم أن الصفوف المرفوضة لن تُستورد', 'I understand rejected rows will not be imported')}</label>}
+              {replace.length > 0 && <label className="check small"><input type="checkbox" name="replaceStored" /> {t('استبدل القيم المعتمدة المخالفة بقيم هذا الملف', 'Replace the differing imported values with this file’s values')}</label>}
+              {issues.length > 0 && <label className="check small"><input type="checkbox" name="acceptRejected" required={issues.length > replace.length} /> {t('أفهم أن الصفوف المرفوضة لن تُستورد', 'I understand rejected rows will not be imported')}</label>}
+              {other.length > 0 && <label className="check small"><input type="checkbox" name="confirmOtherSource" required /> {t('أؤكد أنها طلبات مختلفة من مصدر آخر، وتُضاف فوق المستورد', 'I confirm these are different orders from another source, to be added on top of what is imported')}</label>}
             </ActionForm>
             <ActionForm action={discardImportAction} submit={t('إلغاء المعاينة', 'Discard preview')} submitClass="btn">
               <input type="hidden" name="id" value={b.id} />
@@ -71,10 +83,32 @@ export default async function Batch({ params }: { params: Promise<{ id: string }
           <h2>{t('الصفوف المرفوضة', 'Rejected rows')}</h2>
           <div className="table-wrap"><table>
             <thead><tr><th className="num">{t('الصف', 'Row')}</th><th>{t('السبب', 'Reason')}</th></tr></thead>
-            <tbody>{issues.map((e, i) => <tr key={i}><td className="num">{e.row}</td><td className="small">{locale === 'ar' ? e.ar : e.en} {e.kind === 'conflict' && <Badge tone="info">{t('مكرر', 'Duplicate')}</Badge>}</td></tr>)}</tbody>
+            <tbody>{issues.map((e, i) => <tr key={i}><td className="num">{e.row}</td><td className="small">{locale === 'ar' ? e.ar : e.en} {e.kind === 'conflict' ? <Badge tone="info">{t('مكرر', 'Duplicate')}</Badge> : differs.has(e.row) && <Badge tone="hot">{t('يخالف المعتمد', 'Differs from imported')}</Badge>}</td></tr>)}</tbody>
           </table></div>
         </section>
       )}
+      {other.length > 0 && b.status !== 'DISCARDED' && (
+        <section className="card flush mt">
+          <h2>{b.status === 'COMMITTED' ? t('أُضيفت بتأكيد: صفوف لها طلبات من مصدر آخر', 'Added on confirmation: rows with orders from another source') : t('صفوف لها طلبات من مصدر آخر', 'Rows with orders from another source')} <span className="muted small">({other.length})</span></h2>
+          <div className="table-wrap"><table>
+            <thead><tr><th className="num">{t('الصف', 'Row')}</th><th>{t('التقاطع', 'Overlap')}</th></tr></thead>
+            <tbody>{other.slice(0, SHOW).map((e, i) => <tr key={i}><td className="num">{e.row}</td><td className="small">{locale === 'ar' ? e.ar : e.en}</td></tr>)}</tbody>
+          </table></div>
+          {other.length > SHOW && <p className="small muted" style={{ padding: '0 18px' }}>{t(`تظهر أول ${SHOW}.`, `Showing the first ${SHOW}.`)}</p>}
+        </section>
+      )}
+      {replaced.length > 0 && (
+        <section className="card flush mt">
+          <h2>{t('قيم معتمدة استبدلتها هذه الدفعة', 'Imported values replaced by this batch')} <span className="muted small">({replaced.length})</span></h2>
+          <div className="table-wrap"><table>
+            <thead><tr><th className="num">{t('الصف', 'Row')}</th><th>{t('الطلب', 'Order')}</th><th>{t('كانت', 'Before')}</th><th>{t('صارت', 'After')}</th></tr></thead>
+            <tbody>{replaced.slice(0, SHOW).map((r) => <tr key={r.row}><td className="num">{r.row}</td><td className="small ltr">{r.orderRef ?? '—'}</td><td className="small">{r.old.map((x) => <div key={x.id}>{brief(x)}</div>)}</td><td className="small">{brief(r)}</td></tr>)}</tbody>
+          </table></div>
+          {replaced.length > SHOW && <p className="small muted" style={{ padding: '0 18px' }}>{t(`تظهر أول ${SHOW}.`, `Showing the first ${SHOW}.`)}</p>}
+        </section>
+      )}
+      {b.status === 'COMMITTED' && rows.length < b.validRows && <p className="small muted mt">{t(`${b.validRows - rows.length} صف من هذه الدفعة حلّت محله لاحقًا دفعة مصححة، والقيمتان في سجل النشاط.`, `${b.validRows - rows.length} row(s) of this batch were later replaced by a corrected report; both values are in the activity log.`)}</p>}
+      {b.status === 'DISCARDED' && <p className="small muted mt">{t('أُلغيت هذه المعاينة وحُذفت صفوفها وقائمة ملاحظاتها. الأرقام أعلاه كما كانت وقت المعاينة.', 'This preview was discarded; its rows and notes were deleted. The figures above are as they were at preview time.')}</p>}
       <div className="grid g2 mt">
         <section className="card flush">
           <h2>{t('المطابق لكل سيارة', 'Matched per vehicle')}</h2>

@@ -1,14 +1,23 @@
 node_modules
 .next
 .env
+.env.*
+!.env.example
 storage/
 backups/
-prisma/*.db
-prisma/*.db-journal
+# قاعدة SQLite وكل ما يُكتب بجانبها: -journal و-wal و-shm و.staging- و.replaced- و.server-pid
+*.db
+*.db-*
+*.db.*
+# مجلد المرفقات أثناء الاستعادة أو التهيئة
+storage.staging-*/
+storage.replaced-*/
+storage.seeding-*/
 test-results/
 .tmp/
 *.tsbuildinfo
 next-env.d.ts
 demo-accounts.local.txt
+demo-accounts.local.txt.new
 .online/
 .tmp-dev.log

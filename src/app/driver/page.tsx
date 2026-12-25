@@ -33,7 +33,7 @@ export default async function MyCar() {
       <label className="field"><span>{t('مستوى الوقود ٪', 'Fuel level %')}{req.fuel ? ' *' : ''}</span>
         <select name="fuel" required={req.fuel} defaultValue=""><option value="">{t('اختر', 'Choose')}</option>{[0, 25, 50, 75, 100].map((v) => <option key={v} value={v}>{v}%</option>)}</select>
       </label>
-      <label className="field"><span>{t('صور', 'Photos')}{req.photos ? ' *' : ''}</span><input type="file" name="photos" multiple accept="image/jpeg,image/png,image/webp" capture="environment" required={req.photos} /></label>
+      <label className="field"><span>{t('صور', 'Photos')}{req.photos ? ' *' : ''}</span><input type="file" name="photos" multiple accept="image/jpeg,image/png,image/webp" required={req.photos} /></label>
       <label className="field"><span>{t('ملاحظات', 'Notes')}{req.notes ? ' *' : ''}</span><textarea name="notes" required={req.notes} placeholder={t('خدوش، نظافة، أي شيء لاحظته', 'Scratches, cleanliness, anything you noticed')} /></label>
     </div>
   );

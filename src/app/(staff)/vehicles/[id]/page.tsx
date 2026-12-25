@@ -1,3 +1,4 @@
+import { canSeeRent } from '@/lib/perms';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
@@ -47,7 +48,7 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
   const last = readings.find((r) => !r.supersededById);
   const staleDays = await getSetting(cid, 'odometer.staleDays');
   const stale = !last || last.at < dayStart(addDays(today, -staleDays));
-  const canCost = ctx.perms.has('costs.view');
+  const canCost = ctx.perms.has('costs.view'), canContract = ctx.perms.has('contracts.view'), showRent = canSeeRent(ctx.perms);
   const canIssues = ctx.perms.has('issues.view');
   const canAudit = ctx.perms.has('audit.view');
   const cost = canCost ? (await computeCosts(cid, from, to, [id])).get(id)! : null;
@@ -61,7 +62,7 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
   const tabHref = (k: string) => `/vehicles/${id}?${new URLSearchParams({ ...keepPeriod, tab: k })}`;
   const main: [string, string, number?][] = [
     ['overview', t('نظرة عامة', 'Overview')],
-    ['contract', t('العقد', 'Contract')],
+    ...(canContract ? [['contract', t('العقد', 'Contract')] as [string, string]] : []),
     ['custody', t('العهد', 'Custody')],
     ...(canIssues ? [['issues', t('البلاغات', 'Issues'), openIssues] as [string, string, number]] : []),
     ...(canAcc ? [['accidents', t('الحوادث', 'Accidents'), openAcc] as [string, string, number]] : []),
@@ -78,7 +79,8 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
   const issuesAll = canIssues ? await prisma.issue.count({ where: { vehicleId: id } }) : 0;
   const noContract = v.ownership === 'OWNED' ? t('سيارة مملوكة: لا عقد إيجار، ولا يُضاف إهلاك أو تمويل إلى التكلفة.', 'Owned vehicle: no rental contract; no depreciation or financing is added to cost.') : t('لا يوجد عقد ساري لهذه السيارة اليوم.', 'No active contract for this vehicle today.');
   const kmLimit = contract?.kmLimit ? `${N.format(contract.kmLimit)} ${t('كم', 'km')} · ${lbl(KM_SCOPE, contract.kmLimitScope, locale)}` : t('بلا حد مسجّل', 'No limit recorded');
-  const rent = link && contract ? `${fmtSar(link.rentAmount, locale)} · ${lbl(PRICING, contract.pricingBasis, locale)}` : '—';
+  // المبلغ لمن يرى المبالغ أو يدير العقود؛ غيره يرى أساس التسعير فقط
+  const rent = link && contract ? `${showRent ? `${fmtSar(link.rentAmount, locale)} · ` : ''}${lbl(PRICING, contract.pricingBasis, locale)}` : '—';
   const fact = (label: string, value: React.ReactNode, note?: React.ReactNode, cls = '') => <div className={cls}><dt>{label}</dt><dd><b>{value}</b>{note && <small>{note}</small>}</dd></div>;
   const period = cost && <Period path={`/vehicles/${id}`} from={from} to={to} t={t} extra={{ tab }} />;
 
@@ -102,7 +104,7 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
           {fact(t('الحالة التشغيلية', 'Operational status'), <><i className="dot" aria-hidden="true" />{lbl(OP_STATUS, v.opStatus, locale)}</>, openDown ? <>{t('متوقفة منذ', 'Down since')} {fmtDay(dayOf(openDown.startAt), locale)}</> : canIssues ? (openIssues ? t(`بلاغات مفتوحة: ${N.format(openIssues)}`, `Open issues: ${openIssues}`) : t('لا بلاغات مفتوحة', 'No open issues')) : null, v.opStatus === 'ACTIVE' ? 'st-working' : 'st-stopped')}
           {fact(t('المندوب والعهدة', 'Driver and custody'), custody ? custody.driver.name : t('بلا مندوب', 'No driver'), custody ? <>{lbl(CUSTODY_STATUS, custody.status, locale)}{custody.driver.driverCode && <> · <bdi>{custody.driver.driverCode}</bdi></>}</> : t('لا عهدة مفتوحة', 'No open custody'))}
           {fact(t('العداد', 'Odometer'), last ? `${last.value.toLocaleString('en-US')} ${t('كم', 'km')}` : '—', last ? <>{t('قراءة', 'Read')} {fmtDay(dayOf(last.at), locale)}{stale && t('، قديمة', ', outdated')}</> : t('لا قراءة مسجلة', 'No reading'), stale ? 'stale' : '')}
-          {fact(t('نهاية العقد', 'Contract ends'), contract ? fmtDay(contract.endDate, locale) : t('لا عقد', 'No contract'), contract ? <bdi>{contract.number}</bdi> : lbl(OWNERSHIP, v.ownership, locale))}
+          {canContract && fact(t('نهاية العقد', 'Contract ends'), contract ? fmtDay(contract.endDate, locale) : t('لا عقد', 'No contract'), contract ? <bdi>{contract.number}</bdi> : lbl(OWNERSHIP, v.ownership, locale))}
         </dl>
       </header>
       <nav className="tabs" aria-label={t('أقسام ملف السيارة', 'Vehicle file sections')}>
@@ -150,7 +152,7 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
                   ) : <p className="px-empty">{t('لا بلاغات مفتوحة على هذه السيارة.', 'No open issues on this vehicle.')}</p>}
                 </section>
               )}
-              <section className="panel-x" aria-labelledby="ov-k">
+              {canContract && <section className="panel-x" aria-labelledby="ov-k">
                 <PanelHead id="ov-k" title={t('عقد الإيجار', 'Rental contract')}>{contract && <Link className="link" href={tabHref('contract')} scroll={false}>{t('تفاصيل العقد', 'Contract details')}</Link>}</PanelHead>
                 {contract ? (
                   <dl className="fields">
@@ -161,11 +163,11 @@ export default async function VehicleFile({ params, searchParams }: { params: Pr
                     {cost && <Field label={t('التوقف في الفترة', 'Downtime in period')}>{cost.downtimeMs ? fmtDuration(cost.downtimeMs, locale) : t('لا توقف', 'None')}</Field>}
                   </dl>
                 ) : <p className="px-empty">{noContract}</p>}
-              </section>
+              </section>}
             </div>
           </div>
         )}
-        {tab === 'contract' && (contract ? (
+        {tab === 'contract' && canContract && (contract ? (
           <div className="ov">
             <section className="panel-x" aria-labelledby="ct-t">
               <PanelHead id="ct-t" title={<>{t('العقد', 'Contract')} <bdi>{contract.number}</bdi></>}><Link className="link" href={`/contracts/${contract.id}`}>{t('صفحة العقد', 'Contract page')}</Link></PanelHead>
@@ -430,4 +432,3 @@ async function ActivityTab({ id, companyId, locale, t }: { id: number; companyId
     ))}</ul></section>
   );
 }
-void dayOf;

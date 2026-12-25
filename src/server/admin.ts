@@ -13,7 +13,7 @@ const NUM_LIMITS: Partial<Record<SettingKey, [number, number]>> = {
 
 export async function saveSetting(ctx: Ctx, key: SettingKey, value: unknown) {
   requirePerm(ctx, 'settings.manage');
-  if (!(key in SETTING_DEFAULTS)) throw new NotFoundError();
+  if (!Object.hasOwn(SETTING_DEFAULTS, key)) throw new NotFoundError(); // لا مفاتيح موروثة مثل toString
   const def = SETTING_DEFAULTS[key] as unknown;
   let v: unknown;
   if (typeof def === 'number') {

@@ -1,21 +1,22 @@
 'use server';
 import { redirect } from 'next/navigation';
 import { run, fd, type ActionState } from './_run';
-import { createExpense, decideExpense, returnForReview, correctExpense, createSettlement, decideSettlement } from '@/server/expenses';
+import { createExpense, decideExpense, returnForReview, correctExpense, createSettlement, decideSettlement, approveMany, reopenFuel, voidSettlement } from '@/server/expenses';
 import { prepareRent } from '@/server/contracts';
 import { inspectFiles } from '@/server/files';
 import { parseSar, type VatMode } from '@/lib/money';
 import { DomainError } from '@/lib/errors';
-import { requireOwner } from '@/lib/auth';
 
 const money = (s: string) => {
   const v = parseSar(s);
   if (v == null) throw new DomainError('المبلغ غير صحيح. مثال: 1250.50', 'Invalid amount. Example: 1250.50');
   return v;
 };
+/** النسخة التي عرضتها الصفحة؛ غيابها (نموذج قديم) لا يمنع القرار */
+const revOf = (v: string) => (/^\d+$/.test(v) ? Number(v) : null);
 const rateBp = (f: FormData) => {
   const s = fd.str(f, 'vatRate') || '15';
-  const n = Number(s.replace('٫', '.'));
+  const n = Number(s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[٫,]/, '.').replace(/[%٪\s]/g, ''));
   if (!isFinite(n) || n < 0 || n > 50) throw new DomainError('نسبة الضريبة غير صحيحة.', 'Invalid VAT rate.');
   return Math.round(n * 100);
 };
@@ -43,18 +44,18 @@ export async function createExpenseAction(_: ActionState, f: FormData): Promise<
 export async function decideExpenseAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => {
     const ok = fd.str(f, 'decision') === 'approve';
-    await decideExpense(ctx, fd.id(f, 'id'), ok, fd.str(f, 'note'), fd.bool(f, 'overrun'));
+    await decideExpense(ctx, fd.id(f, 'id'), ok, fd.str(f, 'note'), fd.bool(f, 'overrun'), revOf(fd.str(f, 'rev')));
     return { message: ok ? t('تم الاعتماد.', 'Approved.') : t('تم الرفض.', 'Rejected.') };
   }, '/');
 }
 export async function bulkApproveAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => {
-    requireOwner(ctx);
-    const ids = f.getAll('ids').map(Number).filter((n) => n > 0);
-    if (!ids.length) throw new DomainError('اختر عناصر للاعتماد.', 'Select items to approve.');
-    let n = 0;
-    for (const id of ids) { await decideExpense(ctx, id, true, 'اعتماد جماعي'); n++; }
-    return { message: t(`تم اعتماد ${n} عنصر.`, `${n} item(s) approved.`) };
+    // كل اختيار بصيغة id:rev
+    const items = f.getAll('ids').map((x) => String(x).split(':')).map(([id, rev]) => ({ id: Number(id), rev: revOf(rev ?? '') })).filter((x) => Number.isInteger(x.id) && x.id > 0);
+    const r = await approveMany(ctx, items, 'اعتماد جماعي');
+    const why = [...new Set(r.skipped.map((x) => t(x.ar, x.en)))].join(' ');
+    if (!r.approved) throw new DomainError(`لم يُعتمد شيء. ${why}`, `Nothing was approved. ${why}`, 'CONFLICT');
+    return { message: r.skipped.length ? t(`تم اعتماد ${r.approved}، وتُرك ${r.skipped.length}: ${why}`, `${r.approved} approved, ${r.skipped.length} left out: ${why}`) : t(`تم اعتماد ${r.approved} عنصر.`, `${r.approved} item(s) approved.`) };
   }, '/');
 }
 export async function returnExpenseAction(_: ActionState, f: FormData) {
@@ -79,6 +80,12 @@ export async function createSettlementAction(_: ActionState, f: FormData) {
 }
 export async function decideSettlementAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => { const ok = fd.str(f, 'decision') === 'approve'; await decideSettlement(ctx, fd.id(f, 'id'), ok, fd.str(f, 'note')); return { message: ok ? t('تم الاعتماد.', 'Approved.') : t('تم الرفض.', 'Rejected.') }; }, '/');
+}
+export async function reopenFuelAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => { await reopenFuel(ctx, fd.id(f, 'id'), fd.str(f, 'reason')); return { message: t('أُعيد فتح العملية، وهي الآن بانتظار الاعتماد.', 'Reopened. The transaction is awaiting approval again.') }; }, '/');
+}
+export async function voidSettlementAction(_: ActionState, f: FormData) {
+  return run(async (ctx, t) => { await voidSettlement(ctx, fd.id(f, 'id'), fd.str(f, 'reason')); return { message: t('أُلغيت التسوية ولم تعد تُخصم من التكلفة.', 'Settlement voided; it is no longer deducted from cost.') }; }, '/');
 }
 export async function prepareRentAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => {

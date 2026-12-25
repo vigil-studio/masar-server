@@ -1,11 +1,12 @@
+import { canSeeRent } from '@/lib/perms';
 import 'server-only';
 import { prisma } from '@/lib/db';
 import { requireOwner, requirePerm, type Ctx } from '@/lib/auth';
 import { NotFoundError, ForbiddenError, DomainError } from '@/lib/errors';
 import { isDay, parsePeriod, todayRiyadh } from '@/lib/time';
 import type { Prisma } from '@prisma/client';
-import { computeCosts, type VehicleCost } from '@/server/costs';
-import { computeAlerts } from '@/server/alerts';
+import { computeCosts, sumCosts, type VehicleCost } from '@/server/costs';
+import { alertsFor } from '@/server/alerts';
 import { vehiclesWithCustody, fleetCounts } from '@/server/views';
 import { fleetReadings, latestReading } from '@/server/odometer';
 import { documentCounts } from '@/server/documents';
@@ -39,11 +40,10 @@ export async function dashboard(ctx: Ctx, url: URL) {
   const vs = await vehiclesWithCustody(ctx);
   const canCost = ctx.perms.has('costs.view');
   const costs = canCost ? await computeCosts(ctx.user.companyId, from, to) : null;
-  let net = 0, pendingCount = 0, pendingAmount = 0;
-  if (costs) for (const c of costs.values()) { net += c.net; pendingCount += c.pending.count; pendingAmount += c.pending.amount; }
+  const sum = costs ? sumCosts([...costs.values()]) : null;
   const cid = ctx.user.companyId;
   const [alerts, accidents, docs] = await Promise.all([
-    computeAlerts(cid),
+    alertsFor(ctx),
     ctx.perms.has('accidents.view') ? prisma.accident.count({ where: { companyId: cid, status: { not: 'CLOSED' } } }) : null,
     ctx.perms.has('documents.view') ? documentCounts(cid) : null,
   ]);
@@ -51,7 +51,8 @@ export async function dashboard(ctx: Ctx, url: URL) {
     from, to,
     attention: { accidents, documents: docs ? { expired: docs.EXPIRED, expiring: docs.EXPIRING } : null },
     fleet: fleetCounts(vs),
-    totals: costs ? { net, pending: { count: pendingCount, amount: pendingAmount } } : null,
+    // archivedNet: جزء من net يخص سيارات مؤرشفة لا تظهر في القائمة، فمجموع القائمة + archivedNet = net
+    totals: sum && costs ? { net: sum.net, pending: { count: sum.pendingCount, amount: sum.pending }, archivedNet: sum.net - vs.reduce((a, v) => a + (costs.get(v.id)?.net ?? 0), 0) } : null,
     alerts: alerts.map((a) => ({ kind: a.kind, vehicleId: a.vehicleId, severity: a.severity, ar: a.ar, en: a.en })),
     vehicles: vs.map((v) => ({
       id: v.id, code: v.code, plate: v.plate, make: v.make, model: v.model, opStatus: v.opStatus,
@@ -77,7 +78,7 @@ export async function vehicle(ctx: Ctx, id: number, url: URL) {
       where: { vehicleId: v.id, contract: { archived: false, startDate: { lte: to }, endDate: { gte: from } } },
       include: { contract: { include: { office: true, services: true } } }, orderBy: { contract: { startDate: 'desc' } },
     });
-    if (link) contract = contractJson(link, today);
+    if (link) contract = contractJson(link, today, canSeeRent(ctx.perms));
   }
   const issues = ctx.perms.has('issues.view')
     ? (await prisma.issue.findMany({ where: { vehicleId: v.id, companyId: ctx.user.companyId }, include: { stage: true }, orderBy: { createdAt: 'desc' }, take: 6 }))
@@ -124,7 +125,7 @@ export async function vehicles(ctx: Ctx, url: URL) {
         custody: v.custody ? { status: v.custody.status, driver: v.custody.driver.name, driverCode: v.custody.driver.driverCode } : null,
         odometer: r ? { value: r.value, at: r.at.toISOString() } : null,
         cost: costs ? costJson(costs.get(v.id)) : null,
-        contract: l ? contractJson(l, today) : null,
+        contract: l ? contractJson(l, today, canSeeRent(ctx.perms)) : null,
         issues: issues ? (issuesOf.get(v.id) ?? []).map(issueJson) : null,
       };
     }),
@@ -132,11 +133,12 @@ export async function vehicles(ctx: Ctx, url: URL) {
 }
 
 type Link = Prisma.ContractVehicleGetPayload<{ include: { contract: { include: { office: true; services: true } } } }>;
-function contractJson(link: Link, today: string) {
+/** مبلغ الإيجار يظهر حسب canSeeRent فقط */
+function contractJson(link: Link, today: string, canCost: boolean) {
   const k = link.contract;
   return {
     number: k.number, office: k.office.name, startDate: k.startDate, endDate: k.endDate, pricingBasis: k.pricingBasis,
-    rentAmount: link.rentAmount, kmLimit: k.kmLimit, kmLimitScope: k.kmLimitScope, startOdometer: link.startOdometer,
+    rentAmount: canCost ? link.rentAmount : null, kmLimit: k.kmLimit, kmLimitScope: k.kmLimitScope, startOdometer: link.startOdometer,
     active: k.startDate <= today && k.endDate >= today,
     services: k.services.map((s) => ({ type: s.type, label: s.label, terms: s.terms })),
   };
@@ -159,17 +161,19 @@ export async function approvals(ctx: Ctx) {
       id: e.id, category: { ar: e.category.nameAr, en: e.category.nameEn }, vehicle: e.vehicle ? e.vehicle.code : null, description: e.description, source: e.source,
       serviceStart: e.serviceStart, serviceEnd: e.serviceEnd, net: e.net, vat: e.vat, total: e.total, overrun: e.overrun, estimate: e.estimateId ? ests.get(e.estimateId) ?? null : null,
       // إضافات للمراجعة: حالة المستند ومن سجّل المصروف
-      docDate: e.docDate, hasDocument: e.docAttachmentId != null, docException: e.docException, vatRateBp: e.vatRateBp, createdBy: authors.get(e.createdById) ?? null, createdAt: e.createdAt.toISOString(),
+      rev: e.rev, docDate: e.docDate, hasDocument: e.docAttachmentId != null, docException: e.docException, vatRateBp: e.vatRateBp, createdBy: authors.get(e.createdById) ?? null, createdAt: e.createdAt.toISOString(),
     })),
     expensesTotal, // العدد الكلي؛ القائمة بحد 500 الأقدم أولًا
     otherPending: { estimates, settlements },
   };
 }
 
-export async function decide(ctx: Ctx, id: number, b: { decision?: unknown; note?: unknown; acknowledgeOverrun?: unknown }) {
+export async function decide(ctx: Ctx, id: number, b: { decision?: unknown; note?: unknown; acknowledgeOverrun?: unknown; rev?: unknown }) {
   if (b.decision !== 'approve' && b.decision !== 'reject') throw new DomainError('القرار غير صحيح.', 'Invalid decision.', 'BAD_DECISION');
   const note = typeof b.note === 'string' ? b.note.slice(0, 500) : undefined;
-  await decideExpense(ctx, id, b.decision === 'approve', note, b.acknowledgeOverrun === true);
+  if (b.rev !== undefined && b.rev !== null && !Number.isInteger(b.rev)) throw new DomainError('رقم النسخة غير صحيح.', 'Invalid revision number.', 'BAD_REV');
+  // rev اختياري للتوافق: من يرسله يُرفض قراره إن تغيّر المصروف بعد عرضه
+  await decideExpense(ctx, id, b.decision === 'approve', note, b.acknowledgeOverrun === true, b.rev as number | undefined);
   const e = await prisma.expense.findUniqueOrThrow({ where: { id } });
   return { id, status: e.status };
 }

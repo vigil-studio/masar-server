@@ -25,6 +25,8 @@ export async function run(fn: (ctx: Ctx, t: (ar: string, en: string) => string) 
     return { ok: true, message, data: r?.data, at: Date.now() };
   } catch (e) {
     unstable_rethrow(e);
+    // تعارض: الصفحة المعروضة قديمة، فنحدّثها مع الرسالة ليرى الحالة الفعلية
+    if (e instanceof DomainError && e.code === 'CONFLICT') for (const p of Array.isArray(revalidate) ? revalidate : [revalidate]) revalidatePath(p, 'layout');
     if (e instanceof DomainError) return { ok: false, error: locale === 'ar' ? e.ar : e.en, data: { code: e.code }, at: Date.now() };
     console.error('[action]', e instanceof Error ? e.message : e);
     return { ok: false, error: t('حدث خطأ غير متوقع. لم يُحفظ شيء.', 'Unexpected error. Nothing was saved.'), at: Date.now() };

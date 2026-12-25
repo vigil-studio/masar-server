@@ -8,9 +8,10 @@ import { dayStart, dayEndExclusive } from '@/lib/time';
 export type CustodySpan = { vehicleId: number; driverId: number; start: Date; end: Date };
 export type MatchResult = { vehicleId: number | null; reason: null | 'NO_CUSTODY' | 'MULTI_VEHICLE' | 'UNKNOWN_DRIVER' };
 
-export async function loadSpans(companyId: number, driverIds?: number[]) {
+/** range: عهد تتقاطع مع هذه الأيام فقط. بلا مدة يُقرأ سجل العهد كله، ويكبر مع السنوات. العهدة المفتوحة (بلا نهاية) تدخل دائمًا. */
+export async function loadSpans(companyId: number, driverIds?: number[], range?: { from: string; to: string }) {
   const cs = await prisma.custody.findMany({
-    where: { vehicle: { companyId }, startAt: { not: null }, status: { in: ['ACTIVE', 'RETURN_REQUESTED', 'CLOSED'] }, ...(driverIds ? { driverId: { in: driverIds } } : {}) },
+    where: { vehicle: { companyId }, startAt: range ? { lt: dayEndExclusive(range.to) } : { not: null }, ...(range ? { OR: [{ endAt: null }, { endAt: { gt: dayStart(range.from) } }] } : {}), status: { in: ['ACTIVE', 'RETURN_REQUESTED', 'CLOSED'] }, ...(driverIds ? { driverId: { in: driverIds } } : {}) },
     select: { vehicleId: true, driverId: true, startAt: true, endAt: true },
   });
   const far = new Date('2999-01-01T00:00:00Z');

@@ -1,5 +1,8 @@
+import { MAX_BODY } from '@/lib/limits';
 import 'server-only';
+import { randomUUID } from 'node:crypto';
 import { sealData, unsealData } from 'iron-session';
+import { prisma } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { loadCtx, type Ctx } from '@/lib/auth';
 import { DomainError, ForbiddenError, NotFoundError } from '@/lib/errors';
@@ -14,7 +17,8 @@ import { boundedBytes } from '@/lib/bounded';
  * - كل فحص صلاحية يبقى هنا في الخادم عبر نفس دوال src/server.
  */
 const TOKEN_TTL = 60 * 60 * 8;
-type TokenData = { uid: number; sv: number };
+/** k يميّز رمز API عن جلسة الواجهة (الختم والسر واحد)، وsid يلغي الرمز عند الخروج */
+type TokenData = { uid: number; sv: number; k: 'api'; sid: string };
 
 function secret() {
   const s = process.env.SESSION_SECRET;
@@ -22,7 +26,7 @@ function secret() {
   return s;
 }
 export function issueToken(uid: number, sv: number) {
-  return sealData({ uid, sv } satisfies TokenData, { password: secret(), ttl: TOKEN_TTL });
+  return sealData({ uid, sv, k: 'api', sid: randomUUID() } satisfies TokenData, { password: secret(), ttl: TOKEN_TTL });
 }
 
 function allowedOrigins(): string[] {
@@ -53,23 +57,35 @@ function errorBody(code: string, ar: string, en: string) {
 
 export class Unauthorized extends Error {}
 
-async function ctxFrom(req: Request): Promise<Ctx> {
+async function tokenFrom(req: Request): Promise<TokenData> {
   const auth = req.headers.get('authorization') ?? '';
-  const m = /^Bearer (.+)$/.exec(auth);
+  const m = /^Bearer ([A-Za-z0-9._~*-]{20,2000})$/.exec(auth);
   if (!m) throw new Unauthorized();
   let data: Partial<TokenData> = {};
   try { data = await unsealData<TokenData>(m[1], { password: secret(), ttl: TOKEN_TTL }); } catch { throw new Unauthorized(); }
-  if (!data.uid) throw new Unauthorized();
-  const ctx = await loadCtx(data.uid, data.sv);
+  // جلسة الواجهة المرسلة كرمز لا تُقبل: الحقل k يجب أن يكون api
+  if (!data.uid || data.k !== 'api' || data.sv === undefined || !data.sid) throw new Unauthorized();
+  return data as TokenData;
+}
+async function ctxFrom(req: Request): Promise<Ctx> {
+  const data = await tokenFrom(req);
+  const ctx = await loadCtx(data.uid, data.sv, data.sid);
   if (!ctx) throw new Unauthorized();
   return ctx;
+}
+/** خروج API: يلغي هذا الرمز في الخادم حتى لو بقيت نسخة منه في المتصفح */
+export async function revokeToken(req: Request) {
+  const { sid } = await tokenFrom(req);
+  const now = Date.now();
+  await prisma.revokedSession.deleteMany({ where: { expiresAt: { lt: new Date(now) } } });
+  await prisma.revokedSession.upsert({ where: { sid }, create: { sid, expiresAt: new Date(now + TOKEN_TTL * 1000) }, update: {} });
 }
 
 type Handler = (ctx: { req: Request; params: Record<string, string> }) => Promise<unknown>;
 type AuthedHandler = (ctx: Ctx, a: { req: Request; params: Record<string, string>; url: URL }) => Promise<unknown>;
 
-/** حد حجم الطلب لرفع الملفات: 6 ملفات × 8 ميجابايت + هامش للحقول */
-const MAX_UPLOAD = 6 * 8 * 1024 * 1024 + 1024 * 1024;
+/** حد حجم الطلب لرفع الملفات: الحد نفسه في الواجهة (src/lib/limits.ts) */
+const MAX_UPLOAD = MAX_BODY;
 
 async function guard(req: Request, fn: () => Promise<unknown>, multipart = false) {
   try {
@@ -91,7 +107,7 @@ async function guard(req: Request, fn: () => Promise<unknown>, multipart = false
     if (e instanceof Unauthorized) return json(req, errorBody('UNAUTHENTICATED', 'سجّل الدخول.', 'Sign in.'), 401);
     if (e instanceof ForbiddenError) return json(req, errorBody('FORBIDDEN', 'غير مسموح.', 'Not allowed.'), 403);
     if (e instanceof NotFoundError) return json(req, errorBody('NOT_FOUND', 'غير موجود.', 'Not found.'), 404);
-    if (e instanceof DomainError) return json(req, errorBody(e.code ?? 'INVALID', e.ar, e.en), e.code === 'RATE_LIMIT' ? 429 : 400);
+    if (e instanceof DomainError) return json(req, errorBody(e.code ?? 'INVALID', e.ar, e.en), e.code === 'RATE_LIMIT' ? 429 : e.code === 'TOO_LARGE' ? 413 : 400);
     console.error('[api]', e instanceof Error ? e.message : e);
     return json(req, errorBody('SERVER_ERROR', 'خطأ في الخادم.', 'Server error.'), 500);
   }
@@ -108,12 +124,20 @@ export function authedRoute(fn: AuthedHandler, opts: { allowMustChange?: boolean
       return fn(ctx, { req, params: await params, url: new URL(req.url) });
     }, opts.multipart);
 }
-export async function body<T = Record<string, unknown>>(req: Request): Promise<T> {
-  try { return (await req.json()) as T; } catch { throw new DomainError('طلب غير صالح.', 'Invalid request body.', 'BAD_JSON'); }
+/** حد جسم JSON: يكفي أكبر طلب مشروع (إضافة سيارات بالجملة) ولا يسمح بطلب يملأ الذاكرة */
+const MAX_JSON = 1024 * 1024;
+/** يقرأ جسم JSON بحد أقصى، ويشترط أن يكون كائنًا: أي شكل آخر طلب غير صالح (400) لا خطأ خادم */
+export async function body<T = Record<string, unknown>>(req: Request, max = MAX_JSON): Promise<T> {
+  const raw = await boundedBytes(req.body, max);
+  if (!raw) throw new DomainError('حجم الطلب أكبر من المسموح.', 'Request is too large.', 'TOO_LARGE');
+  let v: unknown;
+  try { v = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)); } catch { throw new DomainError('طلب غير صالح.', 'Invalid request body.', 'BAD_JSON'); }
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new DomainError('طلب غير صالح.', 'Invalid request body.', 'BAD_JSON');
+  return v as T;
 }
 export function intParam(v: string | undefined) {
   const n = Number(v);
-  if (!Number.isInteger(n) || n <= 0) throw new NotFoundError();
+  if (!Number.isInteger(n) || n <= 0 || n > 2147483647) throw new NotFoundError(); // أكبر من عمود Int: غير موجود، لا خطأ خادم
   return n;
 }
 /** حقول نموذج أو JSON بالشكل نفسه، مع الملفات */

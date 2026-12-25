@@ -6,8 +6,9 @@ import { loadCtx, type Ctx } from './auth';
 
 export const getCtx = cache(async (): Promise<Ctx | null> => {
   const s = await getSession();
-  if (!s.uid) return null;
-  return loadCtx(s.uid, s.sv);
+  // جلسة واجهة فقط: رمز API الموضوع في الكوكي لا يُقبل هنا
+  if (!s.uid || s.k !== 'web' || s.sv === undefined) return null;
+  return loadCtx(s.uid, s.sv, s.sid);
 });
 
 /** للصفحات: يعيد التوجيه للدخول أو لتغيير كلمة المرور */

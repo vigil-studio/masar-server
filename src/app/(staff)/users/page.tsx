@@ -15,13 +15,15 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
   if (!ctx.perms.has('users.view') && !ctx.perms.has('roles.manage')) notFound();
   const { t, locale } = await getT();
   const sp = await searchParams;
-  const tab = sp.tab === 'roles' ? 'roles' : 'users';
+  // من يدير الأدوار فقط لا يرى قائمة المستخدمين ولا أرقام جوالاتهم: تبويبه الوحيد «الأدوار»
+  const canUsers = ctx.perms.has('users.view'), canRoles = ctx.perms.has('roles.manage');
+  const tab = !canUsers || (sp.tab === 'roles' && canRoles) ? 'roles' : 'users';
   const cid = ctx.user.companyId;
   const roles = await prisma.role.findMany({ where: { companyId: cid }, include: { _count: { select: { users: true } } }, orderBy: { id: 'asc' } });
   const q = (sp.q ?? '').trim().slice(0, 60), roleId = Number(sp.role) || undefined;
   const where = { companyId: cid, ...(roleId ? { roleId } : {}), ...(q ? { OR: [{ name: { contains: q } }, { phone: { contains: q } }, { driverCode: { contains: q } }] } : {}) };
-  const pg = paging(sp, await prisma.user.count({ where }), 40);
-  const users = await prisma.user.findMany({ where, include: { role: true }, orderBy: [{ active: 'desc' }, { id: 'asc' }], skip: pg.skip, take: pg.take });
+  const pg = paging(sp, canUsers ? await prisma.user.count({ where }) : 0, 40);
+  const users = canUsers ? await prisma.user.findMany({ where, include: { role: true }, orderBy: [{ active: 'desc' }, { id: 'asc' }], skip: pg.skip, take: pg.take }) : [];
   const manage = ctx.perms.has('users.manage');
   // الأدوار التي يستطيع المنفّذ منحها: المالك يمنح الكل، وغيره لا يمنح المالك ولا دورًا أعلى منه
   const grantable = roles.filter((r) => ctx.kind === 'OWNER' || (r.kind !== 'OWNER' && (r.kind === 'DRIVER' || [...effectivePerms(r.kind, r.permissions)].every((p) => ctx.perms.has(p)))));
@@ -30,7 +32,7 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
   return (
     <>
       <Head title={t('المستخدمون والصلاحيات', 'Users & permissions')} sub={t('لا يوجد تسجيل عام. الدخول برقم الجوال وكلمة المرور.', 'No public sign-up. Sign-in is by mobile number and password.')} />
-      <Tabs items={[{ href: '/users', label: t('المستخدمون', 'Users'), current: tab === 'users' }, ...(ctx.perms.has('roles.manage') ? [{ href: '/users?tab=roles', label: t('الأدوار والصلاحيات', 'Roles & permissions'), current: tab === 'roles' }] : [])]} />
+      <Tabs items={[...(canUsers ? [{ href: '/users', label: t('المستخدمون', 'Users'), current: tab === 'users' }] : []), ...(canRoles ? [{ href: '/users?tab=roles', label: t('الأدوار والصلاحيات', 'Roles & permissions'), current: tab === 'roles' }] : [])]} />
       {tab === 'users' ? (
         <div className="grid g-side">
           <section className="card flush">

@@ -1,12 +1,13 @@
 'use client';
 import { useMemo, useState } from 'react';
+import { parseSar } from '@/lib/money';
 
 type V = { id: number; label: string };
 /** محرر الدفع: سيارة واحدة أو توزيع مشترك. يعرض الفرق بين مجموع التوزيع والإجمالي قبل الإرسال. */
 export function AllocationEditor({ vehicles, t, defaultVehicle, defaultMode = 'single', defaultRows }: { vehicles: V[]; t: Record<string, string>; defaultVehicle?: number; defaultMode?: 'single' | 'shared'; defaultRows?: { vehicleId: number; amount: string }[] }) {
   const [mode, setMode] = useState<'single' | 'shared'>(defaultMode);
   const [rows, setRows] = useState<{ vehicleId: number; amount: string }[]>(defaultRows ?? [{ vehicleId: 0, amount: '' }, { vehicleId: 0, amount: '' }]);
-  const sum = useMemo(() => rows.reduce((s, r) => s + (Number(r.amount.replace(/[,٬]/g, '')) || 0), 0), [rows]);
+  const sum = useMemo(() => rows.reduce((s, r) => s + (parseSar(r.amount) ?? 0) / 100, 0), [rows]);
   return (
     <fieldset className="full">
       <legend>{t.legend}</legend>

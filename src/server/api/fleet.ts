@@ -11,7 +11,9 @@ import { fields } from './http';
 
 /** الحوادث والوثائق والربط للواجهة المنفصلة. كل فحص صلاحية داخل دوال الخدمة نفسها. */
 const day = (u: URL, k: string) => { const v = u.searchParams.get(k); if (v && !isDay(v)) throw new DomainError('تاريخ غير صحيح.', 'Invalid date.', 'BAD_DATE'); return v ?? undefined; };
-const num = (v: string | null) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : undefined; };
+const num = (v: string | null) => { const n = Number(v); return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : undefined; };
+/** رقم سجل من حقل نموذج: غير الصحيح يصير -1 فيرجع «غير موجود» بدل خطأ خادم */
+const idOf = (v: string) => num(v) ?? -1;
 const pageOf = (u: URL, total: number, size: number) => paging({ page: u.searchParams.get('page') ?? '1' }, total, Math.min(100, num(u.searchParams.get('size')) ?? size));
 const wrap = <T,>(p: ReturnType<typeof paging>, items: T[]) => ({ items, page: p.page, pages: p.pages, total: p.total });
 
@@ -47,7 +49,7 @@ export async function newAccident(ctx: Ctx, req: Request) {
   const f = await fields(req);
   const files = await inspectFiles(f.files);
   const v = f.get('vehicleId');
-  const a = await createAccident(ctx, { vehicleId: v ? Number(v) : null, occurredAt: riyadhLocalToDate(f.get('occurredAt')), place: f.get('place'), description: f.get('description'), unusable: ['true', 'on', '1'].includes(f.get('unusable')), externalRef: f.get('externalRef'), externalBy: f.get('externalBy'), clientKey: f.get('clientKey') || null }, files);
+  const a = await createAccident(ctx, { vehicleId: v ? idOf(v) : null, occurredAt: riyadhLocalToDate(f.get('occurredAt')), place: f.get('place'), description: f.get('description'), unusable: ['true', 'on', '1'].includes(f.get('unusable')), externalRef: f.get('externalRef'), externalBy: f.get('externalBy'), clientKey: f.get('clientKey') || null }, files);
   return { id: a.id, number: a.number, status: a.status };
 }
 export async function accidentStatus(ctx: Ctx, id: number, req: Request) {
@@ -74,7 +76,7 @@ export async function newDocument(ctx: Ctx, req: Request) {
   requirePerm(ctx, 'documents.manage'); // قبل قراءة الملفات
   const f = await fields(req);
   const files = await inspectFiles(f.files, { documents: true });
-  const d = await uploadDocument(ctx, { vehicleId: Number(f.get('vehicleId')), type: f.get('type'), number: f.get('number'), issuer: f.get('issuer'), issueDate: f.get('issueDate'), issueCalendar: f.get('issueCalendar'), expiryDate: f.get('expiryDate'), expiryCalendar: f.get('expiryCalendar'), notes: f.get('notes') }, files);
+  const d = await uploadDocument(ctx, { vehicleId: idOf(f.get('vehicleId')), type: f.get('type'), number: f.get('number'), issuer: f.get('issuer'), issueDate: f.get('issueDate'), issueCalendar: f.get('issueCalendar'), expiryDate: f.get('expiryDate'), expiryCalendar: f.get('expiryCalendar'), notes: f.get('notes') }, files);
   return { id: d.id, vehicleId: d.vehicleId, type: d.type, version: d.version, expiryDate: d.expiryDate };
 }
 export const integrations = (ctx: Ctx) => integrationOverview(ctx);

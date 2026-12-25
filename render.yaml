@@ -16,9 +16,3 @@ services:
         value: 24.22.1
       - key: SESSION_SECRET
         generateValue: true
-      - key: ONLINE_OWNER_PASSWORD
-        generateValue: true
-      - key: ONLINE_OPS_PASSWORD
-        generateValue: true
-      - key: ONLINE_DRIVER_PASSWORD
-        generateValue: true

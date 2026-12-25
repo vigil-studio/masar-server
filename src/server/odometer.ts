@@ -75,12 +75,10 @@ export async function correctReading(ctx: Ctx, readingId: number, value: number,
     const next = await tx.odometerReading.findFirst({ where: { vehicleId: old.vehicleId, supersededById: null, id: { not: old.id }, at: { gt: old.at } }, orderBy: [{ at: 'asc' }, { id: 'asc' }] });
     if ((prev && value < prev.value) || (next && value > next.value)) throw new DomainError('التصحيح يتعارض مع القراءات المجاورة.', 'Correction conflicts with neighbouring readings.');
     const r = await tx.odometerReading.create({ data: { vehicleId: old.vehicleId, value, source: 'CORRECTION', at: old.at, byId: ctx.user.id, note: reason.trim() } });
-    await tx.odometerReading.update({ where: { id: old.id }, data: { supersededById: r.id } });
+    // تصحيحان في اللحظة نفسها: الثاني يُرفض بدل أن تبقى قراءتان فعّالتان لوقت واحد
+    const done = await tx.odometerReading.updateMany({ where: { id: old.id, supersededById: null }, data: { supersededById: r.id } });
+    if (done.count !== 1) throw new DomainError('هذه القراءة صُحّحت للتو. حدّث الصفحة.', 'This reading was just corrected. Refresh.', 'CONFLICT');
     await audit(tx, { companyId: ctx.user.companyId, actorId: ctx.user.id, action: 'odometer.correct', entity: 'vehicle', entityId: old.vehicleId, before: { value: old.value }, after: { value }, reason });
     return r;
   });
-}
-
-export async function hasOpenCustody(tx: Tx, vehicleId: number) {
-  return (await tx.custody.count({ where: { vehicleId, status: { in: OPEN_CUSTODY } } })) > 0;
 }

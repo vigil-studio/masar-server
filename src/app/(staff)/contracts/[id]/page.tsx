@@ -1,3 +1,4 @@
+import { canSeeRent } from '@/lib/perms';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
@@ -54,7 +55,7 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
         <h2>{t('السيارات في العقد', 'Vehicles on this contract')}</h2>
         <div className="table-wrap"><table>
           <thead><tr><th>{t('السيارة', 'Vehicle')}</th><th className="num">{t('الإيجار', 'Rent')}</th><th className="num">{t('عداد البداية', 'Start odometer')}</th></tr></thead>
-          <tbody>{c.vehicles.map((v) => <tr key={v.id}><td><Link href={`/vehicles/${v.vehicleId}`}><VCode code={v.vehicle.code} plate={v.vehicle.plate} /></Link></td><td className="num">{fmtSar(v.rentAmount, locale)} <span className="muted tiny">/ {lbl(PRICING, c.pricingBasis, locale)}</span></td><td className="num">{v.startOdometer?.toLocaleString('en-US') ?? '—'}</td></tr>)}</tbody>
+          <tbody>{c.vehicles.map((v) => <tr key={v.id}><td><Link href={`/vehicles/${v.vehicleId}`}><VCode code={v.vehicle.code} plate={v.vehicle.plate} /></Link></td><td className="num">{canSeeRent(ctx.perms) ? <>{fmtSar(v.rentAmount, locale)} <span className="muted tiny">/ {lbl(PRICING, c.pricingBasis, locale)}</span></> : <span className="muted" title={t('يحتاج صلاحية عرض المبالغ', 'Needs the “view amounts” permission')}>—</span>}</td><td className="num">{v.startOdometer?.toLocaleString('en-US') ?? '—'}</td></tr>)}</tbody>
         </table></div>
       </section>
       {canCost && (
@@ -91,7 +92,7 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
             <h2>{c.archived ? t('إعادة من الأرشيف', 'Restore') : t('أرشفة العقد', 'Archive contract')}</h2>
             <p className="small muted">{t('لا يُحذف العقد؛ تبقى سجلاته وتاريخه.', 'The contract is never deleted; its records remain.')}</p>
             <ActionForm action={archiveContractAction} submit={c.archived ? t('إعادة', 'Restore') : t('أرشفة', 'Archive')} submitClass="btn danger">
-              <input type="hidden" name="id" value={c.id} /><input name="reason" placeholder={t('السبب', 'Reason')} aria-label={t('السبب', 'Reason')} required />
+              <input type="hidden" name="id" value={c.id} /><input type="hidden" name="archive" value={c.archived ? '0' : '1'} /><input name="reason" placeholder={t('السبب', 'Reason')} aria-label={t('السبب', 'Reason')} required />
             </ActionForm>
           </section>
         )}

@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db';
+import { byCode } from '@/lib/sort';
 import type { Ctx } from '@/lib/auth';
 import { requirePerm } from '@/lib/auth';
 
@@ -14,7 +15,7 @@ export async function vehiclesWithCustody(ctx: Ctx, opts: { includeArchived?: bo
   });
   return vs
     .map((v) => ({ ...v, custody: v.custodies[0] ?? null }))
-    .sort((a, b) => Number(a.code) - Number(b.code) || a.code.localeCompare(b.code));
+    .sort(byCode);
 }
 
 export function fleetCounts(vs: { opStatus: string; custody: { status: string } | null }[]) {

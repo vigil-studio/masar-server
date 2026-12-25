@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
 import { getT, nf, fmtDay } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
+import { byCode } from '@/lib/sort';
 import { fmtSar } from '@/lib/money';
 import { parsePeriod } from '@/lib/time';
 import { OWNERSHIP, lbl } from '@/lib/labels';
@@ -19,7 +20,7 @@ export default async function Compare({ searchParams }: { searchParams: Promise<
   const one = (k: string) => { const v = raw[k]; return Array.isArray(v) ? v[0] : v; };
   const { from, to } = parsePeriod({ from: one('from'), to: one('to') });
   const cid = ctx.user.companyId;
-  const vehicles = await prisma.vehicle.findMany({ where: { companyId: cid, archived: false }, orderBy: { code: 'asc' }, include: { contractLinks: { include: { contract: { include: { office: true } } } } } });
+  const vehicles = (await prisma.vehicle.findMany({ where: { companyId: cid, archived: false }, include: { contractLinks: { include: { contract: { include: { office: true } } } } } })).sort(byCode);
   const sel = ([] as string[]).concat(raw.v ?? []).map(Number).filter((n) => vehicles.some((v) => v.id === n)).slice(0, 6);
   const chosen = vehicles.filter((v) => sel.includes(v.id));
   const costs = chosen.length ? await computeCosts(cid, from, to, chosen.map((v) => v.id)) : new Map();

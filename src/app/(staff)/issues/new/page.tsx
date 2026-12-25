@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
 import { getT } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
+import { byCode } from '@/lib/sort';
 import { ISSUE_TYPE, lbl } from '@/lib/labels';
 import { ISSUE_TYPES } from '@/server/issues';
 import Link from 'next/link';
@@ -14,12 +16,13 @@ export default async function NewIssue({ searchParams }: { searchParams: Promise
   if (!ctx.perms.has('issues.manage')) notFound();
   const { t, locale } = await getT();
   const sp = await searchParams;
-  const vs = await prisma.vehicle.findMany({ where: { companyId: ctx.user.companyId, archived: false }, orderBy: { code: 'asc' } });
+  const vs = (await prisma.vehicle.findMany({ where: { companyId: ctx.user.companyId, archived: false } })).sort(byCode);
   return (
     <>
       <Head title={t('تسجيل بلاغ', 'Log an issue')} crumbs={[{ href: '/issues', label: t('البلاغات', 'Issues') }]} />
       {ctx.perms.has('accidents.manage') && <p className="small muted">{t('للحوادث استخدم قسم الحوادث:', 'For accidents use the Accidents section:')} <Link className="link" href={`/accidents/new${sp.vehicle ? `?vehicle=${Number(sp.vehicle) || ''}` : ''}`}>{t('تسجيل حادث', 'Log accident')}</Link></p>}
       <ActionForm action={createIssueAction} submit={t('تسجيل البلاغ', 'Log issue')} className="card">
+        <input type="hidden" name="clientKey" value={randomUUID()} />
         <div className="form-grid">
           <label className="field"><span>{t('السيارة', 'Vehicle')}</span><select name="vehicleId" defaultValue={sp.vehicle ?? ''} required><option value="" disabled>{t('اختر', 'Choose')}</option>{vs.map((v) => <option key={v.id} value={v.id}>{v.code} — {v.plate}</option>)}</select></label>
           <label className="field"><span>{t('النوع', 'Type')}</span><select name="type" required defaultValue="BREAKDOWN">{ISSUE_TYPES.map((k) => <option key={k} value={k}>{lbl(ISSUE_TYPE, k, locale)}</option>)}</select></label>

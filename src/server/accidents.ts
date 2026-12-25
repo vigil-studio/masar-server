@@ -130,9 +130,13 @@ export async function changeAccidentStatus(ctx: Ctx, id: number, to: string, not
   if (to === 'NEW') throw new DomainError('لا يعود الحادث إلى «جديد».', 'An accident cannot go back to New.');
   if (to === 'CLOSED' && why.length < 3) throw new DomainError('اكتب سبب الإغلاق.', 'Enter the closing reason.');
   if (a.status === 'CLOSED' && why.length < 3) throw new DomainError('اكتب سبب إعادة الفتح.', 'Enter the reason for reopening.');
-  if (to === 'CLOSED' && (await prisma.expense.count({ where: { accidentId: id, status: { in: ['PENDING', 'RETURNED'] } } })))
-    throw new DomainError('يوجد مصروف على الحادث بانتظار قرار المالك. أغلق الحادث بعده.', 'An expense on this accident awaits the owner. Close it after the decision.', 'PENDING_EXPENSE');
   await prisma.$transaction(async (tx) => {
+    // المصروف المباشر وفاتورة بلاغ الإصلاح وتقديره: كلها تكلفة الحادث، فلا يُغلق وأحدها معلّق. الفحص داخل المعاملة.
+    if (to === 'CLOSED') {
+      const exp = await tx.expense.count({ where: { companyId: ctx.user.companyId, status: { in: ['PENDING', 'RETURNED'] }, OR: [{ accidentId: id }, { issue: { accidentId: id } }] } });
+      const est = await tx.repairEstimate.count({ where: { status: 'PENDING', issue: { accidentId: id } } });
+      if (exp || est) throw new DomainError('يوجد مصروف أو تقدير على الحادث أو بلاغ إصلاحه بانتظار قرار المالك. أغلق الحادث بعده.', 'An expense or estimate on this accident or its repair issue awaits the owner. Close it after the decision.', 'PENDING_EXPENSE');
+    }
     const r = await tx.accident.updateMany({ where: { id, status: a.status }, data: { status: to, ...(to === 'CLOSED' ? { closeReason: why, closedAt: new Date() } : { closeReason: null, closedAt: null }) } });
     if (r.count !== 1) throw new DomainError('تغيّرت حالة الحادث. حدّث الصفحة.', 'Accident status changed. Refresh.', 'CONFLICT');
     await tx.accidentEvent.create({ data: { accidentId: id, kind: 'STATUS', fromVal: a.status, toVal: to, note: why || null, byId: ctx.user.id } });
@@ -217,7 +221,8 @@ export async function createRepairIssue(ctx: Ctx, id: number, i: { type: string;
   if (description.length < 5) throw new DomainError('اكتب المطلوب إصلاحه.', 'Describe what needs repair.');
   const cid = ctx.user.companyId;
   return prisma.$transaction(async (tx) => {
-    const open = await tx.issue.findFirst({ where: { accidentId: id, stage: { kind: { not: 'CANCELLED' } } } });
+    // بلاغ مغلق لا يُعاد فتحه، فلا يمنع بلاغًا جديدًا لضرر ظهر بعد إعادة فتح الحادث
+    const open = await tx.issue.findFirst({ where: { accidentId: id, stage: { kind: { in: ['OPEN', 'WORKING'] } } } });
     if (open) throw new DomainError(`يوجد بلاغ إصلاح مرتبط (#${open.number}). تابعه بدل إنشاء آخر.`, `A repair issue is already linked (#${open.number}). Use it instead of creating another.`, 'ALREADY_LINKED');
     const stage = await tx.issueStage.findFirst({ where: { companyId: cid, kind: 'OPEN', archived: false }, orderBy: { order: 'asc' } });
     if (!stage) throw new DomainError('لا توجد مرحلة بداية للبلاغات في الإعدادات.', 'No opening stage configured.');

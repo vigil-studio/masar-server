@@ -21,7 +21,7 @@ export default async function EditVehicle({ params }: { params: Promise<{ id: st
         <h2>{v.archived ? t('إعادة السيارة من الأرشيف', 'Restore from archive') : t('أرشفة السيارة', 'Archive vehicle')}</h2>
         <p className="muted small">{t('الأرشفة تخفي السيارة من القوائم وتحفظ كل تاريخها. لا يوجد حذف.', 'Archiving hides the vehicle from lists and keeps its full history. Nothing is deleted.')}</p>
         <ActionForm action={archiveVehicleAction} submit={v.archived ? t('إعادة', 'Restore') : t('أرشفة', 'Archive')} submitClass="btn danger">
-          <input type="hidden" name="id" value={v.id} />
+          <input type="hidden" name="id" value={v.id} /><input type="hidden" name="archive" value={v.archived ? '0' : '1'} />
           <label className="field"><span>{t('السبب', 'Reason')}</span><input name="reason" required /></label>
         </ActionForm>
       </section>

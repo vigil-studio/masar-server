@@ -3,13 +3,14 @@ import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
 import { getT, fmtTime } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
+import { byCode } from '@/lib/sort';
 import { getSetting } from '@/lib/settings';
 import { CUSTODY_STATUS, lbl } from '@/lib/labels';
 import { Badge, Empty, Head, VCode } from '@/components/ui';
 import { ActionForm } from '@/components/ActionForm';
 import { Pager } from '@/components/Pager';
 import { paging } from '@/lib/paging';
-import { assignAction, pickupAction, approveReturnAction, cancelAssignAction } from '@/app/actions/custody';
+import { assignAction, pickupAction, approveReturnAction, rejectReturnAction, returnRequestAction, cancelAssignAction } from '@/app/actions/custody';
 
 export default async function CustodyPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await staffCtx();
@@ -19,12 +20,12 @@ export default async function CustodyPage({ searchParams }: { searchParams: Prom
   const cid = ctx.user.companyId;
   const open = await prisma.custody.findMany({ where: { vehicle: { companyId: cid }, status: { in: ['PENDING_PICKUP', 'ACTIVE', 'RETURN_REQUESTED'] } }, include: { vehicle: true, driver: true }, orderBy: { assignedAt: 'desc' } });
   const busyV = new Set(open.map((c) => c.vehicleId)), busyD = new Set(open.map((c) => c.driverId));
-  const vehicles = await prisma.vehicle.findMany({ where: { companyId: cid, archived: false }, orderBy: { code: 'asc' } });
+  const vehicles = (await prisma.vehicle.findMany({ where: { companyId: cid, archived: false } })).sort(byCode);
   const drivers = await prisma.user.findMany({ where: { companyId: cid, active: true, role: { kind: 'DRIVER' } }, orderBy: { name: 'asc' } });
   const freeV = vehicles.filter((v) => !busyV.has(v.id) && v.opStatus === 'ACTIVE');
   const blockedV = vehicles.filter((v) => !busyV.has(v.id) && v.opStatus !== 'ACTIVE');
   const freeD = drivers.filter((d) => !busyD.has(d.id));
-  const pickupReq = await getSetting(cid, 'handover.pickup');
+  const pickupReq = await getSetting(cid, 'handover.pickup'), returnReq = await getSetting(cid, 'handover.return');
   const closed = await prisma.custody.findMany({ where: { vehicle: { companyId: cid }, status: { in: ['CLOSED', 'CANCELLED'] } }, include: { vehicle: true, driver: true }, orderBy: { assignedAt: 'desc' }, take: 20 });
   const q = (sp.q ?? '').trim().slice(0, 60).toLowerCase();
   const match = (c: (typeof open)[number]) => !q || `${c.vehicle.code} ${c.vehicle.plate} ${c.driver.name} ${c.driver.driverCode ?? ''}`.toLowerCase().includes(q);
@@ -63,10 +64,34 @@ export default async function CustodyPage({ searchParams }: { searchParams: Prom
                         </div>
                         <div style={{ minWidth: 260 }}>
                           {c.status === 'RETURN_REQUESTED' && (
-                            <ActionForm action={approveReturnAction} submit={t('اعتماد التسليم', 'Approve return')}>
-                              <input type="hidden" name="custodyId" value={c.id} />
-                              <input name="note" placeholder={t('ملاحظة (اختياري)', 'Note (optional)')} aria-label={t('ملاحظة', 'Note')} />
-                            </ActionForm>
+                            <>
+                              <ActionForm action={approveReturnAction} submit={t('اعتماد التسليم', 'Approve return')}>
+                                <input type="hidden" name="custodyId" value={c.id} />
+                                <input name="note" placeholder={t('ملاحظة (اختياري)', 'Note (optional)')} aria-label={t('ملاحظة', 'Note')} />
+                              </ActionForm>
+                              <details className="mt-s">
+                                <summary className="btn small">{t('السيارة لم تُسلَّم؟ ارفض الطلب', 'Car not returned? Reject the request')}</summary>
+                                <ActionForm action={rejectReturnAction} submit={t('رفض الطلب وإبقاء العهدة', 'Reject and keep custody')} submitClass="btn small danger" className="mt-s">
+                                  <input type="hidden" name="custodyId" value={c.id} />
+                                  <input name="reason" placeholder={t('السبب (يصل للمندوب)', 'Reason (sent to the driver)')} aria-label={t('سبب الرفض', 'Reason')} required minLength={3} />
+                                </ActionForm>
+                              </details>
+                            </>
+                          )}
+                          {c.status === 'ACTIVE' && (
+                            <details>
+                              <summary className="btn small">{t('تسجيل التسليم بالنيابة', 'Record return on behalf')}</summary>
+                              <ActionForm action={returnRequestAction} submit={t('تسجيل التسليم', 'Record return')} className="mt-s">
+                                <input type="hidden" name="custodyId" value={c.id} />
+                                <div className="stack">
+                                  <label className="field"><span>{t('العداد (كم)', 'Odometer (km)')}{returnReq.odometer ? ' *' : ''}</span><input name="odometer" inputMode="numeric" required={returnReq.odometer} /></label>
+                                  <label className="field"><span>{t('الوقود ٪', 'Fuel %')}{returnReq.fuel ? ' *' : ''}</span><input name="fuel" inputMode="numeric" required={returnReq.fuel} /></label>
+                                  <label className="field"><span>{t('ملاحظات', 'Notes')}{returnReq.notes ? ' *' : ''}</span><input name="notes" required={returnReq.notes} /></label>
+                                  <label className="field"><span>{t('صور', 'Photos')}{returnReq.photos ? ' *' : ''}</span><input type="file" name="photos" multiple accept="image/*" /></label>
+                                  <p className="tiny muted" style={{ margin: 0 }}>{t('للمندوب الذي لا يستطيع تسجيل التسليم بنفسه. يُسجَّل باسمك بالنيابة عنه، ثم تعتمده لإغلاق العهدة.', 'For a driver who cannot record the return himself. It is recorded under your name on his behalf; then approve it to close the custody.')}</p>
+                                </div>
+                              </ActionForm>
+                            </details>
                           )}
                           {c.status === 'PENDING_PICKUP' && (
                             <details>
@@ -77,7 +102,7 @@ export default async function CustodyPage({ searchParams }: { searchParams: Prom
                                   <label className="field"><span>{t('العداد (كم)', 'Odometer (km)')}{pickupReq.odometer ? ' *' : ''}</span><input name="odometer" inputMode="numeric" required={pickupReq.odometer} /></label>
                                   <label className="field"><span>{t('الوقود ٪', 'Fuel %')}{pickupReq.fuel ? ' *' : ''}</span><input name="fuel" inputMode="numeric" required={pickupReq.fuel} /></label>
                                   <label className="field"><span>{t('ملاحظات', 'Notes')}</span><input name="notes" required={pickupReq.notes} /></label>
-                                  <label className="field"><span>{t('صور', 'Photos')}{pickupReq.photos ? ' *' : ''}</span><input type="file" name="photos" multiple accept="image/*" capture="environment" /></label>
+                                  <label className="field"><span>{t('صور', 'Photos')}{pickupReq.photos ? ' *' : ''}</span><input type="file" name="photos" multiple accept="image/*" /></label>
                                   <p className="tiny muted" style={{ margin: 0 }}>{t('سيُسجّل أنه إجراء بالنيابة عن المندوب مع اسمك.', 'It will be recorded as done on behalf of the driver, with your name.')}</p>
                                 </div>
                               </ActionForm>

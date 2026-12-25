@@ -1,6 +1,6 @@
 import { boundedBytes } from '@/lib/bounded';
 import { providerFetch } from './outbound';
-import { ProviderError } from './types';
+import { ProviderError, boundedRetryAfter } from './types';
 
 const TIMEOUT_MS = 20_000;
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -29,10 +29,13 @@ export async function providerJson(url: string, init: { method?: 'GET' | 'POST';
     throw new ProviderError(e instanceof Error && e.name === 'TimeoutError' ? 'TIMEOUT' : 'UNAVAILABLE'); }
   try { return JSON.parse(text); } catch { throw new ProviderError('BAD_RESPONSE'); }
 }
+/**
+ * ترويسة Retry-After: ثوانٍ أو تاريخ HTTP. الناتج محدود دائمًا بيوم واحد (MAX_RETRY_AFTER_MS):
+ * قيمة هائلة كانت تنتج تاريخًا غير صالح يُسقط إغلاق المزامنة، وقيمة كبيرة صحيحة كانت تقفل المزوّد بقدرها.
+ */
 export function retryAfter(v: string | null): number | undefined {
-  if (!v) return undefined;
-  const s = Number(v);
-  if (Number.isFinite(s)) return Math.max(0, s * 1000);
-  const d = Date.parse(v);
-  return isNaN(d) ? undefined : Math.max(0, d - Date.now());
+  const t = (v ?? '').trim();
+  if (!t) return undefined;
+  // أرقام فقط = ثوانٍ (ولو تجاوزت مدى الأرقام فتصير Infinity ثم تُحدّ). غير ذلك يُقرأ تاريخًا.
+  return boundedRetryAfter(/^[+-]?\d+(\.\d+)?$/.test(t) ? Number(t) * 1000 : Date.parse(t) - Date.now());
 }

@@ -93,7 +93,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                     <Field label={t('المستند', 'Document')}>{sel.docAttachmentId != null ? <a href={`/api/files/${sel.docAttachmentId}`} target="_blank" rel="noopener">{t('فتح المستند', 'Open document')}</a> : <>{t('بلا مستند', 'No document')}{sel.docException && <small>{sel.docException}</small>}</>}</Field>
                     <Field label={t('المصدر', 'Source')}>{lbl(SOURCE, sel.source, locale)}</Field>
                   </dl>
-                  <Decide action={decideExpenseAction} idName="id" id={sel.id} t={t} small={false} overrun={sel.overrun && est ? t(`أوافق صراحة على تجاوز التقدير (${fmtSar(est.amount, 'ar')}) بمبلغ ${fmtSar(sel.total - est.amount, 'ar')}`, `I explicitly approve exceeding the estimate (${fmtSar(est.amount, 'en')}) by ${fmtSar(sel.total - est.amount, 'en')}`) : undefined} />
+                  <Decide action={decideExpenseAction} idName="id" id={sel.id} rev={sel.rev} t={t} small={false} overrun={sel.overrun && est ? t(`أوافق صراحة على تجاوز التقدير (${fmtSar(est.amount, 'ar')}) بمبلغ ${fmtSar(sel.total - est.amount, 'ar')}`, `I explicitly approve exceeding the estimate (${fmtSar(est.amount, 'en')}) by ${fmtSar(sel.total - est.amount, 'en')}`) : undefined} />
                 </article>
               )}
             </div>
@@ -117,7 +117,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
           <ActionForm action={bulkApproveAction} submit={t('اعتماد المحدد', 'Approve selected')}>
             <div className="table-wrap"><table>
               <thead><tr><th><span className="sr-only">{t('تحديد', 'Select')}</span></th><th>{t('السيارة', 'Vehicle')}</th><th>{t('اليوم', 'Day')}</th><th>{t('الوصف', 'Description')}</th><th className="num">{t('المبلغ', 'Amount')}</th></tr></thead>
-              <tbody>{fuel.map((e) => <tr key={e.id}><td><input type="checkbox" name="ids" value={e.id} disabled={e.fuelTx?.conflictState === 'OPEN'} defaultChecked={sp.type === 'fuel' && e.fuelTx?.conflictState !== 'OPEN'} aria-label={`${e.vehicle?.code} ${e.serviceStart}`} /></td><td><VCode code={e.vehicle?.code ?? '—'} /></td><td className="small">{fmtDay(e.serviceStart, locale)}</td><td className="small">{e.description}{e.fuelTx?.conflictState === 'OPEN' && <div className="warn-t">{t('تعارض محتمل مع مزوّد آخر:', 'Possible conflict with another provider:')} <Link className="link" href="/integrations#conflicts">{t('احسمه أولًا', 'resolve first')}</Link></div>}</td><td className="num">{fmtSar(e.total, locale)}</td></tr>)}</tbody>
+              <tbody>{fuel.map((e) => <tr key={e.id}><td><input type="checkbox" name="ids" value={`${e.id}:${e.rev}`} disabled={e.fuelTx?.conflictState === 'OPEN'} defaultChecked={sp.type === 'fuel' && e.fuelTx?.conflictState !== 'OPEN'} aria-label={`${e.vehicle?.code} ${e.serviceStart}`} /></td><td><VCode code={e.vehicle?.code ?? '—'} /></td><td className="small">{fmtDay(e.serviceStart, locale)}</td><td className="small">{e.description}{e.fuelTx?.conflictState === 'OPEN' && <div className="warn-t">{t('تعارض محتمل مع مزوّد آخر:', 'Possible conflict with another provider:')} <Link className="link" href="/integrations#conflicts">{t('احسمه أولًا', 'resolve first')}</Link></div>}</td><td className="num">{fmtSar(e.total, locale)}</td></tr>)}</tbody>
             </table></div>
           </ActionForm>
           <Pager p={fpg} path="/approvals" sp={sp} t={t} k="fp" />

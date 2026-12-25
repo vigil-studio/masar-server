@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ChevronRight, Search } from 'lucide-react';
 import { fmtSar } from '@/lib/money';
+import { byCode } from '@/lib/sort';
 import { fmtDay, nf, type Locale } from '@/lib/i18n';
 import { CUSTODY_STATUS, OP_STATUS, lbl, ORDERS_STATUS } from '@/lib/labels';
 import type { VehicleCost } from '@/server/costs';
@@ -94,8 +95,8 @@ export function filterFleet<T extends ListVehicle>(vehicles: T[], costs: Map<num
       const ca = costs?.get(a.id), cb = costs?.get(b.id);
       if (f.sort === 'cost') return (cb?.net ?? 0) - (ca?.net ?? 0);
       if (f.sort === 'perOrder') return (cb?.perOrder ?? -1) - (ca?.perOrder ?? -1);
-      if (f.sort === 'state') return rank[st(a)] - rank[st(b)] || Number(a.code) - Number(b.code);
-      return Number(a.code) - Number(b.code) || a.code.localeCompare(b.code);
+      if (f.sort === 'state') return rank[st(a)] - rank[st(b)] || byCode(a, b);
+      return byCode(a, b);
     });
 }
 

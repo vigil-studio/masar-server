@@ -1,3 +1,4 @@
+import { DomainError } from './errors';
 // كل المبالغ بالهللة (عدد صحيح). لا عمليات عشرية على المال.
 export type VatMode = 'INCLUSIVE' | 'EXCLUSIVE' | 'EXEMPT';
 
@@ -44,8 +45,15 @@ export function dayShare(total: number, n: number, k0: number, k1: number): numb
   return base * (k1 - k0) + extra;
 }
 
+/** أقصى مبلغ لسجل واحد: 10 ملايين ريال بالهللات. يبقى المجموع داخل مدى العمود الصحيح، ويمنع صفرًا زائدًا بالخطأ. */
+export const MAX_AMOUNT = 1_000_000_000;
+export const amountTooBig = () => new DomainError('المبلغ أكبر من الحد المسموح لسجل واحد (10,000,000 ر.س). راجع الرقم.', 'The amount is above the limit for one record (SAR 10,000,000). Check the number.', 'AMOUNT_TOO_BIG');
+
 export function parseSar(input: string): number | null {
-  const s = String(input ?? '').trim().replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[,٬\s]/g, '').replace('٫', '.');
+  const raw = String(input ?? '').trim().replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/\s/g, '').replace('٫', '.').replace(/٬/g, ',');
+  // الفاصلة تُقبل فاصلًا للآلاف فقط (1,250.50). «1250,50» تُرفض بدل أن تُقرأ 125050 ريالًا
+  if (raw.includes(',') && !/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(raw)) return null;
+  const s = raw.replace(/,/g, '');
   if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
   const [i, f = ''] = s.split('.');
   const v = Number(i) * 100 + Number((f + '00').slice(0, 2));

@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { staffCtx } from '@/lib/current';
 import { getT } from '@/lib/i18n';
 import { prisma } from '@/lib/db';
+import { byCode } from '@/lib/sort';
 import { SERVICE } from '@/lib/labels';
 import { Head } from '@/components/ui';
 import { ContractForm } from '@/components/ContractForm';
@@ -14,7 +15,7 @@ export default async function NewContract() {
   const { t, locale } = await getT();
   const cid = ctx.user.companyId;
   const offices = await prisma.rentalOffice.findMany({ where: { companyId: cid, archived: false } });
-  const vehicles = await prisma.vehicle.findMany({ where: { companyId: cid, archived: false, ownership: 'RENTED' }, orderBy: { code: 'asc' } });
+  const vehicles = (await prisma.vehicle.findMany({ where: { companyId: cid, archived: false, ownership: 'RENTED' } })).sort(byCode);
   return (
     <>
       <Head title={t('عقد جديد', 'New contract')} crumbs={[{ href: '/contracts', label: t('العقود', 'Contracts') }]} />

@@ -66,3 +66,6 @@ export function effectivePerms(kind: string, json: string): Set<Perm> {
   const allowed = kind === 'DRIVER' ? ALL_DRIVER : ALL_STAFF;
   return new Set(parsePerms(json).filter((p) => (allowed as string[]).includes(p)) as Perm[]);
 }
+
+/** مبلغ الإيجار مبلغ مالي: يراه من يملك «عرض المبالغ» أو من يدير العقود (هو من يكتبه). عرض العقود وحده لا يكفي. */
+export const canSeeRent = (perms: Set<string>) => perms.has('costs.view') || perms.has('contracts.manage');

@@ -79,7 +79,7 @@ export async function previewImportAction(_: ActionState, f: FormData): Promise<
   return r;
 }
 export async function commitImportAction(_: ActionState, f: FormData) {
-  return run(async (ctx, t) => { await commitImport(ctx, fd.id(f, 'id'), fd.bool(f, 'acceptRejected')); return { message: t('اعتُمد التقرير. الصفوف المرفوضة لم تُستورد.', 'Report committed. Rejected rows were not imported.') }; }, '/orders');
+  return run(async (ctx, t) => { await commitImport(ctx, fd.id(f, 'id'), fd.bool(f, 'acceptRejected'), { confirmOtherSource: fd.bool(f, 'confirmOtherSource'), replaceStored: fd.bool(f, 'replaceStored') }); return { message: t('اعتُمد التقرير. الصفوف المرفوضة لم تُستورد.', 'Report committed. Rejected rows were not imported.') }; }, '/orders');
 }
 export async function closeRejectedAction(_: ActionState, f: FormData) {
   return run(async (ctx, t) => { await closeRejected(ctx, fd.id(f, 'id'), fd.str(f, 'reason')); return { message: t('أُغلقت الصفوف المرفوضة، والسبب محفوظ.', 'Rejected rows closed; the reason is saved.') }; }, '/orders');

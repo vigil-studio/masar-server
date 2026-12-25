@@ -1,10 +1,10 @@
 import { prisma } from '@/lib/db';
 import { fmtDay } from '@/lib/i18n';
-import { computeAlerts } from '@/server/alerts';
+import { alertsFor } from '@/server/alerts';
 import { documentCounts } from '@/server/documents';
 import type { getT } from '@/lib/i18n';
+import type { Ctx } from '@/lib/auth';
 
-type Ctx = { kind: string; perms: Set<string>; user: { companyId: number } };
 type TT = Awaited<ReturnType<typeof getT>>['t'];
 export type Task = { sev: 'high' | 'mid'; kind: 'approve' | 'return' | 'issues' | 'accidents' | 'documents' | 'conflict' | 'contract' | 'km' | 'odometer' | 'unusable'; text: string; meta?: string; act: string; href: string };
 
@@ -65,7 +65,7 @@ export async function loadTasks(ctx: Ctx, t: TT, locale: 'ar' | 'en'): Promise<T
   const kinds = { CONTRACT_END: 'contract', KM_LIMIT: 'km', ODOMETER_STALE: 'odometer', UNUSABLE: 'unusable' } as const;
   const codes = new Map((await prisma.vehicle.findMany({ where: { companyId: cid }, select: { id: true, code: true } })).map((v) => [v.id, v.code]));
   const acts = { CONTRACT_END: t('عرض العقد', 'View contract'), KM_LIMIT: t('عرض العقد', 'View contract'), ODOMETER_STALE: t('فتح السيارة', 'Open vehicle'), UNUSABLE: t('عرض البلاغ', 'View issue') } as const;
-  for (const a of await computeAlerts(cid)) {
+  for (const a of await alertsFor(ctx)) {
     const href = a.vehicleId && a.kind !== 'UNUSABLE' ? `/vehicles/${a.vehicleId}?tab=${a.kind === 'KM_LIMIT' ? 'contract' : 'overview'}` : a.link;
     const text = prose(locale === 'ar' ? a.ar : a.en, locale);
     // تاريخ انتهاء العقد سياق، فينزل للسطر الثاني
